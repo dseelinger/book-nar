@@ -221,3 +221,20 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# book-nar: generated audio, books, model caches and weights are never committed
+books/
+.hf-home/
+*.wav
+*.flac
+*.opus
+*.ogg
+*.mp3
+*.safetensors
+*.bin
+*.pt
+
+# book-nar: Claude Code session state
+.claude/triage-state.json
+.claude/settings.local.json
+.claude/worktrees/
