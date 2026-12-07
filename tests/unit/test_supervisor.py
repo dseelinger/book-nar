@@ -197,6 +197,42 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(self.supervise(finish=lambda chapter: calls.append(chapter) or True), 0)
         self.assertEqual(calls, [None, None])
 
+    def test_a_worker_that_paused_ends_the_run_with_four_and_is_not_restarted(self):
+        self.tasklist = [ELITE_DOWN]
+        self.processes = [FakeProcess([batch_line(1)], supervisor.PAUSED)]
+        self.assertEqual(self.supervise(), supervisor.PAUSED)
+        self.assertEqual(len(self.started), 1)
+        self.assertIn("stopped after 8 sentences", self.out.getvalue())
+        self.assertEqual(self.err.getvalue(), "")
+
+    def test_a_worker_killed_after_a_halt_ends_the_run_with_four_not_as_a_failure(self):
+        self.tasklist = [ELITE_DOWN]
+        halted = []
+        self.processes = [FakeProcess([batch_line(1), batch_line(2)], 1, on_line=lambda i: i and halted.append(1))]
+        self.assertEqual(self.supervise(halt=lambda: bool(halted)), supervisor.PAUSED)
+        self.assertNotIn("exited with code", self.err.getvalue())
+
+    def test_a_halt_while_waiting_for_elite_starts_no_worker(self):
+        self.tasklist = [ELITE_UP]
+        sleeps = []
+        code = supervisor.supervise(COMMAND, batch=8, elite_running=self.elite_running,
+                                    gpu_memory=lambda: gpu.memory(run=ran(self.smi)), start=self.start,
+                                    sleep=sleeps.append, halt=lambda: bool(sleeps), out=self.out, err=self.err)
+        self.assertEqual(code, supervisor.PAUSED)
+        self.assertEqual((self.started, sleeps), ([], [30]))
+
+    def test_a_halt_before_the_first_start_starts_nothing(self):
+        self.tasklist = [ELITE_DOWN]
+        self.assertEqual(self.supervise(halt=lambda: True), supervisor.PAUSED)
+        self.assertEqual(self.started, [])
+
+    def test_every_worker_message_reaches_on_message(self):
+        self.tasklist = [ELITE_DOWN]
+        seen = []
+        self.processes = [FakeProcess(["noise", batch_line(1), batch_line(2)], 0)]
+        self.supervise(on_message=seen.append)
+        self.assertEqual([m["text"] for m in seen], ["batch 1", "batch 2"])
+
     def test_a_tasklist_or_nvidia_smi_that_does_not_answer_raises_oserror(self):
         def hang(command, **kw):
             raise subprocess.TimeoutExpired(command, kw["timeout"])

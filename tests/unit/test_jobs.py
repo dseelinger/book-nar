@@ -1,0 +1,113 @@
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from booknar import atomic, book, jobs
+
+
+def write_book(folder, title="Moby-Dick"):
+    b = book.from_chapters_json({"frontMatter": True, "chapters": [
+        {"index": 0, "title": "Front", "paragraphs": [["Title words."]]},
+        {"index": 1, "title": "Loomings", "paragraphs": [["Call me Ishmael.", "Some years ago."]]},
+        {"index": 2, "title": "The Carpet-Bag", "paragraphs": [["I stuffed a shirt or two."]]}]},
+        title=title, author="Herman Melville", source="S", source_sha256="0" * 64)
+    atomic.write_json(os.path.join(folder, book.FILE), b)
+
+
+class Queue(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "books")
+        write_book(os.path.join(self.root, "moby-dick"))
+        write_book(os.path.join(self.root, "typee"), title="Typee")
+        self.q = jobs.Queue(self.root)
+
+    def ids(self, q=None):
+        return [j["id"] for j in (q or self.q).jobs()]
+
+    def test_jobs_keep_their_order_and_settings_across_a_restart(self):
+        self.q.add("moby-dick", "1-2", 4)
+        self.q.add("typee")
+        self.q.set_running(True)
+        again = jobs.Queue(self.root)
+        self.assertEqual(again.jobs(), [
+            {"id": 1, "book": "moby-dick", "title": "Moby-Dick", "chapters": "1-2", "batch": 4},
+            {"id": 2, "book": "typee", "title": "Typee", "chapters": None, "batch": 8}])
+        self.assertTrue(again.running)
+        self.assertEqual(again.add("typee")["id"], 3)
+
+    def test_a_reordered_queue_is_saved_in_its_new_order(self):
+        for name in ("moby-dick", "typee", "moby-dick"):
+            self.q.add(name)
+        self.q.move(3, 0)
+        self.assertEqual(self.ids(), [3, 1, 2])
+        self.q.move(3, 99)
+        self.assertEqual(self.ids(), [1, 2, 3])
+        self.q.remove(2)
+        self.assertEqual(self.ids(jobs.Queue(self.root)), [1, 3])
+
+    def test_the_queue_file_is_replaced_whole_and_leaves_no_temporary_file(self):
+        self.q.add("moby-dick")
+        self.assertEqual(sorted(os.listdir(self.root)), ["moby-dick", "queue.json", "typee"])
+        with open(os.path.join(self.root, "queue.json"), encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual((saved["format"], saved["version"]), (jobs.FORMAT, jobs.VERSION))
+
+    def test_a_book_is_found_from_the_current_folder_or_the_books_folder(self):
+        here = os.getcwd()
+        os.chdir(self.tmp.name)
+        try:
+            self.assertEqual(self.q.add("books/typee")["book"], "typee")
+            self.assertEqual(self.q.add(os.path.join(self.root, "typee"))["book"], "typee")
+        finally:
+            os.chdir(here)
+        self.assertEqual(self.q.add("typee")["book"], "typee")
+
+    def test_a_folder_outside_the_books_folder_is_refused(self):
+        outside = os.path.join(self.tmp.name, "elsewhere")
+        write_book(outside)
+        for folder in (outside, "../elsewhere", "moby-dick/../../elsewhere", ".", ""):
+            with self.subTest(folder=folder), self.assertRaises(jobs.QueueError):
+                self.q.add(folder)
+        self.assertEqual(self.q.jobs(), [])
+
+    def test_a_unc_path_is_refused_without_being_opened(self):
+        with mock.patch("os.path.realpath", side_effect=AssertionError("opened")), \
+                mock.patch("os.path.isfile", side_effect=AssertionError("opened")):
+            for folder in (r"\\attacker\share\book", "//attacker/share/book"):
+                with self.subTest(folder=folder), self.assertRaises(jobs.QueueError):
+                    self.q.add(folder)
+
+    def test_bad_chapters_or_batch_sizes_are_refused_and_nothing_is_saved(self):
+        for chapters, batch in (("7", 8), ("x", 8), ("1", 0), ("1", 9), ("1", "8"), ("1", True), (19, 8)):
+            with self.subTest(chapters=chapters, batch=batch), self.assertRaises(jobs.QueueError):
+                self.q.add("moby-dick", chapters, batch)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "queue.json")))
+
+    def test_an_unknown_job_is_not_found(self):
+        with self.assertRaises(jobs.NotFound):
+            self.q.remove(5)
+        with self.assertRaises(jobs.NotFound):
+            self.q.move(5, 0)
+
+    def test_a_queue_file_of_another_format_is_refused(self):
+        atomic.write_json(os.path.join(self.root, "queue.json"), {"format": "other", "version": 1})
+        with self.assertRaises(jobs.QueueError):
+            jobs.Queue(self.root)
+        atomic.write_bytes(os.path.join(self.root, "queue.json"), b"{not json")
+        with self.assertRaises(jobs.QueueError):
+            jobs.Queue(self.root)
+
+    def test_books_lists_each_book_folder_with_its_chapters(self):
+        self.q.add("typee")
+        found = self.q.books()
+        self.assertEqual([b["book"] for b in found], ["moby-dick", "typee"])
+        self.assertEqual([(c["number"], c["title"], c["sentences"], c["front_matter"]) for c in found[0]["chapters"]],
+                         [(0, "Front", 1, True), (1, "Loomings", 2, False), (2, "The Carpet-Bag", 1, False)])
+
+
+if __name__ == "__main__":
+    unittest.main()

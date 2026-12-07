@@ -119,6 +119,22 @@ class Narration(unittest.TestCase):
         self.assertEqual(self.run_narrate(batch=2), 0)
         self.assertEqual(self.opened, 0)
 
+    def test_a_pause_keeps_the_finished_batches_and_the_rerun_makes_only_the_rest(self):
+        checks = iter([False, False, False, True])  # before load, batch 1, batch 2, batch 3
+        with self.assertRaises(narration.Paused):
+            self.run_narrate(batch=2, pause_requested=lambda: next(checks))
+        self.assertEqual(len(self.generated()), 4)
+        self.assertEqual(self.done_ids("c001"), self.sentence_ids("c001")[:4])
+
+        self.run_narrate(batch=2)
+        texts = [s for c in self.chapters[1:] for p in c["paragraphs"] for s in p]
+        self.assertEqual(self.generated(), texts[4:])
+
+    def test_a_pause_asked_before_the_model_loads_loads_no_model(self):
+        with self.assertRaises(narration.Paused):
+            self.run_narrate(batch=2, pause_requested=lambda: True)
+        self.assertEqual((self.opened, self.generated()), (0, []))
+
     def test_a_kill_between_a_clip_rename_and_its_done_line_leaves_only_finished_sentences(self):
         real_append = narration.JsonLines.append
         calls = []

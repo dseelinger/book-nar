@@ -29,6 +29,10 @@ class NarrationError(ValueError):
     pass
 
 
+class Paused(Exception):
+    pass
+
+
 def load_book(book_dir):
     path = os.path.join(book_dir, book.FILE)
     if not os.path.isfile(path):
@@ -169,12 +173,13 @@ def is_done(sentence, record, narrator_sha, clip):
 
 
 def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch=8, limit=None,
-            out=sys.stdout, report=None, clock=time.monotonic, wallclock=time.time):
+            out=sys.stdout, report=None, clock=time.monotonic, wallclock=time.time, pause_requested=None):
     """Generates the pending sentences of the chosen chapters. Returns the number generated.
 
     `open_engine(narrator_wav, ref_text)` is called only when there is pending work.
     `elite_running()` is checked before that and before each batch; when it is true, `EliteRunning`
-    is raised and nothing new is started. `limit` caps the sentences generated in this run.
+    is raised and nothing new is started. `pause_requested()` is checked at the same points; when it is
+    true, `Paused` is raised. `limit` caps the sentences generated in this run.
     `report(kind, text, record)` receives the `"plan"` message and each `"batch"` message with its
     runs line; by default `text` is printed to `out`.
     """
@@ -206,7 +211,7 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
     if not work:
         return 0
 
-    guard(elite_running)
+    guard(elite_running, pause_requested)
     engine = open_engine(wav, record["ref_text"])
     runs = JsonLines(os.path.join(book_dir, RUNS, utc_stamp(wallclock(), "%Y%m%dT%H%M%SZ") + ".jsonl"))
     made = words = 0
@@ -218,7 +223,7 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
         chapter_total = sum(len(p["sentences"]) for p in c["paragraphs"])
         for start in range(0, len(pending), batch):
             group = pending[start:start + batch]
-            guard(elite_running)
+            guard(elite_running, pause_requested)
             if started is None:
                 started = clock()
             seed = SEED + group[0][0]
@@ -254,11 +259,13 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
                     **memory}
             runs.append(line)
             report("batch", f"{c['id']} {c['title']}  chapter {chapter_done}/{chapter_total}  "
-                            f"run {run_done}/{run_total}  {line['x_realtime']:.2f}x real time  {wps:.1f} words/s  "
-                            f"ETA {eta_text(now, finish)}", line)
+                            f"run {run_done}/{run_total}  {line['x_realtime']:.2f}x real time  "
+                            f"{line['words_per_second']:.1f} words/s  ETA {eta_text(now, finish)}", line)
     return made
 
 
-def guard(elite_running):
+def guard(elite_running, pause_requested=None):
     if elite_running():
         raise EliteRunning(f"{ELITE} is running; nothing new started")
+    if pause_requested and pause_requested():
+        raise Paused("paused; nothing new started")

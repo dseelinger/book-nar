@@ -26,3 +26,9 @@
   and writes `manifest.json`, which gives every sentence's start and end in its chapter's file.
   A chapter is encoded again when any of its clips changes. `run.ps1 encode` and `run.ps1 manifest`
   do either by hand. `docs/manifest.md` documents the manifest.
+- Added: `run.ps1 serve` serves a local page at `http://127.0.0.1:8470/` to watch and control narration.
+  Progress shows the chapter and job counts, speed, finish time, Elite Dangerous's state, the card's
+  free memory and the log. Queue adds books by folder with chapters and a batch size, reorders and
+  removes jobs, and keeps them in `books/queue.json`. Start runs the jobs in order; Pause finishes the
+  batch in progress and releases the GPU; Stop now kills the worker, losing at most that batch.
+  `--host` listens on another address, such as a Tailscale one; the page has no login.

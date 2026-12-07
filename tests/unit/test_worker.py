@@ -24,15 +24,37 @@ class Worker(unittest.TestCase):
             f.write(b"RIFF\x04\x00\x00\x00WAVE")
         narrator.import_voice(self.book_dir, wav, ref_text="Hi.", description="d", seed=7, model="m")
 
-    def run_worker(self, elite_checks):
+    def run_worker(self, elite_checks, extra=(), fake=None):
         checks = iter(elite_checks)
         out, err = io.StringIO(), io.StringIO()
+        fake = fake or engine.FakeEngine()
         with mock.patch("booknar.guard.elite_running", lambda: next(checks)), \
-                mock.patch.object(engine.QwenEngine, "load", lambda wav, ref_text, model_path: engine.FakeEngine()), \
+                mock.patch.object(engine.QwenEngine, "load", lambda wav, ref_text, model_path: fake), \
                 mock.patch.object(clips, "FlacWriter", clips.WavWriter), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = worker.main(["--book", self.book_dir, "--batch", "2", "--model", "m"])
+            code = worker.main(["--book", self.book_dir, "--batch", "2", "--model", "m", *extra])
         return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue()
+
+    def test_a_pause_file_made_during_a_batch_ends_the_worker_with_code_4_after_that_batch(self):
+        pause_file = os.path.join(self.tmp.name, "pause")
+
+        class PausingEngine(engine.FakeEngine):
+            def generate(self, texts, seed):
+                if not self.calls:
+                    open(pause_file, "w").close()
+                return super().generate(texts, seed)
+
+        code, messages, err = self.run_worker([False] * 4, extra=["--pause-file", pause_file], fake=PausingEngine())
+        self.assertEqual(code, worker.PAUSED)
+        self.assertEqual([m["booknar"] for m in messages], ["plan", "batch"])
+        self.assertIn("paused", err)
+        done = os.listdir(os.path.join(self.book_dir, "work", "c000"))
+        self.assertEqual(sorted(f for f in done if f.endswith(".wav")), ["c000.p001.s001.wav", "c000.p001.s002.wav"])
+
+    def test_a_pause_file_that_is_never_made_changes_nothing(self):
+        code, messages, _ = self.run_worker([False] * 4, extra=["--pause-file", os.path.join(self.tmp.name, "p")])
+        self.assertEqual(code, 0)
+        self.assertEqual(messages[-1]["made"], 5)
 
     def test_a_finished_run_prints_the_plan_each_batch_and_done_as_json_lines(self):
         code, messages, _ = self.run_worker([False] * 4)

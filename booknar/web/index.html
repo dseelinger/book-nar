@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>book-nar</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>book-nar</h1>
+  <nav>
+    <button type="button" class="tab" data-view="progress" aria-pressed="true">Progress</button>
+    <button type="button" class="tab" data-view="queue" aria-pressed="false">Queue</button>
+  </nav>
+  <div class="controls">
+    <button type="button" id="start">Start</button>
+    <button type="button" id="pause" title="Finish the batch in progress, then release the GPU">Pause</button>
+    <button type="button" id="stop" class="danger" title="Kill the worker now; at most one batch is lost">Stop now</button>
+  </div>
+</header>
+
+<p id="notice" role="status" hidden></p>
+
+<main>
+  <section id="progress" class="view">
+    <p id="state" class="state"></p>
+    <h2 id="book"></h2>
+    <p id="chapter" class="chapter"></p>
+    <dl class="figures">
+      <div><dt>Chapter</dt><dd id="chapter-count"></dd></div>
+      <div><dt>This job</dt><dd id="run-count"></dd></div>
+      <div><dt>Real time</dt><dd id="realtime"></dd></div>
+      <div><dt>Words/s</dt><dd id="wps"></dd></div>
+      <div><dt>Finish</dt><dd id="eta"></dd></div>
+      <div><dt>Free GPU memory</dt><dd id="gpu"></dd></div>
+    </dl>
+    <p id="line" class="console"></p>
+    <h3>Log</h3>
+    <pre id="log" class="log"></pre>
+  </section>
+
+  <section id="queue" class="view" hidden>
+    <table>
+      <thead><tr><th>#</th><th>Book</th><th>Chapters</th><th>Batch</th><th></th></tr></thead>
+      <tbody id="jobs"></tbody>
+    </table>
+    <p id="empty" class="muted" hidden>The queue is empty.</p>
+
+    <h2>Add a book</h2>
+    <form id="add">
+      <label>Book folder
+        <input id="add-book" name="book" list="books" required placeholder="moby-dick" autocomplete="off">
+        <datalist id="books"></datalist>
+      </label>
+      <label>Chapters
+        <input id="add-chapters" name="chapters" placeholder="all but front matter" autocomplete="off">
+      </label>
+      <label>Batch
+        <input id="add-batch" name="batch" type="number" min="1" max="8" value="8" required>
+      </label>
+      <button type="submit">Add</button>
+    </form>
+    <p class="muted">Chapters take numbers and ranges such as <code>19</code>, <code>19,21</code> or <code>1-5</code>.</p>
+    <details id="contents" hidden>
+      <summary>Chapters of <span id="contents-title"></span></summary>
+      <ol id="contents-list" start="0"></ol>
+    </details>
+  </section>
+</main>
+</body>
+</html>

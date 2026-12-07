@@ -1,0 +1,153 @@
+"""The narration queue, `<books>/queue.json`: jobs in the order they run, and whether the queue is started.
+
+A job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the book's folder relative to the
+books folder, with `/` separators, and `chapters` a `--chapters` value or None. Every change is
+written through a temporary file and a rename.
+"""
+
+import json
+import os
+import threading
+
+from booknar import atomic, book, gpu, narration
+
+FORMAT = "booknar-queue"
+VERSION = 1
+FILE = "queue.json"
+MAX_BATCH = max(gpu.REQUIRED_FREE_MB)
+
+
+class QueueError(ValueError):
+    pass
+
+
+class NotFound(QueueError):
+    pass
+
+
+class Queue:
+    """The queue held in `<root>/queue.json`. Safe to use from several threads."""
+
+    def __init__(self, root):
+        self.root = os.path.realpath(root)
+        self.path = os.path.join(self.root, FILE)
+        self._lock = threading.RLock()
+        self._jobs, self._running, self._next = self._load()
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                q = json.load(f)
+        except FileNotFoundError:
+            return [], False, 1
+        except ValueError:
+            raise QueueError(f"{self.path}: not JSON") from None
+        if not isinstance(q, dict) or q.get("format") != FORMAT or q.get("version") != VERSION:
+            raise QueueError(f"{self.path}: not a {FORMAT} version {VERSION} file")
+        return list(q["jobs"]), bool(q["running"]), int(q["next_id"])
+
+    def _save(self):
+        atomic.write_json(self.path, {"format": FORMAT, "version": VERSION, "running": self._running,
+                                      "next_id": self._next, "jobs": self._jobs})
+
+    def jobs(self):
+        with self._lock:
+            return [dict(j) for j in self._jobs]
+
+    def first(self):
+        with self._lock:
+            return dict(self._jobs[0]) if self._jobs else None
+
+    @property
+    def running(self):
+        with self._lock:
+            return self._running
+
+    def set_running(self, running):
+        with self._lock:
+            if self._running != running:
+                self._running = running
+                self._save()
+
+    def folder(self, job):
+        return os.path.join(self.root, *job["book"].split("/"))
+
+    def resolve(self, folder):
+        """The book folder `folder` names, relative to the books folder: a path from the current
+        folder or from the books folder. Raises QueueError unless it is inside the books folder and
+        holds a `book.json`. A path outside the books folder as written is refused before the
+        filesystem is touched, so a UNC path opens no network connection."""
+        for candidate in (folder, os.path.join(self.root, folder)):
+            if not self._inside(os.path.abspath(candidate)):
+                continue
+            path = os.path.realpath(candidate)
+            if self._inside(path) and os.path.isfile(os.path.join(path, book.FILE)):
+                return os.path.relpath(path, self.root).replace(os.sep, "/")
+        raise QueueError(f"{folder}: not a book folder inside {self.root}")
+
+    def _inside(self, path):
+        try:
+            return os.path.commonpath([path, self.root]) == self.root and path != self.root
+        except ValueError:  # another drive
+            return False
+
+    def add(self, folder, chapters=None, batch=8):
+        """Appends a job and returns it. Raises QueueError when the book, chapters or batch is refused."""
+        if not isinstance(folder, str) or not folder.strip():
+            raise QueueError("give the book's folder")
+        if isinstance(batch, bool) or not isinstance(batch, int) or not 1 <= batch <= MAX_BATCH:
+            raise QueueError(f"the batch size must be 1 to {MAX_BATCH}")
+        if chapters is not None and not isinstance(chapters, str):
+            raise QueueError("chapters must be text such as 19, 19,21 or 1-5")
+        chapters = chapters.strip() if chapters and chapters.strip() else None
+        rel = self.resolve(folder.strip())
+        try:
+            b = narration.load_book(os.path.join(self.root, *rel.split("/")))
+            narration.select(b, narration.parse_chapters(chapters) if chapters else None)
+        except (narration.NarrationError, OSError, ValueError) as e:
+            raise QueueError(str(e)) from None
+        with self._lock:
+            job = {"id": self._next, "book": rel, "title": b["title"], "chapters": chapters, "batch": batch}
+            self._jobs.append(job)
+            self._next += 1
+            self._save()
+            return dict(job)
+
+    def remove(self, job_id):
+        with self._lock:
+            self._jobs.pop(self._index(job_id))
+            self._save()
+
+    def move(self, job_id, index):
+        """Moves a job to `index`, clamped to the queue."""
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise QueueError("index must be a whole number")
+        with self._lock:
+            job = self._jobs.pop(self._index(job_id))
+            self._jobs.insert(max(0, min(index, len(self._jobs))), job)
+            self._save()
+
+    def _index(self, job_id):
+        for i, j in enumerate(self._jobs):
+            if j["id"] == job_id:
+                return i
+        raise NotFound(f"no job {job_id} in the queue")
+
+    def books(self):
+        """Every book folder directly inside the books folder: `{"book", "title", "author", "chapters"}`."""
+        found = []
+        try:
+            names = sorted(os.listdir(self.root))
+        except FileNotFoundError:
+            return found
+        for name in names:
+            try:
+                b = narration.load_book(os.path.join(self.root, name))
+            except (narration.NarrationError, OSError, ValueError):
+                continue
+            found.append({"book": name, "title": b["title"], "author": b["author"],
+                          "chapters": [{"number": n, "id": c["id"], "title": c["title"],
+                                        "front_matter": c["front_matter"],
+                                        "sentences": sum(len(p["sentences"]) for p in c["paragraphs"])}
+                                       for n, c in enumerate(b["chapters"])]})
+        return found

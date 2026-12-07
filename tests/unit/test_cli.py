@@ -18,13 +18,22 @@ class Imports(unittest.TestCase):
         import booknar.engine  # noqa: F401
         import booknar.gpu  # noqa: F401
         import booknar.guard  # noqa: F401
+        import booknar.jobs  # noqa: F401
         import booknar.manifest  # noqa: F401
         import booknar.narration  # noqa: F401
         import booknar.narrator  # noqa: F401
+        import booknar.runner  # noqa: F401
         import booknar.supervisor  # noqa: F401
+        import booknar.web  # noqa: F401
         import booknar.worker  # noqa: F401
         for name in ("torch", "numpy", "soundfile", "qwen_tts"):
             self.assertNotIn(name, sys.modules)
+
+    def test_serve_listens_on_localhost_port_8470_unless_told_otherwise(self):
+        args = cli.parser().parse_args(["serve"])
+        self.assertEqual((args.host, args.port, args.run), ("127.0.0.1", 8470, cli.run_serve))
+        args = cli.parser().parse_args(["serve", "--host", "100.64.1.2", "--port", "9000"])
+        self.assertEqual((args.host, args.port), ("100.64.1.2", 9000))
 
 
 class Commands(unittest.TestCase):

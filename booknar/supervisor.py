@@ -4,7 +4,8 @@ Before each start it waits out Elite Dangerous (or stops, with `on_elite="stop"`
 card has the free memory the batch size needs. When the worker exits 3 because Elite started, the
 model's GPU memory is released with the process and a new worker is started once Elite has exited.
 `finish` is called with a chapter ID when the worker reports that chapter's last sentence done, and
-with None after each worker exits. Imports no audio or model library.
+with None after each worker exits. `halt` ends the run without a new start: `Process.pause` lets the
+worker finish its batch first, `Process.stop` does not. Imports no audio or model library.
 """
 
 import collections
@@ -12,7 +13,9 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 
 from booknar import gpu, worker
 from booknar.guard import ELITE
@@ -21,6 +24,7 @@ PYTHON = r"C:\dev\the-heavens-declare\data\spikes\voices\venv\Scripts\python.exe
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POLL_S = 30
 TAIL = 20
+PAUSED = worker.PAUSED
 
 
 def worker_command(book, *, batch, model, chapters=None, python=PYTHON):
@@ -42,11 +46,14 @@ def worker_env(environ=None):
 
 
 class Process:
-    """A started worker: its merged stdout and stderr as lines of text."""
+    """A started worker: its merged stdout and stderr as lines of text. It is given a `--pause-file`
+    that `pause` creates."""
 
-    def __init__(self, command, env):
-        self._p = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    def __init__(self, command, env, pause_file=None):
+        self.pause_file = pause_file or os.path.join(tempfile.gettempdir(), f"booknar-pause-{uuid.uuid4().hex}")
+        self._p = subprocess.Popen([*command, "--pause-file", self.pause_file], env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   encoding="utf-8", errors="replace")
 
     def lines(self):
         for line in self._p.stdout:
@@ -55,12 +62,28 @@ class Process:
     def wait(self):
         return self._p.wait()
 
+    def pause(self):
+        """Asks the worker to exit with code 4 before its next batch. Does nothing after `kill`."""
+        if self._p.stdout.closed:
+            return
+        with open(self.pause_file, "w"):
+            pass
+
+    def stop(self):
+        """Kills the process without closing its output, so a thread reading `lines` sees it end."""
+        if self._p.poll() is None:
+            self._p.kill()
+
     def kill(self):
-        """Ends the process if it is still running and closes its output pipe."""
+        """Ends the process if it is still running, closes its output and removes the pause file."""
         if self._p.poll() is None:
             self._p.kill()
             self._p.wait()
         self._p.stdout.close()
+        try:
+            os.remove(self.pause_file)
+        except FileNotFoundError:
+            pass
 
 
 def start_process(command):
@@ -95,9 +118,10 @@ def memory_refusal(batch, min_free_mb, gpu_memory):
     return f"{free:,} MB free on the GPU; {source} needs {need:,} MB; {advice}"
 
 
-def run_worker(process, out, on_chapter=None):
-    """Prints the worker's progress text until it exits, calling `on_chapter(chapter id)` after a
-    batch that finishes a chapter. Returns `(exit code, last lines, made)`."""
+def run_worker(process, out, on_chapter=None, on_message=None):
+    """Prints the worker's progress text until it exits, calling `on_message(message)` for each
+    message and `on_chapter(chapter id)` after a batch that finishes a chapter. Returns
+    `(exit code, last lines, made)`."""
     tail = collections.deque(maxlen=TAIL)
     made = 0
     try:
@@ -107,6 +131,8 @@ def run_worker(process, out, on_chapter=None):
                 if line.strip():
                     tail.append(line)
                 continue
+            if on_message:
+                on_message(m)
             if "text" in m:
                 print(m["text"], file=out, flush=True)
             if m[worker.MARK] == "batch":
@@ -121,11 +147,14 @@ def run_worker(process, out, on_chapter=None):
 
 
 def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_running, gpu_memory, start,
-              finish=None, sleep=None, poll_s=POLL_S, out=None, err=None):
+              finish=None, sleep=None, poll_s=POLL_S, out=None, err=None, halt=None, on_message=None):
     """Runs `start(command)` until the worker finishes. Returns the exit code: 0 done, 1 refused or
-    failed, 3 Elite Dangerous is running and `on_elite` is `"stop"`.
+    failed, 3 Elite Dangerous is running and `on_elite` is `"stop"`, 4 halted.
 
     `finish(chapter id or None)` returns False when it failed; the run then ends with 1, not 0.
+    `halt()` is checked before each start, between Elite checks, and when a worker exits with other
+    than 0; when it is true no worker is started and the run ends with 4. The caller that sets it
+    pauses or stops the running worker itself, and makes `sleep` return early.
     """
     sleep = sleep or time.sleep
     out = out or sys.stdout
@@ -141,25 +170,39 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
         if finish and not finish(chapter):
             finished = False
 
+    halted = halt or (lambda: False)
+
+    def stopped():
+        print(f"stopped after {made} sentences", file=out, flush=True)
+        return PAUSED
+
     while True:
+        if halted():
+            return stopped()
         if elite_running():
             if on_elite == "stop":
                 print(f"booknar: {ELITE} is running; nothing new started", file=err)
                 return 3
             print(f"{ELITE} is running; waiting for it to exit, checking every {poll_s} s", file=out, flush=True)
             while elite_running():
+                if halted():
+                    return stopped()
                 sleep(poll_s)
             print(f"{ELITE} has exited", file=out, flush=True)
+            if halted():
+                return stopped()
         refusal = memory_refusal(batch, min_free_mb, gpu_memory)
         if refusal:
             print(f"booknar: {refusal}", file=err)
             return 1
-        code, tail, worker_made = run_worker(start(command), out, on_chapter)
+        code, tail, worker_made = run_worker(start(command), out, on_chapter, on_message)
         made += worker_made
         on_chapter(None)
         if code == 0:
             print(f"narrated {made} sentences", file=out, flush=True)
             return 0 if finished else 1
+        if code == PAUSED or halted():
+            return stopped()
         if code == 3:
             if on_elite == "stop":
                 print(f"booknar: {ELITE} started; the worker stopped after {made} sentences", file=err)

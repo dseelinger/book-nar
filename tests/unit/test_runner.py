@@ -1,0 +1,218 @@
+import calendar
+import json
+import os
+import queue
+import tempfile
+import time
+import unittest
+
+from booknar import jobs, narration, runner, supervisor
+from tests.unit.test_jobs import write_book
+
+
+def batch_line(n, at="2026-12-07T20:00:00Z", eta="2026-12-07T21:47:00+0000"):
+    record = {"at": at, "chapter": "c001", "title": "Loomings", "sentences": 2, "chapter_done": 2 * n,
+              "chapter_total": 10, "run_done": 2 * n, "run_total": 30, "x_realtime": 1.25,
+              "words_per_second": 11.25, "eta": eta}
+    return json.dumps({"booknar": "batch", "text": f"batch {n}", "record": record})
+
+
+class Worker:
+    """A fake worker process. With `hold`, it waits after its batches for `pause` (one more batch,
+    then exit 4) or `stop` (exit 1, as a killed process)."""
+
+    def __init__(self, batches=1, hold=False, code=0, extra=()):
+        self.batches, self.hold, self.code, self.extra = batches, hold, code, list(extra)
+        self.asked = queue.Queue()
+        self.paused = self.stopped = self.killed = False
+
+    def lines(self):
+        for n in range(1, self.batches + 1):
+            yield batch_line(n)
+        yield from self.extra
+        if self.hold:
+            if self.asked.get(timeout=5) == "pause":
+                yield batch_line(self.batches + 1)
+                self.code = supervisor.PAUSED
+            else:
+                self.code = 1
+
+    def wait(self):
+        return self.code
+
+    def pause(self):
+        self.paused = True
+        self.asked.put("pause")
+
+    def stop(self):
+        self.stopped = True
+        self.asked.put("stop")
+
+    def kill(self):
+        self.killed = True
+
+
+def wait_for(condition, timeout=5):
+    end = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        time.sleep(0.01)
+
+
+class Runner(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "books")
+        write_book(os.path.join(self.root, "moby-dick"))
+        write_book(os.path.join(self.root, "typee"), title="Typee")
+        self.queue = jobs.Queue(self.root)
+        self.workers = []
+        self.commands = []
+        self.elite = False
+
+    def start(self, command):
+        self.commands.append(command)
+        return self.workers[len(self.commands) - 1]
+
+    def runner(self, q=None):
+        r = runner.Runner(q or self.queue, start=self.start, elite_running=lambda: self.elite,
+                          gpu_memory=lambda: (16303, 2403), finisher=lambda *a, **kw: (lambda chapter: True),
+                          echo=None)
+        self.addCleanup(r.close, 5)
+        r.run()
+        return r
+
+    def books(self):
+        return [os.path.basename(c[c.index("--book") + 1]) for c in self.commands]
+
+    def test_a_started_queue_runs_each_job_in_order_and_removes_it_when_done(self):
+        self.queue.add("typee")
+        self.queue.add("moby-dick", "1", 4)
+        self.workers = [Worker(), Worker()]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: not self.queue.jobs() and r.status()["state"] == "idle")
+        self.assertEqual(self.books(), ["typee", "moby-dick"])
+        self.assertEqual(self.commands[1][self.commands[1].index("--batch") + 1], "4")
+        self.assertFalse(self.queue.running)
+
+    def test_pause_lets_the_batch_in_progress_finish_and_keeps_the_job_first(self):
+        self.queue.add("typee")
+        self.queue.add("moby-dick")
+        self.workers = [Worker(hold=True)]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        r.pause()
+        wait_for(lambda: r.status()["state"] == "paused")
+        w = self.workers[0]
+        self.assertEqual((w.paused, w.stopped), (True, False))
+        self.assertEqual(r.status()["progress"]["line"], "batch 2")
+        self.assertEqual([j["book"] for j in self.queue.jobs()], ["typee", "moby-dick"])
+        self.assertFalse(jobs.Queue(self.root).running)
+
+    def test_stop_now_kills_the_worker_and_starting_again_runs_the_same_job(self):
+        self.queue.add("typee")
+        self.workers = [Worker(hold=True), Worker()]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        r.stop()
+        wait_for(lambda: r.status()["state"] == "stopped")
+        self.assertEqual((self.workers[0].stopped, self.workers[0].paused), (True, False))
+        self.assertEqual([j["book"] for j in self.queue.jobs()], ["typee"])
+        r.start()
+        wait_for(lambda: not self.queue.jobs())
+        self.assertEqual(self.commands[0], self.commands[1])
+
+    def test_a_restarted_server_carries_on_a_started_queue(self):
+        self.queue.add("typee")
+        self.queue.set_running(True)
+        self.workers = [Worker()]
+        self.runner(jobs.Queue(self.root))
+        wait_for(lambda: self.commands)
+        self.assertEqual(self.books(), ["typee"])
+
+    def test_a_restarted_server_leaves_a_stopped_queue_alone(self):
+        self.queue.add("typee")
+        r = self.runner(jobs.Queue(self.root))
+        time.sleep(0.2)
+        self.assertEqual((self.commands, r.status()["state"]), ([], "idle"))
+
+    def test_a_failed_job_stops_the_queue_and_shows_the_workers_last_line(self):
+        self.queue.add("typee")
+        self.queue.add("moby-dick")
+        self.workers = [Worker(code=1, extra=["Traceback (most recent call last):", "RuntimeError: CUDA error"])]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["state"] == "failed")
+        self.assertIn("RuntimeError: CUDA error", r.status()["error"])
+        self.assertEqual(len(self.commands), 1)
+        self.assertEqual(len(self.queue.jobs()), 2)
+        self.assertFalse(self.queue.running)
+
+    def test_pause_while_waiting_for_elite_returns_without_starting_a_worker(self):
+        self.queue.add("typee")
+        self.elite = True
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["state"] == "waiting")
+        self.assertRegex(r.status()["elite"]["since"], r"^\d\d:\d\d$")
+        r.pause()
+        wait_for(lambda: r.status()["state"] == "paused", timeout=2)
+        self.assertEqual(self.commands, [])
+
+    def test_the_running_job_cannot_be_removed_but_another_can(self):
+        self.queue.add("typee")
+        self.queue.add("moby-dick")
+        self.workers = [Worker(hold=True)]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        with self.assertRaises(runner.Busy):
+            r.remove(1)
+        r.remove(2)
+        self.assertEqual(r.queue_view()["active"], 1)
+        r.stop()
+
+    def test_status_shows_the_workers_figures_and_its_finish_time_formatted_as_the_console_does(self):
+        self.queue.add("typee")
+        self.workers = [Worker(hold=True)]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        s = r.status()
+        self.assertEqual((s["state"], s["job"]["book"]), ("running", "typee"))
+        p = s["progress"]
+        self.assertEqual((p["chapter_done"], p["chapter_total"], p["run_done"], p["run_total"]), (2, 10, 2, 30))
+        self.assertEqual((p["x_realtime_text"], p["words_per_second_text"]), ("1.25", f"{11.25:.1f}"))
+        at = calendar.timegm(time.strptime("2026-12-07T20:00:00", "%Y-%m-%dT%H:%M:%S"))
+        self.assertEqual(p["eta_text"], narration.eta_text(at, at + 107 * 60))
+        self.assertEqual(s["gpu"], {"total_mb": 16303, "used_mb": 2403, "free_mb": 13900})
+        self.assertIn("batch 1", s["log"])
+        r.stop()
+
+    def test_closing_the_server_kills_the_worker_and_keeps_the_queue_started(self):
+        self.queue.add("typee")
+        self.workers = [Worker(hold=True)]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        r.close(5)
+        self.assertTrue(self.workers[0].stopped)
+        self.assertTrue(jobs.Queue(self.root).running)
+        self.assertEqual(len(self.queue.jobs()), 1)
+
+
+class Log(unittest.TestCase):
+    def test_the_log_keeps_whole_lines_and_drops_blank_ones(self):
+        log = runner.Log(size=3)
+        for part in ("one\n", "two", " halves\n\n", "three\r\nfour\nfive"):
+            log.write(part)
+        self.assertEqual(log.tail(), ["two halves", "three", "four"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -67,3 +67,26 @@ format. A chapter is encoded again when any of its clips changes; the FLAC clips
 .\run.ps1 encode --book books/moby-dick --chapters 19
 .\run.ps1 manifest --book books/moby-dick
 ```
+
+`serve` starts a local web page to watch and control narration, at `http://127.0.0.1:8470/`:
+
+```powershell
+.\run.ps1 serve
+```
+
+**Progress** shows the job's book and chapter, sentences done in the chapter and in the job, the
+speed, the finish time, whether Elite Dangerous is running and since when, the card's free memory
+and the last lines of the log. The figures are the worker's own, as in `narrate`'s progress line.
+
+**Queue** adds a book by its folder inside `books/`, with chapters (as `--chapters` takes them) and
+a batch size from 1 to 8, and reorders or removes jobs. The queue is kept in `books/queue.json`.
+**Start** runs the jobs in order, each as `narrate` would, Elite guard and encoding included, and
+removes each one when it finishes. **Pause** lets the worker finish the batch in progress, then it
+exits and the GPU is released. **Stop now** kills the worker, losing at most that batch. Both leave
+the job first in the queue, and **Start** carries on from where it stopped. A server stopped while
+the queue was running starts it again when it next starts.
+
+The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
+`127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and
+`--port` changes the port. The page has no login, so `serve` prints a warning when `--host` is not
+a loopback address.

@@ -2,17 +2,21 @@
 
 It narrates in-process and prints one JSON line per message, each with a `booknar` key: `"plan"` and
 `"batch"` (with `text` and `record`), then `"done"` (with `made`). Exit codes: 0 done, 1 refused or
-failed, 3 Elite Dangerous is running.
+failed, 3 Elite Dangerous is running, 4 paused.
+
+With `--pause-file`, the worker exits with 4 before its next batch once that file exists.
 """
 
 import argparse
 import json
+import os
 import sys
 
 from booknar import narration
 from booknar.guard import EliteRunning
 
 MARK = "booknar"
+PAUSED = 4
 
 
 def parser():
@@ -21,6 +25,7 @@ def parser():
     p.add_argument("--chapters")
     p.add_argument("--batch", type=int, required=True)
     p.add_argument("--model", required=True)
+    p.add_argument("--pause-file", help="pause before the next batch once this file exists")
     return p
 
 
@@ -31,16 +36,21 @@ def emit(kind, **fields):
 def main(argv=None):
     args = parser().parse_args(argv)
     from booknar import clips, engine, guard
+    pause_file = args.pause_file
     try:
         numbers = narration.parse_chapters(args.chapters) if args.chapters else None
         made = narration.narrate(
             args.book, numbers=numbers, batch=args.batch, writer=clips.FlacWriter(),
             elite_running=guard.elite_running,
             report=lambda kind, text, record: emit(kind, text=text, record=record),
+            pause_requested=(lambda: os.path.exists(pause_file)) if pause_file else None,
             open_engine=lambda wav, ref_text: engine.QwenEngine.load(wav, ref_text, model_path=args.model))
     except EliteRunning as e:
         print(f"booknar: {e}", file=sys.stderr, flush=True)
         return 3
+    except narration.Paused as e:
+        print(f"booknar: {e}", file=sys.stderr, flush=True)
+        return PAUSED
     except (narration.NarrationError, OSError) as e:
         print(f"booknar: {e}", file=sys.stderr, flush=True)
         return 1
