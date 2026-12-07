@@ -105,4 +105,6 @@ book is being narrated.
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
 `127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and
 `--port` changes the port. The page has no login, so `serve` prints a warning when `--host` is not
-a loopback address.
+a loopback address. One server at a time serves a books folder: a second `serve` on it, on any
+port, exits with code 1 and names the process that is serving and when it started. `serve` on a port
+already in use also exits with code 1.

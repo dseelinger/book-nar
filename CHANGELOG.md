@@ -53,3 +53,6 @@
   the candidates, and Use this voice makes one the narrator as `voice import` does. When sentences
   are already narrated with the current voice, it says how many would be generated again and asks
   before switching.
+- Fixed: a second `run.ps1 serve` on the same books folder, or on a port already in use, exits with
+  code 1 instead of running a second server beside the first. On the same books folder, the message
+  names the process that is serving and when it started.

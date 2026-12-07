@@ -77,29 +77,33 @@ def _unlock(fd):
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
-def _held_message(book_dir, fd, now):
+def _who(fd, now):
+    """The holder recorded in the lock file."""
     os.lseek(fd, 0, os.SEEK_SET)
     try:
         record = json.loads(os.read(fd, 4096))
-        who = f"process {int(record['pid'])}, since {eta_text(now, float(record['since']))}"
+        return f"process {int(record['pid'])}, since {eta_text(now, float(record['since']))}"
     except (ValueError, TypeError, KeyError):
-        who = "another process"
+        return "another process"
+
+
+def _held_message(book_dir, who):
     return f"{book_dir} is being narrated by {who}; nothing started"
 
 
-def _open_lock(book_dir, create):
+def _open_lock(path, create):
     flags = os.O_RDWR | getattr(os, "O_BINARY", 0) | (os.O_CREAT if create else 0)
-    return os.open(os.path.join(book_dir, WORK, LOCK), flags)
+    return os.open(path, flags)
 
 
 @contextlib.contextmanager
-def holding(book_dir, wallclock=time.time):
-    """Holds the book's narration lock for the `with` block. Raises `Held` while another handle holds it."""
-    os.makedirs(os.path.join(book_dir, WORK), exist_ok=True)
-    fd = _open_lock(book_dir, create=True)
+def locked(path, refusal, wallclock=time.time):
+    """Holds the lock file at `path` for the `with` block. While another handle holds it, raises
+    `Held(refusal(who))`, `who` naming that process and when it took the lock."""
+    fd = _open_lock(path, create=True)
     try:
         if not _try_lock(fd):
-            raise Held(_held_message(book_dir, fd, wallclock()))
+            raise Held(refusal(_who(fd, wallclock())))
         try:
             os.ftruncate(fd, 0)
             os.lseek(fd, 0, os.SEEK_SET)
@@ -111,17 +115,23 @@ def holding(book_dir, wallclock=time.time):
         os.close(fd)
 
 
+def holding(book_dir, wallclock=time.time):
+    """Holds the book's narration lock for the `with` block. Raises `Held` while another handle holds it."""
+    os.makedirs(os.path.join(book_dir, WORK), exist_ok=True)
+    return locked(os.path.join(book_dir, WORK, LOCK), lambda who: _held_message(book_dir, who), wallclock)
+
+
 def holder(book_dir, now=time.time):
     """The refusal message while another handle holds the book's narration lock, else None. Creates nothing."""
     try:
-        fd = _open_lock(book_dir, create=False)
+        fd = _open_lock(os.path.join(book_dir, WORK, LOCK), create=False)
     except FileNotFoundError:
         return None
     try:
         if _try_lock(fd):
             _unlock(fd)
             return None
-        return _held_message(book_dir, fd, now())
+        return _held_message(book_dir, _who(fd, now()))
     finally:
         os.close(fd)
 

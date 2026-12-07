@@ -5,6 +5,10 @@ is 404. A request that changes something must carry a JSON body, and an `Origin`
 must name the same host and port as `Host`. When listening on a loopback address, `Host` must be a loopback
 name, which blocks DNS rebinding.
 
+One server at a time serves a books folder: it holds the lock file `<books>/serving.lock` (see
+`narration.locked`) from before it reads the queue until after its runner has closed. It binds its
+port exclusively.
+
 A book's chapter files are served under `/api/listen/<book>/audio/`, answering a single-range `Range`
 request with `206 Partial Content`. `<book>` is a folder directly inside the books folder. A `v`
 query that is not the chapter's current version is refused with 412, so a page never gets bytes of
@@ -20,6 +24,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import sys
 import urllib.parse
 
@@ -38,6 +43,7 @@ RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
 REDO_BATCH = 1
+LOCK = "serving.lock"
 
 
 def is_loopback(host):
@@ -360,23 +366,47 @@ def handler(api):
     return type("BoundHandler", (Handler,), {"api": api})
 
 
-def serve(host, port, *, model=None, books=BOOKS):
+class Server(http.server.ThreadingHTTPServer):
+    """Refuses a port that another socket holds, and keeps any other socket off its own."""
+
+    allow_reuse_address = False
+    allow_reuse_port = False
+    daemon_threads = True
+
+    def server_bind(self):
+        # Without this option, Windows lets a socket that sets SO_REUSEADDR bind a port already held.
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def serve(host, port, *, model=None, books=BOOKS, server_class=Server, runner_class=runner.Runner):
     os.makedirs(books, exist_ok=True)
-    run = runner.Runner(jobs.Queue(books), model=model)
-    loopback = is_loopback(host)
-    server = http.server.ThreadingHTTPServer((host, port), handler(Api(run, loopback=loopback)))
-    server.daemon_threads = True
     shown = f"[{host}]" if ":" in host else host
-    print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
-    if not loopback:
-        print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration",
-              flush=True)
-    run.run()
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-        run.close(timeout=30)
+
+    def refusal(who):
+        return f"{os.path.realpath(books)} is being served by {who}; nothing started"
+
+    with narration.locked(os.path.join(books, LOCK), refusal):
+        try:
+            server = server_class((host, port), Handler)
+        except OSError as e:
+            raise OSError(f"cannot listen on {shown}:{port}: {e.strerror or e}; nothing started") from None
+        try:
+            run = runner_class(jobs.Queue(books), model=model)
+            loopback = is_loopback(host)
+            server.RequestHandlerClass = handler(Api(run, loopback=loopback))
+            print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
+            if not loopback:
+                print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration",
+                      flush=True)
+            run.run()
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                run.close(timeout=30)
+        finally:
+            server.server_close()
     return 0
