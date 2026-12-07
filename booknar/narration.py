@@ -169,13 +169,18 @@ def is_done(sentence, record, narrator_sha, clip):
 
 
 def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch=8, limit=None,
-            out=sys.stdout, clock=time.monotonic, wallclock=time.time):
+            out=sys.stdout, report=None, clock=time.monotonic, wallclock=time.time):
     """Generates the pending sentences of the chosen chapters. Returns the number generated.
 
     `open_engine(narrator_wav, ref_text)` is called only when there is pending work.
     `elite_running()` is checked before that and before each batch; when it is true, `EliteRunning`
     is raised and nothing new is started. `limit` caps the sentences generated in this run.
+    `report(kind, text, record)` receives the `"plan"` message and each `"batch"` message with its
+    runs line; by default `text` is printed to `out`.
     """
+    if report is None:
+        def report(kind, text, record):
+            print(text, file=out, flush=True)
     if batch < 1:
         raise NarrationError("--batch must be at least 1")
     b = load_book(book_dir)
@@ -196,8 +201,8 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
             work.append((c, chapter_done, pending))
     pending_words = sum(s["words"] for _, _, pending in work for _, s in pending)
     pending_count = sum(len(pending) for _, _, pending in work)
-    print(f"{run_done}/{run_total} sentences done; {pending_count} to narrate, {pending_words:,} words",
-          file=out, flush=True)
+    report("plan", f"{run_done}/{run_total} sentences done; {pending_count} to narrate, {pending_words:,} words",
+           {"run_done": run_done, "run_total": run_total, "pending": pending_count, "pending_words": pending_words})
     if not work:
         return 0
 
@@ -220,6 +225,7 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
             t = clock()
             g = engine.generate([s["text"] for _, s in group], seed)
             make_s = clock() - t
+            memory = engine.memory()
             if len(g.clips) != len(group):
                 raise RuntimeError(f"the engine returned {len(g.clips)} clips for {len(group)} sentences")
             for (_, s), clip in zip(group, g.clips):
@@ -244,11 +250,12 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
                     "chapter_done": chapter_done, "chapter_total": chapter_total,
                     "run_done": run_done, "run_total": run_total,
                     "x_realtime": round(audio_s / elapsed, 3), "words_per_second": round(wps, 2),
-                    "remaining_words": remaining, "eta": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(finish))}
+                    "remaining_words": remaining, "eta": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(finish)),
+                    **memory}
             runs.append(line)
-            print(f"{c['id']} {c['title']}  chapter {chapter_done}/{chapter_total}  run {run_done}/{run_total}  "
-                  f"{line['x_realtime']:.2f}x real time  {wps:.1f} words/s  ETA {eta_text(now, finish)}",
-                  file=out, flush=True)
+            report("batch", f"{c['id']} {c['title']}  chapter {chapter_done}/{chapter_total}  "
+                            f"run {run_done}/{run_total}  {line['x_realtime']:.2f}x real time  {wps:.1f} words/s  "
+                            f"ETA {eta_text(now, finish)}", line)
     return made
 
 

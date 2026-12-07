@@ -229,6 +229,18 @@ class Narration(unittest.TestCase):
         self.assertEqual(records[-1]["remaining_words"], 0)
         self.assertEqual(records[0]["words_per_second"], round(14 / 3, 2))  # the fake clock ticks once a call
 
+    def test_the_engines_memory_figures_are_recorded_in_each_runs_line(self):
+        figures = iter([{"allocated_mb": 5360, "reserved_mb": 6100, "gpu_used_mb": 9000},
+                        {"allocated_mb": 5400, "reserved_mb": 6100, "gpu_used_mb": 9010}, {}])
+        with mock.patch.object(engine.FakeEngine, "memory", lambda self: next(figures)):
+            self.run_narrate(numbers={1}, batch=2)
+        runs = os.path.join(self.book_dir, "runs")
+        with open(os.path.join(runs, os.listdir(runs)[0]), encoding="utf-8") as f:
+            records = [json.loads(line) for line in f]
+        self.assertEqual([r.get("allocated_mb") for r in records], [5360, 5400, None])
+        self.assertEqual(records[0]["reserved_mb"], 6100)
+        self.assertEqual(records[1]["gpu_used_mb"], 9010)
+
 
 class Chapters(unittest.TestCase):
     def test_numbers_and_ranges_are_parsed(self):

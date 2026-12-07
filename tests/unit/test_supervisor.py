@@ -1,0 +1,227 @@
+import io
+import json
+import subprocess
+import unittest
+
+from booknar import gpu, guard, supervisor
+
+ELITE_UP = ("\r\nEliteDangerous64.exe         21344 Console                    1  9,876,543 K\r\n")
+ELITE_DOWN = "INFO: No tasks are running which match the specified criteria.\r\n"
+COMMAND = ["python", "-m", "booknar.worker", "--book", "b", "--batch", "8", "--model", "m"]
+
+
+def smi(total, used):
+    return f"{total}, {used}\n"
+
+
+def ran(stdout, code=0):
+    return lambda command, **kw: subprocess.CompletedProcess(command, code, stdout, "")
+
+
+def batch_line(n, sentences=8):
+    return json.dumps({"booknar": "batch", "text": f"batch {n}", "record": {"sentences": sentences}})
+
+
+class FakeProcess:
+    def __init__(self, lines, code, on_line=None):
+        self._lines = lines
+        self.code = code
+        self.on_line = on_line
+        self.killed = False
+
+    def lines(self):
+        for i, line in enumerate(self._lines):
+            if self.on_line:
+                self.on_line(i)
+            yield line
+
+    def wait(self):
+        return self.code
+
+    def kill(self):
+        self.killed = True
+
+
+class Supervisor(unittest.TestCase):
+    def setUp(self):
+        self.tasklist = []  # outputs, one per check; the last repeats
+        self.smi = smi(16303, 2403)  # 13,900 MB free: the spike's chapter 19 run
+        self.processes = []
+        self.started = []
+        self.sleeps = []
+        self.out, self.err = io.StringIO(), io.StringIO()
+
+    def elite_running(self):
+        output = self.tasklist.pop(0) if len(self.tasklist) > 1 else self.tasklist[0]
+        return guard.elite_running(run=ran(output))
+
+    def start(self, command):
+        self.started.append((command, len(self.sleeps)))
+        return self.processes[len(self.started) - 1]
+
+    def supervise(self, batch=8, **kw):
+        return supervisor.supervise(
+            COMMAND, batch=batch, elite_running=self.elite_running,
+            gpu_memory=lambda: gpu.memory(run=ran(self.smi)), start=self.start,
+            sleep=self.sleeps.append, out=self.out, err=self.err, **kw)
+
+    def test_elite_running_at_start_with_on_elite_stop_starts_no_worker_and_exits_three(self):
+        self.tasklist = [ELITE_UP]
+        self.assertEqual(self.supervise(on_elite="stop"), 3)
+        self.assertEqual(self.started, [])
+        self.assertIn("EliteDangerous64.exe is running", self.err.getvalue())
+
+    def test_elite_running_at_start_starts_no_worker_until_it_exits(self):
+        self.tasklist = [ELITE_UP, ELITE_UP, ELITE_UP, ELITE_DOWN]
+        self.processes = [FakeProcess([batch_line(1)], 0)]
+        self.assertEqual(self.supervise(), 0)
+        self.assertEqual(self.sleeps, [30, 30])
+        self.assertEqual(self.started, [(COMMAND, 2)])
+        self.assertIn("waiting for it to exit, checking every 30 s", self.out.getvalue())
+
+    def test_elite_starting_mid_run_restarts_the_worker_after_elite_exits(self):
+        self.tasklist = [ELITE_DOWN, ELITE_UP, ELITE_UP, ELITE_DOWN]
+        first = FakeProcess([batch_line(1), "booknar: EliteDangerous64.exe is running; nothing new started"], 3)
+        second = FakeProcess([batch_line(2, sentences=3), json.dumps({"booknar": "done", "made": 3})], 0)
+        self.processes = [first, second]
+        self.assertEqual(self.supervise(), 0)
+        self.assertEqual(self.started, [(COMMAND, 0), (COMMAND, 1)])
+        self.assertEqual(self.sleeps, [30])
+        lines = self.out.getvalue().splitlines()
+        self.assertEqual(lines[0], "batch 1")
+        self.assertIn("the worker stopped and released the GPU", lines[1])
+        self.assertIn("batch 2", lines)
+        self.assertEqual(lines[-1], "narrated 11 sentences")
+        self.assertTrue(first.killed and second.killed)
+
+    def test_elite_starting_mid_run_with_on_elite_stop_exits_three_without_a_restart(self):
+        self.tasklist = [ELITE_DOWN, ELITE_UP]
+        self.processes = [FakeProcess([batch_line(1)], 3)]
+        self.assertEqual(self.supervise(on_elite="stop"), 3)
+        self.assertEqual(len(self.started), 1)
+        self.assertIn("stopped after 8 sentences", self.err.getvalue())
+
+    def test_too_little_free_memory_refuses_with_both_numbers_and_the_largest_batch_that_fits(self):
+        self.tasklist = [ELITE_DOWN]
+        self.smi = smi(16303, 8000)
+        self.assertEqual(self.supervise(batch=8), 1)
+        self.assertEqual(self.started, [])
+        self.assertIn("8,303 MB free on the GPU; batch 8 needs 10,500 MB; the largest batch that fits is 4",
+                      self.err.getvalue())
+
+    def test_when_no_batch_fits_the_refusal_says_so(self):
+        self.tasklist = [ELITE_DOWN]
+        self.smi = smi(16303, 11000)
+        self.assertEqual(self.supervise(batch=2), 1)
+        self.assertIn("5,303 MB free on the GPU; batch 2 needs 6,500 MB; no batch fits", self.err.getvalue())
+
+    def test_the_spikes_13900_mb_free_starts_batch_8(self):
+        self.tasklist = [ELITE_DOWN]
+        self.processes = [FakeProcess([batch_line(1)], 0)]
+        self.assertEqual(self.supervise(batch=8), 0)
+        self.assertEqual(len(self.started), 1)
+
+    def test_free_memory_is_checked_again_before_a_restart(self):
+        self.tasklist = [ELITE_DOWN, ELITE_UP, ELITE_DOWN]
+        self.processes = [FakeProcess([batch_line(1)], 3, on_line=lambda i: setattr(self, "smi", smi(16303, 9000)))]
+        self.assertEqual(self.supervise(batch=8), 1)
+        self.assertEqual(len(self.started), 1)
+        self.assertIn("batch 8 needs 10,500 MB", self.err.getvalue())
+
+    def test_min_free_mb_overrides_the_table(self):
+        self.tasklist = [ELITE_DOWN]
+        self.assertEqual(self.supervise(batch=8, min_free_mb=14000), 1)
+        self.assertIn("13,900 MB free on the GPU; --min-free-mb needs 14,000 MB", self.err.getvalue())
+
+        self.smi = smi(16303, 9000)
+        self.processes = [FakeProcess([], 0)]
+        self.assertEqual(self.supervise(batch=8, min_free_mb=7000), 0)
+
+    def test_a_batch_between_listed_sizes_needs_the_next_listed_figure(self):
+        self.assertEqual([gpu.required_mb(b) for b in (1, 2, 3, 5, 7, 8, 9)],
+                         [6500, 6500, 7800, 9200, 10500, 10500, None])
+
+    def test_a_batch_above_the_table_needs_min_free_mb(self):
+        self.tasklist = [ELITE_DOWN]
+        self.assertEqual(self.supervise(batch=12), 1)
+        self.assertIn("no free-memory figure for batch 12", self.err.getvalue())
+        self.assertEqual(self.started, [])
+
+    def test_a_failed_worker_is_reported_with_its_last_lines_and_not_restarted(self):
+        self.tasklist = [ELITE_DOWN]
+        noise = [f"warning {i}" for i in range(30)]
+        self.processes = [FakeProcess([batch_line(1), *noise, "Traceback (most recent call last):",
+                                       "RuntimeError: CUDA error"], 1)]
+        self.assertEqual(self.supervise(), 1)
+        self.assertEqual(len(self.started), 1)
+        err = self.err.getvalue().splitlines()
+        self.assertEqual(err[0], "booknar: the worker exited with code 1; its last lines:")
+        self.assertEqual(err[-1], "  RuntimeError: CUDA error")
+        self.assertEqual(len(err), 1 + supervisor.TAIL)
+        self.assertNotIn("batch 1", self.err.getvalue())
+        self.assertTrue(self.processes[0].killed)
+
+    def test_a_message_after_a_carriage_return_is_still_read(self):
+        self.tasklist = [ELITE_DOWN]
+        self.processes = [FakeProcess(["Loading 50%|#####     |\r" + batch_line(1)], 0)]
+        self.supervise()
+        self.assertEqual(self.out.getvalue().splitlines(), ["batch 1", "narrated 8 sentences"])
+
+    def test_a_tasklist_or_nvidia_smi_that_does_not_answer_raises_oserror(self):
+        def hang(command, **kw):
+            raise subprocess.TimeoutExpired(command, kw["timeout"])
+        with self.assertRaises(OSError):
+            guard.elite_running(run=hang)
+        with self.assertRaises(OSError):
+            gpu.memory(run=hang)
+
+    def test_other_worker_output_is_not_printed(self):
+        self.tasklist = [ELITE_DOWN]
+        self.processes = [FakeProcess(["Setting `pad_token_id`", "{\"not\": \"ours\"}", batch_line(1)], 0)]
+        self.supervise()
+        self.assertEqual(self.out.getvalue().splitlines(), ["batch 1", "narrated 8 sentences"])
+
+    def test_a_worker_left_running_by_an_exception_is_killed(self):
+        self.tasklist = [ELITE_DOWN]
+
+        def interrupt(i):
+            raise KeyboardInterrupt
+
+        self.processes = [FakeProcess([batch_line(1)], 0, on_line=interrupt)]
+        with self.assertRaises(KeyboardInterrupt):
+            self.supervise()
+        self.assertTrue(self.processes[0].killed)
+
+
+class Readings(unittest.TestCase):
+    def test_tasklist_output_with_elite_is_read_as_running(self):
+        self.assertTrue(guard.elite_in(ELITE_UP))
+        self.assertFalse(guard.elite_in(ELITE_DOWN))
+
+    def test_a_failed_tasklist_raises_oserror(self):
+        with self.assertRaises(OSError):
+            guard.elite_running(run=ran("", code=1))
+
+    def test_nvidia_smi_output_is_read_from_the_first_card(self):
+        self.assertEqual(gpu.parse_memory("16303, 2364\n8192, 100\n"), (16303, 2364))
+
+    def test_unreadable_nvidia_smi_output_raises_oserror(self):
+        for output, code in (("", 0), ("[N/A], [N/A]\n", 0), (smi(16303, 1), 9)):
+            with self.subTest(output=output), self.assertRaises(OSError):
+                gpu.memory(run=ran(output, code))
+
+    def test_largest_batch_is_the_biggest_whose_figure_fits(self):
+        self.assertEqual([gpu.largest_batch(mb) for mb in (6499, 6500, 9199, 13900)], [None, 2, 4, 8])
+
+    def test_the_worker_runs_under_the_voices_venv_offline_without_writing_bytecode(self):
+        command = supervisor.worker_command("books/b", batch=4, model="m", chapters="19")
+        self.assertEqual(command[:4], [supervisor.PYTHON, "-B", "-m", "booknar.worker"])
+        self.assertEqual(command[-2:], ["--chapters", "19"])
+        env = supervisor.worker_env({"PYTHONPATH": "x"})
+        self.assertEqual((env["PYTHONDONTWRITEBYTECODE"], env["HF_HUB_OFFLINE"]), ("1", "1"))
+        self.assertTrue(env["PYTHONPATH"].startswith(supervisor.REPO))
+        self.assertTrue(env["PYTHONPATH"].endswith("x"))
+
+
+if __name__ == "__main__":
+    unittest.main()

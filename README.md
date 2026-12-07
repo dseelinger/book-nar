@@ -27,9 +27,28 @@ Narrate a book's pending sentences with Qwen3-TTS on the GPU, in batches of 8 (`
 such as `19`, `19,21` or `1-5`. Each sentence becomes `books/moby-dick/work/c019/c019.p003.s001.flac`
 with a line in that chapter's `done.jsonl`. A rerun generates only sentences that are not done, or
 whose text or narrator has changed. One progress line is printed per batch and recorded in
-`books/moby-dick/runs/`. The command starts nothing while `EliteDangerous64.exe` is running and exits
-with code 3:
+`books/moby-dick/runs/`, with PyTorch's peak allocated and reserved GPU memory for the batch and the
+card's memory in use:
 
 ```powershell
 .\run.ps1 narrate --book books/moby-dick --chapters 19
 ```
+
+`narrate` loads the model in a child process and watches it. Qwen and Elite Dangerous cannot share
+the GPU, so before starting that process it checks for `EliteDangerous64.exe`, and while the game
+runs it waits, checking every 30 s. When the game starts mid-run, the child process stops before its
+next batch and exits, which frees all of its GPU memory, and a new one starts once the game has
+exited. With `--on-elite stop`, `narrate` exits with code 3 instead of waiting.
+
+Before each start it also reads the card's free memory with `nvidia-smi` and refuses to start when
+there is less than the batch size needs, naming the free and required MB and the largest batch that
+would fit:
+
+| `--batch` | Free MB needed |
+|---|---|
+| 1–2 | 6,500 |
+| 3–4 | 7,800 |
+| 5–6 | 9,200 |
+| 7–8 | 10,500 |
+
+`--min-free-mb` replaces the figure from the table, and a batch above 8 needs it.

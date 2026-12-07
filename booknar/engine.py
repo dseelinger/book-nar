@@ -1,10 +1,13 @@
 """Speech engines. `generate(texts, seed)` returns a `Generated`: one mono float clip per text.
+`memory()` returns the GPU memory figures for the last `generate` call, in MB, as a dict.
 
 `QwenEngine` imports torch and qwen_tts only in `load`. `FakeEngine` is stdlib, for tests.
 """
 
 import array
 from collections import namedtuple
+
+from booknar import gpu
 
 BASE_MODEL = r"C:\dev\the-heavens-declare\data\spikes\voices\hf\local\Qwen3-TTS-12Hz-1.7B-Base"
 LANGUAGE = "English"
@@ -58,11 +61,24 @@ class QwenEngine:
             torch.cuda.empty_cache()
             torch.manual_seed(seed)
 
+        torch.cuda.reset_peak_memory_stats()
         torch.manual_seed(seed)
         clips, together = in_batch_or_singly(list(texts), call, torch.OutOfMemoryError, recover)
         if len(rates) != 1:
             raise RuntimeError(f"the model returned sample rates {sorted(rates)}")
         return Generated(clips, rates.pop(), together)
+
+    def memory(self):
+        """PyTorch's peak allocated and reserved memory since the last `generate` began, and the card's
+        memory in use now (omitted when `nvidia-smi` cannot be read)."""
+        mb = 1 << 20
+        figures = {"allocated_mb": round(self._torch.cuda.max_memory_allocated() / mb),
+                   "reserved_mb": round(self._torch.cuda.max_memory_reserved() / mb)}
+        try:
+            figures["gpu_used_mb"] = gpu.memory()[1]
+        except OSError:
+            pass
+        return figures
 
 
 class FakeEngine:
@@ -79,3 +95,6 @@ class FakeEngine:
         clips = [array.array("f", bytes(4 * round(len(t.split()) * self.seconds_per_word * self.sample_rate)))
                  for t in texts]
         return Generated(clips, self.sample_rate, len(texts))
+
+    def memory(self):
+        return {}

@@ -1,0 +1,155 @@
+"""`narrate`: runs the narration worker as a child process under the voices venv and watches it.
+
+Before each start it waits out Elite Dangerous (or stops, with `on_elite="stop"`) and checks that the
+card has the free memory the batch size needs. When the worker exits 3 because Elite started, the
+model's GPU memory is released with the process and a new worker is started once Elite has exited.
+Imports no audio or model library.
+"""
+
+import collections
+import json
+import os
+import subprocess
+import sys
+import time
+
+from booknar import gpu, worker
+from booknar.guard import ELITE
+
+PYTHON = r"C:\dev\the-heavens-declare\data\spikes\voices\venv\Scripts\python.exe"
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+POLL_S = 30
+TAIL = 20
+
+
+def worker_command(book, *, batch, model, chapters=None, python=PYTHON):
+    command = [python, "-B", "-m", "booknar.worker", "--book", book, "--batch", str(batch), "--model", model]
+    if chapters:
+        command += ["--chapters", chapters]
+    return command
+
+
+def worker_env(environ=None):
+    """The worker's environment: offline, no bytecode written, `HF_HOME` inside the repository unless
+    set, and the repository on `PYTHONPATH`."""
+    env = dict(os.environ if environ is None else environ)
+    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    env.setdefault("HF_HOME", os.path.join(REPO, ".hf-home"))
+    path = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = REPO + (os.pathsep + path if path else "")
+    return env
+
+
+class Process:
+    """A started worker: its merged stdout and stderr as lines of text."""
+
+    def __init__(self, command, env):
+        self._p = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+
+    def lines(self):
+        for line in self._p.stdout:
+            yield line.rstrip("\r\n")
+
+    def wait(self):
+        return self._p.wait()
+
+    def kill(self):
+        """Ends the process if it is still running and closes its output pipe."""
+        if self._p.poll() is None:
+            self._p.kill()
+            self._p.wait()
+        self._p.stdout.close()
+
+
+def start_process(command):
+    return Process(command, worker_env())
+
+
+def message(line):
+    """The worker's JSON message on `line`, or None when the line is other output. Text up to the
+    last carriage return, such as a progress bar, is ignored."""
+    try:
+        m = json.loads(line.rsplit("\r", 1)[-1])
+    except ValueError:
+        return None
+    return m if isinstance(m, dict) and worker.MARK in m else None
+
+
+def memory_refusal(batch, min_free_mb, gpu_memory):
+    """Why the card has too little free memory for `batch`, or None when it has enough."""
+    total, used = gpu_memory()
+    free = total - used
+    if min_free_mb is not None:
+        need, source = min_free_mb, "--min-free-mb"
+    else:
+        need, source = gpu.required_mb(batch), f"batch {batch}"
+        if need is None:
+            return f"no free-memory figure for batch {batch}; the table stops at " \
+                   f"{max(gpu.REQUIRED_FREE_MB)}. Give --min-free-mb"
+    if free >= need:
+        return None
+    fits = gpu.largest_batch(free)
+    advice = f"the largest batch that fits is {fits}" if fits else "no batch fits"
+    return f"{free:,} MB free on the GPU; {source} needs {need:,} MB; {advice}"
+
+
+def run_worker(process, out):
+    """Prints the worker's progress text until it exits. Returns `(exit code, last lines, made)`."""
+    tail = collections.deque(maxlen=TAIL)
+    made = 0
+    try:
+        for line in process.lines():
+            m = message(line)
+            if m is None:
+                if line.strip():
+                    tail.append(line)
+                continue
+            if m[worker.MARK] == "batch":
+                made += m["record"]["sentences"]
+            if "text" in m:
+                print(m["text"], file=out, flush=True)
+        return process.wait(), list(tail), made
+    finally:
+        process.kill()
+
+
+def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_running, gpu_memory, start,
+              sleep=None, poll_s=POLL_S, out=None, err=None):
+    """Runs `start(command)` until the worker finishes. Returns the exit code: 0 done, 1 refused or
+    failed, 3 Elite Dangerous is running and `on_elite` is `"stop"`."""
+    sleep = sleep or time.sleep
+    out = out or sys.stdout
+    err = err or sys.stderr
+    if batch < 1:
+        print("booknar: --batch must be at least 1", file=err)
+        return 1
+    made = 0
+    while True:
+        if elite_running():
+            if on_elite == "stop":
+                print(f"booknar: {ELITE} is running; nothing new started", file=err)
+                return 3
+            print(f"{ELITE} is running; waiting for it to exit, checking every {poll_s} s", file=out, flush=True)
+            while elite_running():
+                sleep(poll_s)
+            print(f"{ELITE} has exited", file=out, flush=True)
+        refusal = memory_refusal(batch, min_free_mb, gpu_memory)
+        if refusal:
+            print(f"booknar: {refusal}", file=err)
+            return 1
+        code, tail, worker_made = run_worker(start(command), out)
+        made += worker_made
+        if code == 0:
+            print(f"narrated {made} sentences", file=out, flush=True)
+            return 0
+        if code == 3:
+            if on_elite == "stop":
+                print(f"booknar: {ELITE} started; the worker stopped after {made} sentences", file=err)
+                return 3
+            print(f"{ELITE} started; the worker stopped and released the GPU", file=out, flush=True)
+            continue
+        print(f"booknar: the worker exited with code {code}; its last lines:", file=err)
+        for line in tail:
+            print(f"  {line}", file=err)
+        return 1

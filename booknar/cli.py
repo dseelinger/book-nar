@@ -1,7 +1,7 @@
 """The command line: `python -m booknar <command>`.
 
 Modules imported here load no audio or model library (torch, numpy, soundfile). Exit codes: 0 done,
-1 refused or failed, 3 Elite Dangerous is running.
+1 refused or failed, 3 Elite Dangerous is running and `narrate --on-elite stop` was given.
 """
 
 import argparse
@@ -41,6 +41,10 @@ def parser():
                                         "default: every chapter but front matter")
     nar.add_argument("--batch", type=int, default=8, help="sentences per model call (default 8)")
     nar.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder")
+    nar.add_argument("--on-elite", choices=("wait", "stop"), default="wait",
+                     help="while Elite Dangerous runs: wait for it to exit and carry on (default), or stop")
+    nar.add_argument("--min-free-mb", type=int, default=None,
+                     help="free GPU memory needed to start, in MB; default: from the batch size")
     nar.set_defaults(run=run_narrate)
     return p
 
@@ -63,25 +67,25 @@ def run_voice_import(args):
 
 
 def run_narrate(args):
-    from booknar import clips, engine, guard
+    from booknar import engine, gpu, guard, supervisor
 
-    model = args.model or engine.BASE_MODEL
-    numbers = narration.parse_chapters(args.chapters) if args.chapters else None
-    made = narration.narrate(
-        args.book, numbers=numbers, batch=args.batch, writer=clips.FlacWriter(),
-        elite_running=guard.elite_running,
-        open_engine=lambda wav, ref_text: engine.QwenEngine.load(wav, ref_text, model_path=model))
-    print(f"narrated {made} sentences")
+    if args.chapters:
+        narration.parse_chapters(args.chapters)
+    command = supervisor.worker_command(args.book, batch=args.batch, chapters=args.chapters,
+                                        model=args.model or engine.BASE_MODEL)
+    return supervisor.supervise(command, batch=args.batch, min_free_mb=args.min_free_mb,
+                                on_elite=args.on_elite, elite_running=guard.elite_running,
+                                gpu_memory=gpu.memory, start=supervisor.start_process)
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        args.run(args)
+        code = args.run(args)
     except EliteRunning as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 3
     except (book.BookError, narrator.NarratorError, narration.NarrationError, OSError) as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 1
-    return 0
+    return code or 0
