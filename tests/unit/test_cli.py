@@ -1,0 +1,59 @@
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+from booknar import cli
+
+
+class Imports(unittest.TestCase):
+    def test_the_cli_loads_no_audio_or_model_library(self):
+        import booknar.book  # noqa: F401
+        import booknar.narrator  # noqa: F401
+        for name in ("torch", "numpy", "soundfile", "qwen_tts"):
+            self.assertNotIn(name, sys.modules)
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.chapters = os.path.join(self.tmp.name, "chapters.json")
+        with open(self.chapters, "w", encoding="utf-8") as f:
+            json.dump({"frontMatter": True, "chapters": [{"index": 0, "title": "T", "paragraphs": [["One two."]]}]}, f)
+        self.wav = os.path.join(self.tmp.name, "n.wav")
+        with open(self.wav, "wb") as f:
+            f.write(b"RIFF\x04\x00\x00\x00WAVE")
+        self.book_dir = os.path.join(self.tmp.name, "book")
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_import_then_voice_import_write_both_files(self):
+        code, out, _ = self.run_cli("import", self.chapters, "--book", self.book_dir, "--title", "T",
+                                    "--author", "A", "--source", "S")
+        self.assertEqual(code, 0)
+        self.assertIn("1 chapters, 1 sentences, 2 words", out)
+        code, _, _ = self.run_cli("voice", "import", "--book", self.book_dir, "--wav", self.wav,
+                                  "--ref-text", "Hello there.", "--description", "Warm.", "--seed", "7",
+                                  "--model", "VoiceDesign")
+        self.assertEqual(code, 0)
+        with open(os.path.join(self.book_dir, "narrator", "narrator.json"), encoding="utf-8") as f:
+            record = json.load(f)
+        self.assertEqual((record["ref_text"], record["seed"]), ("Hello there.", 7))
+
+    def test_a_refused_import_exits_one_with_a_message(self):
+        code, _, err = self.run_cli("voice", "import", "--book", self.book_dir, "--wav", self.wav,
+                                    "--ref-text", "Hi.", "--description", "d", "--seed", "1", "--model", "m")
+        self.assertEqual(code, 1)
+        self.assertIn("import the book first", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
