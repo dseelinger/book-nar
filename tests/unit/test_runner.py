@@ -2,6 +2,7 @@ import calendar
 import json
 import os
 import queue
+import re
 import tempfile
 import time
 import unittest
@@ -150,6 +151,20 @@ class Runner(unittest.TestCase):
         wait_for(lambda: r.status()["state"] == "failed")
         self.assertIn("RuntimeError: CUDA error", r.status()["error"])
         self.assertEqual(len(self.commands), 1)
+        self.assertEqual(len(self.queue.jobs()), 2)
+        self.assertFalse(self.queue.running)
+
+    def test_a_job_whose_book_is_being_narrated_elsewhere_fails_with_that_message_and_stops_the_queue(self):
+        self.queue.add("typee")
+        self.queue.add("moby-dick")
+        folder = os.path.join(self.root, "typee")
+        with narration.holding(folder):
+            r = self.runner()
+            r.start()
+            wait_for(lambda: r.status()["state"] == "failed")
+        self.assertRegex(r.status()["error"], rf"^booknar: {re.escape(folder)} is being narrated by process "
+                                              rf"{os.getpid()}, since \d\d:\d\d; nothing started$")
+        self.assertEqual(self.commands, [])
         self.assertEqual(len(self.queue.jobs()), 2)
         self.assertFalse(self.queue.running)
 

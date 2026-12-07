@@ -38,7 +38,9 @@ card's memory in use:
 the GPU, so before starting that process it checks for `EliteDangerous64.exe`, and while the game
 runs it waits, checking every 30 s. When the game starts mid-run, the child process stops before its
 next batch and exits, which frees all of its GPU memory, and a new one starts once the game has
-exited. With `--on-elite stop`, `narrate` exits with code 3 instead of waiting.
+exited. With `--on-elite stop`, `narrate` exits with code 3 instead of waiting. `narrate` refuses a
+book that another `narrate` or a `serve` job is narrating, naming that process and when it started,
+and exits with code 1.
 
 Before each start it also reads the card's free memory with `nvidia-smi` and refuses to start when
 there is less than the batch size needs, naming the free and required MB and the largest batch that
@@ -83,7 +85,8 @@ a batch size from 1 to 8, and reorders or removes jobs. The queue is kept in `bo
 **Start** runs the jobs in order, each as `narrate` would, Elite guard and encoding included, and
 removes each one when it finishes. **Pause** lets the worker finish the batch in progress, then it
 exits and the GPU is released. **Stop now** kills the worker, losing at most that batch. Both leave
-the job first in the queue, and **Start** carries on from where it stopped. A server stopped while
+the job first in the queue, and **Start** carries on from where it stopped. A job whose book is
+being narrated by another process fails with a message naming that process, and the queue stops. A server stopped while
 the queue was running starts it again when it next starts.
 
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or

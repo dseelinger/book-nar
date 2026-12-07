@@ -96,7 +96,8 @@ def run_narrate(args):
                                         model=args.model or engine.BASE_MODEL)
     return supervisor.supervise(command, batch=args.batch, min_free_mb=args.min_free_mb,
                                 on_elite=args.on_elite, elite_running=guard.elite_running,
-                                gpu_memory=gpu.memory, start=supervisor.start_process, finish=finish)
+                                gpu_memory=gpu.memory, start=supervisor.start_process, finish=finish,
+                                held=lambda: narration.holder(args.book))
 
 
 def finisher(book_dir, chapters, model, out=None, err=None):

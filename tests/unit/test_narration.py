@@ -1,6 +1,8 @@
+import collections
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 import wave
@@ -20,6 +22,19 @@ def chapter(index, title, sentences_per_paragraph):
 
 class Killed(BaseException):
     """Stands in for the process being killed."""
+
+
+class Midway(engine.FakeEngine):
+    """Calls `during()` once, at the start of its second batch."""
+
+    def __init__(self, during=None, **kw):
+        super().__init__(**kw)
+        self.during = during
+
+    def generate(self, texts, seed):
+        if self.during and len(self.calls) == 1:
+            self.during()
+        return super().generate(texts, seed)
 
 
 class Clock:
@@ -52,8 +67,8 @@ class Narration(unittest.TestCase):
             f.write(data)
         narrator.import_voice(self.book_dir, self.wav, ref_text=ref_text, description="d", seed=7, model="m")
 
-    def run_narrate(self, **kw):
-        self.engine = engine.FakeEngine(sample_rate=8000)
+    def run_narrate(self, during=None, **kw):
+        self.engine = Midway(during, sample_rate=8000)
         self.opened = 0
         self.out = io.StringIO()
 
@@ -219,7 +234,8 @@ class Narration(unittest.TestCase):
         with self.assertRaises(EliteRunning):
             self.run_narrate(batch=8, elite_running=lambda: True)
         self.assertEqual(self.opened, 0)
-        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work")))
+        self.assertEqual(os.listdir(os.path.join(self.book_dir, "work")), [narration.LOCK])
+        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "runs")))
 
     def test_a_limit_caps_the_sentences_generated(self):
         self.assertEqual(self.run_narrate(batch=2, limit=3), 3)
@@ -256,6 +272,67 @@ class Narration(unittest.TestCase):
         self.assertEqual([r.get("allocated_mb") for r in records], [5360, 5400, None])
         self.assertEqual(records[0]["reserved_mb"], 6100)
         self.assertEqual(records[1]["gpu_used_mb"], 9010)
+
+    def narrate_inside(self, book_dir):
+        """Narrates `book_dir` from inside a running `narrate`: `(made or the Held raised, engines opened)`."""
+        opened = []
+
+        def open_engine(wav, ref_text):
+            opened.append(1)
+            return engine.FakeEngine(sample_rate=8000)
+
+        try:
+            made = narration.narrate(book_dir, open_engine=open_engine, writer=clips.WavWriter(),
+                                     elite_running=lambda: False, out=io.StringIO())
+        except narration.Held as e:
+            return e, opened
+        return made, opened
+
+    def done_lines(self, cid):
+        with open(os.path.join(self.book_dir, "work", cid, "done.jsonl"), encoding="utf-8") as f:
+            return collections.Counter(json.loads(line)["id"] for line in f if line.strip())
+
+    def test_a_second_narrate_of_a_book_being_narrated_is_refused_naming_the_holder_and_opens_no_engine(self):
+        seen = []
+        self.assertEqual(self.run_narrate(batch=2, during=lambda: seen.append(self.narrate_inside(self.book_dir))), 9)
+        [(refusal, opened)] = seen
+        self.assertIsInstance(refusal, narration.Held)
+        self.assertRegex(str(refusal), rf"^{re.escape(self.book_dir)} is being narrated by process {os.getpid()}, "
+                                       r"since (\w\w\w )?\d\d:\d\d; nothing started$")
+        self.assertEqual(opened, [])
+        for cid in ("c001", "c002"):
+            self.assertEqual(self.done_lines(cid), collections.Counter(self.sentence_ids(cid)))
+
+    def test_a_narrate_that_paused_met_elite_or_was_killed_leaves_the_book_free_for_the_next(self):
+        def kill():
+            raise Killed()
+
+        for raised, kw in ((narration.Paused, {"pause_requested": lambda: True}),
+                           (EliteRunning, {"elite_running": lambda: True}),
+                           (Killed, {"during": kill})):
+            with self.subTest(raised.__name__):
+                with self.assertRaises(raised):
+                    self.run_narrate(batch=2, **kw)
+                self.assertIsNone(narration.holder(self.book_dir))
+                self.assertEqual(self.run_narrate(batch=2, limit=1), 1)
+
+    def test_two_books_are_narrated_at_once(self):
+        other = os.path.join(self.tmp.name, "other")
+        b = book.from_chapters_json({"frontMatter": True, "chapters": self.chapters},
+                                    title="T", author="A", source="S", source_sha256="0" * 64)
+        atomic.write_json(os.path.join(other, book.FILE), b)
+        narrator.import_voice(other, self.wav, ref_text="The reference words.", description="d", seed=7, model="m")
+        seen = []
+        self.assertEqual(self.run_narrate(batch=2, during=lambda: seen.append(self.narrate_inside(other))), 9)
+        self.assertEqual(seen, [(9, [1])])
+
+    def test_holder_names_the_process_only_while_the_book_is_held_and_creates_nothing(self):
+        self.assertIsNone(narration.holder(self.book_dir))
+        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work")))
+        seen = []
+        self.run_narrate(batch=2, during=lambda: seen.append(narration.holder(self.book_dir)))
+        self.assertIn(f"by process {os.getpid()}, since ", seen[0])
+        self.assertIsNone(narration.holder(self.book_dir))
 
 
 class Chapters(unittest.TestCase):

@@ -1,8 +1,9 @@
 """`narrate`: runs the narration worker as a child process under the voices venv and watches it.
 
-Before each start it waits out Elite Dangerous (or stops, with `on_elite="stop"`) and checks that the
-card has the free memory the batch size needs. When the worker exits 3 because Elite started, the
-model's GPU memory is released with the process and a new worker is started once Elite has exited.
+Before each start it refuses a book another process is narrating, waits out Elite Dangerous (or
+stops, with `on_elite="stop"`) and checks that the card has the free memory the batch size needs.
+When the worker exits 3 because Elite started, the model's GPU memory is released with the process
+and a new worker is started once Elite has exited.
 `finish` is called with a chapter ID when the worker reports that chapter's last sentence done, and
 with None after each worker exits. `halt` ends the run without a new start: `Process.pause` lets the
 worker finish its batch first, `Process.stop` does not. Imports no audio or model library.
@@ -147,9 +148,13 @@ def run_worker(process, out, on_chapter=None, on_message=None):
 
 
 def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_running, gpu_memory, start,
-              finish=None, sleep=None, poll_s=POLL_S, out=None, err=None, halt=None, on_message=None):
+              finish=None, sleep=None, poll_s=POLL_S, out=None, err=None, halt=None, on_message=None,
+              held=None):
     """Runs `start(command)` until the worker finishes. Returns the exit code: 0 done, 1 refused or
     failed, 3 Elite Dangerous is running and `on_elite` is `"stop"`, 4 halted.
+
+    `held()` returns why the book is being narrated elsewhere, or None. It is checked before each
+    start, ahead of Elite and memory; a message refuses the start with 1.
 
     `finish(chapter id or None)` returns False when it failed; the run then ends with 1, not 0.
     `halt()` is checked before each start, between Elite checks, and when a worker exits with other
@@ -176,9 +181,17 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
         print(f"stopped after {made} sentences", file=out, flush=True)
         return PAUSED
 
+    def refused():
+        why = held() if held else None
+        if why:
+            print(f"booknar: {why}", file=err)
+        return bool(why)
+
     while True:
         if halted():
             return stopped()
+        if refused():
+            return 1
         if elite_running():
             if on_elite == "stop":
                 print(f"booknar: {ELITE} is running; nothing new started", file=err)
@@ -191,6 +204,8 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
             print(f"{ELITE} has exited", file=out, flush=True)
             if halted():
                 return stopped()
+            if refused():
+                return 1
         refusal = memory_refusal(batch, min_free_mb, gpu_memory)
         if refusal:
             print(f"booknar: {refusal}", file=err)

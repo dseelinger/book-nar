@@ -32,3 +32,8 @@
   removes jobs, and keeps them in `books/queue.json`. Start runs the jobs in order; Pause finishes the
   batch in progress and releases the GPU; Stop now kills the worker, losing at most that batch.
   `--host` listens on another address, such as a Tailscale one; the page has no login.
+- Fixed: two narrations of one book could run at once and generate the same sentences twice. Now
+  `run.ps1 narrate` refuses a book that another `narrate` or a `serve` job is narrating, naming that
+  process and when it started, and exits with code 1; in `serve` the job fails with that message and
+  the queue stops. The hold is released when its process exits or is killed, so a crashed run never
+  blocks the book.

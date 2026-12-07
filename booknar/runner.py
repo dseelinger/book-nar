@@ -200,7 +200,7 @@ class Runner:
         return self._supervise(command, batch=job["batch"], elite_running=self._check_elite,
                                gpu_memory=self._gpu_memory, start=self._started, finish=finish,
                                sleep=self._sleep, out=self.log, err=self.log, halt=self._halted,
-                               on_message=self._message)
+                               on_message=self._message, held=lambda: narration.holder(folder))
 
     def _started(self, command):
         process = self._start(command)

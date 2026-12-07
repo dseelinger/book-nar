@@ -101,6 +101,23 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(len(self.started), 1)
         self.assertIn("stopped after 8 sentences", self.err.getvalue())
 
+    def test_a_book_being_narrated_elsewhere_is_refused_before_elite_or_memory_is_checked(self):
+        why = "books/b is being narrated by process 18244, since 21:47; nothing started"
+        checked = []
+        code = supervisor.supervise(COMMAND, batch=8, elite_running=lambda: checked.append("elite"),
+                                    gpu_memory=lambda: checked.append("gpu"), start=self.start,
+                                    sleep=self.sleeps.append, out=self.out, err=self.err, held=lambda: why)
+        self.assertEqual(code, 1)
+        self.assertEqual((self.started, checked), ([], []))
+        self.assertEqual(self.err.getvalue(), f"booknar: {why}\n")
+
+    def test_a_book_taken_elsewhere_while_waiting_for_elite_is_refused_when_elite_exits(self):
+        self.tasklist = [ELITE_UP, ELITE_UP, ELITE_DOWN]
+        held = iter([None, "books/b is being narrated by process 18244, since 21:47; nothing started"])
+        self.assertEqual(self.supervise(held=lambda: next(held)), 1)
+        self.assertEqual(self.started, [])
+        self.assertIn("process 18244", self.err.getvalue())
+
     def test_too_little_free_memory_refuses_with_both_numbers_and_the_largest_batch_that_fits(self):
         self.tasklist = [ELITE_DOWN]
         self.smi = smi(16303, 8000)

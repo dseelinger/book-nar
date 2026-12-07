@@ -8,8 +8,13 @@ hash; anything else is pending.
 A batch holds pending sentences of one chapter, in book order. Its seed is 1234 plus the book-order
 index of its first sentence: the 0-based position among all of the book's sentences, front matter
 included.
+
+One `narrate` at a time holds a book: it takes an OS byte-range lock on `<book>/work/narrating.lock`,
+which the OS releases when the holder exits or is killed. The holder writes its PID and start time
+into the file for the refusal message.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -19,18 +24,99 @@ import time
 from booknar import atomic, book, narrator
 from booknar.guard import ELITE, EliteRunning
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 SEED = 1234
 WORK = "work"
 RUNS = "runs"
 DONE = "done.jsonl"
+LOCK = "narrating.lock"
+LOCK_AT = 1 << 20  # Windows locks are mandatory: the locked byte lies past the text so others can read it.
 
 
 class NarrationError(ValueError):
     pass
 
 
+class Held(NarrationError):
+    pass
+
+
 class Paused(Exception):
     pass
+
+
+def _try_lock(fd):
+    """Locks `fd`'s file without waiting. Returns False when another handle holds it."""
+    try:
+        if os.name == "nt":
+            os.lseek(fd, LOCK_AT, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (PermissionError, BlockingIOError):
+        return False
+    return True
+
+
+def _unlock(fd):
+    if os.name == "nt":
+        os.lseek(fd, LOCK_AT, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def _held_message(book_dir, fd, now):
+    os.lseek(fd, 0, os.SEEK_SET)
+    try:
+        record = json.loads(os.read(fd, 4096))
+        who = f"process {int(record['pid'])}, since {eta_text(now, float(record['since']))}"
+    except (ValueError, TypeError, KeyError):
+        who = "another process"
+    return f"{book_dir} is being narrated by {who}; nothing started"
+
+
+def _open_lock(book_dir, create):
+    flags = os.O_RDWR | getattr(os, "O_BINARY", 0) | (os.O_CREAT if create else 0)
+    return os.open(os.path.join(book_dir, WORK, LOCK), flags)
+
+
+@contextlib.contextmanager
+def holding(book_dir, wallclock=time.time):
+    """Holds the book's narration lock for the `with` block. Raises `Held` while another handle holds it."""
+    os.makedirs(os.path.join(book_dir, WORK), exist_ok=True)
+    fd = _open_lock(book_dir, create=True)
+    try:
+        if not _try_lock(fd):
+            raise Held(_held_message(book_dir, fd, wallclock()))
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, json.dumps({"pid": os.getpid(), "since": wallclock()}).encode("utf-8"))
+            yield
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def holder(book_dir, now=time.time):
+    """The refusal message while another handle holds the book's narration lock, else None. Creates nothing."""
+    try:
+        fd = _open_lock(book_dir, create=False)
+    except FileNotFoundError:
+        return None
+    try:
+        if _try_lock(fd):
+            _unlock(fd)
+            return None
+        return _held_message(book_dir, fd, now())
+    finally:
+        os.close(fd)
 
 
 def load_book(book_dir):
@@ -182,6 +268,8 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
     true, `Paused` is raised. `limit` caps the sentences generated in this run.
     `report(kind, text, record)` receives the `"plan"` message and each `"batch"` message with its
     runs line; by default `text` is printed to `out`.
+    The book's narration lock is held from before the plan until return; while another handle holds it,
+    `Held` is raised and nothing is started.
     """
     if report is None:
         def report(kind, text, record):
@@ -191,77 +279,78 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
     b = load_book(book_dir)
     record, wav = load_narrator(book_dir)
     narrator_sha = record["narrator_hash"]
-    chapters = plan(b, select(b, numbers), book_dir, narrator_sha, writer.extension)
+    with holding(book_dir, wallclock):
+        chapters = plan(b, select(b, numbers), book_dir, narrator_sha, writer.extension)
 
-    run_total = sum(len(sentences) for _, sentences, _ in chapters)
-    run_done = run_total - sum(len(pending) for _, _, pending in chapters)
-    work = []
-    room = limit
-    for c, sentences, pending in chapters:
-        chapter_done = len(sentences) - len(pending)
-        if room is not None:
-            pending = pending[:room]
-            room -= len(pending)
-        if pending:
-            work.append((c, chapter_done, pending))
-    pending_words = sum(s["words"] for _, _, pending in work for _, s in pending)
-    pending_count = sum(len(pending) for _, _, pending in work)
-    report("plan", f"{run_done}/{run_total} sentences done; {pending_count} to narrate, {pending_words:,} words",
-           {"run_done": run_done, "run_total": run_total, "pending": pending_count, "pending_words": pending_words})
-    if not work:
-        return 0
+        run_total = sum(len(sentences) for _, sentences, _ in chapters)
+        run_done = run_total - sum(len(pending) for _, _, pending in chapters)
+        work = []
+        room = limit
+        for c, sentences, pending in chapters:
+            chapter_done = len(sentences) - len(pending)
+            if room is not None:
+                pending = pending[:room]
+                room -= len(pending)
+            if pending:
+                work.append((c, chapter_done, pending))
+        pending_words = sum(s["words"] for _, _, pending in work for _, s in pending)
+        pending_count = sum(len(pending) for _, _, pending in work)
+        report("plan", f"{run_done}/{run_total} sentences done; {pending_count} to narrate, {pending_words:,} words",
+               {"run_done": run_done, "run_total": run_total, "pending": pending_count, "pending_words": pending_words})
+        if not work:
+            return 0
 
-    guard(elite_running, pause_requested)
-    engine = open_engine(wav, record["ref_text"])
-    runs = JsonLines(os.path.join(book_dir, RUNS, utc_stamp(wallclock(), "%Y%m%dT%H%M%SZ") + ".jsonl"))
-    made = words = 0
-    audio_s = 0.0
-    started = None
-    for c, chapter_done, pending in work:
-        folder = os.path.join(book_dir, WORK, c["id"])
-        log = JsonLines(os.path.join(folder, DONE))
-        chapter_total = sum(len(p["sentences"]) for p in c["paragraphs"])
-        for start in range(0, len(pending), batch):
-            group = pending[start:start + batch]
-            guard(elite_running, pause_requested)
-            if started is None:
-                started = clock()
-            seed = SEED + group[0][0]
-            t = clock()
-            g = engine.generate([s["text"] for _, s in group], seed)
-            make_s = clock() - t
-            memory = engine.memory()
-            if len(g.clips) != len(group):
-                raise RuntimeError(f"the engine returned {len(g.clips)} clips for {len(group)} sentences")
-            for (_, s), clip in zip(group, g.clips):
-                atomic.write(os.path.join(folder, f"{s['id']}.{writer.extension}"),
-                             lambda f, clip=clip: writer.write(f, clip, g.sample_rate))
-                log.append({"id": s["id"], "text_sha": s["sha256"], "narrator_sha": narrator_sha,
-                            "samples": len(clip), "sample_rate": g.sample_rate, "seed": seed,
-                            "batch": g.together, "made_at": utc_stamp(wallclock())})
-                audio_s += len(clip) / g.sample_rate
-            made += len(group)
-            words += sum(s["words"] for _, s in group)
-            chapter_done += len(group)
-            run_done += len(group)
-            elapsed = max(clock() - started, 1e-9)
-            now = wallclock()
-            remaining = pending_words - words
-            wps = words / elapsed
-            finish = now + remaining / wps if wps else now
-            line = {"at": utc_stamp(now), "chapter": c["id"], "title": c["title"],
-                    "first": group[0][1]["id"], "last": group[-1][1]["id"], "sentences": len(group),
-                    "seed": seed, "batch": g.together, "make_s": round(make_s, 3),
-                    "chapter_done": chapter_done, "chapter_total": chapter_total,
-                    "run_done": run_done, "run_total": run_total,
-                    "x_realtime": round(audio_s / elapsed, 3), "words_per_second": round(wps, 2),
-                    "remaining_words": remaining, "eta": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(finish)),
-                    **memory}
-            runs.append(line)
-            report("batch", f"{c['id']} {c['title']}  chapter {chapter_done}/{chapter_total}  "
-                            f"run {run_done}/{run_total}  {line['x_realtime']:.2f}x real time  "
-                            f"{line['words_per_second']:.1f} words/s  ETA {eta_text(now, finish)}", line)
-    return made
+        guard(elite_running, pause_requested)
+        engine = open_engine(wav, record["ref_text"])
+        runs = JsonLines(os.path.join(book_dir, RUNS, utc_stamp(wallclock(), "%Y%m%dT%H%M%SZ") + ".jsonl"))
+        made = words = 0
+        audio_s = 0.0
+        started = None
+        for c, chapter_done, pending in work:
+            folder = os.path.join(book_dir, WORK, c["id"])
+            log = JsonLines(os.path.join(folder, DONE))
+            chapter_total = sum(len(p["sentences"]) for p in c["paragraphs"])
+            for start in range(0, len(pending), batch):
+                group = pending[start:start + batch]
+                guard(elite_running, pause_requested)
+                if started is None:
+                    started = clock()
+                seed = SEED + group[0][0]
+                t = clock()
+                g = engine.generate([s["text"] for _, s in group], seed)
+                make_s = clock() - t
+                memory = engine.memory()
+                if len(g.clips) != len(group):
+                    raise RuntimeError(f"the engine returned {len(g.clips)} clips for {len(group)} sentences")
+                for (_, s), clip in zip(group, g.clips):
+                    atomic.write(os.path.join(folder, f"{s['id']}.{writer.extension}"),
+                                 lambda f, clip=clip: writer.write(f, clip, g.sample_rate))
+                    log.append({"id": s["id"], "text_sha": s["sha256"], "narrator_sha": narrator_sha,
+                                "samples": len(clip), "sample_rate": g.sample_rate, "seed": seed,
+                                "batch": g.together, "made_at": utc_stamp(wallclock())})
+                    audio_s += len(clip) / g.sample_rate
+                made += len(group)
+                words += sum(s["words"] for _, s in group)
+                chapter_done += len(group)
+                run_done += len(group)
+                elapsed = max(clock() - started, 1e-9)
+                now = wallclock()
+                remaining = pending_words - words
+                wps = words / elapsed
+                finish = now + remaining / wps if wps else now
+                line = {"at": utc_stamp(now), "chapter": c["id"], "title": c["title"],
+                        "first": group[0][1]["id"], "last": group[-1][1]["id"], "sentences": len(group),
+                        "seed": seed, "batch": g.together, "make_s": round(make_s, 3),
+                        "chapter_done": chapter_done, "chapter_total": chapter_total,
+                        "run_done": run_done, "run_total": run_total,
+                        "x_realtime": round(audio_s / elapsed, 3), "words_per_second": round(wps, 2),
+                        "remaining_words": remaining, "eta": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(finish)),
+                        **memory}
+                runs.append(line)
+                report("batch", f"{c['id']} {c['title']}  chapter {chapter_done}/{chapter_total}  "
+                                f"run {run_done}/{run_total}  {line['x_realtime']:.2f}x real time  "
+                                f"{line['words_per_second']:.1f} words/s  ETA {eta_text(now, finish)}", line)
+        return made
 
 
 def guard(elite_running, pause_requested=None):
