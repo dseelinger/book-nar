@@ -55,7 +55,7 @@ def finished(book_dir, chapter, narrator_sha):
     for p in chapter["paragraphs"]:
         for s in p["sentences"]:
             record = done.get(s["id"])
-            if not narration.is_done(s, record, narrator_sha, os.path.join(folder, f"{s['id']}.{EXTENSION}")):
+            if not narration.is_done(s, record, narrator_sha, narration.clip_path(folder, s["id"], record, EXTENSION)):
                 return None
             records.append(record)
     return records
@@ -164,10 +164,12 @@ def encode_chapter(book_dir, chapter, records, ffmpeg=None):
                 call(["-y", "-f", "lavfi", "-i", f"anullsrc=r={rate}:cl=mono", "-af", f"atrim=end_sample={value}",
                       "-c:a", "flac", "-sample_fmt", "s16", gaps[value]], f"making {value} samples of silence")
         listing = os.path.join(tmp, "list.txt")
+        by_id = dict(zip((s["id"] for p in chapter["paragraphs"] for s in p["sentences"]), records, strict=True))
         with open(listing, "w", encoding="utf-8", newline="\n") as f:
             f.write("ffconcat version 1.0\n")
             for kind, value in lay["parts"]:
-                f.write(concat_line(gaps[value] if kind == "gap" else os.path.join(folder, f"{value}.{EXTENSION}")))
+                f.write(concat_line(gaps[value] if kind == "gap"
+                                    else narration.clip_path(folder, value, by_id[value], EXTENSION)))
 
         def make(temp):
             call(["-y", "-f", "concat", "-safe", "0", "-i", listing, "-map", "0:a", "-ac", str(CHANNELS),

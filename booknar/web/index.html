@@ -13,6 +13,7 @@
   <nav>
     <button type="button" class="tab" data-view="progress" aria-pressed="true">Progress</button>
     <button type="button" class="tab" data-view="queue" aria-pressed="false">Queue</button>
+    <button type="button" class="tab" data-view="listen" aria-pressed="false">Listen</button>
   </nav>
   <div class="controls">
     <button type="button" id="start">Start</button>
@@ -67,6 +68,29 @@
       <summary>Chapters of <span id="contents-title"></span></summary>
       <ol id="contents-list" start="0"></ol>
     </details>
+  </section>
+
+  <section id="listen" class="view" hidden>
+    <label class="book-pick">Book
+      <select id="listen-book"></select>
+    </label>
+    <p id="listen-message" class="muted" hidden></p>
+    <div class="listen">
+      <ol id="listen-chapters" class="chapters" start="0" aria-label="Chapters"></ol>
+      <article id="listen-text" class="reading" aria-live="off"></article>
+    </div>
+    <div class="player">
+      <button type="button" id="prev-chapter" title="Start of the previous narrated chapter">⏮ Chapter</button>
+      <button type="button" id="back-paragraph"
+              title="Start of this paragraph, or of the previous one when less than 3 s into this one">⏪ Paragraph</button>
+      <button type="button" id="play" class="primary">Play</button>
+      <button type="button" id="next-chapter" title="Start of the next narrated chapter">Chapter ⏭</button>
+      <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position in the chapter">
+      <span id="clock" class="clock">0:00 / 0:00</span>
+      <button type="button" id="flag" class="danger"
+              title="Make the highlighted sentence again with a new seed; it plays as it is until then">Flag sentence</button>
+    </div>
+    <audio id="audio" preload="metadata"></audio>
   </section>
 </main>
 </body>

@@ -134,3 +134,74 @@ input {
 details { margin-top: 1rem; }
 #contents-list { columns: 2; font-size: 0.85rem; }
 #contents-list li.front { color: var(--muted); }
+
+select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+}
+.book-pick { margin-top: 1rem; max-width: 24rem; }
+
+.listen {
+  display: grid;
+  grid-template-columns: 15rem 1fr;
+  gap: 1.25rem;
+  margin-top: 1rem;
+  padding-bottom: 4.5rem;
+}
+.chapters {
+  margin: 0;
+  padding-left: 2rem;
+  font-size: 0.85rem;
+  max-height: calc(100vh - 14rem);
+  overflow: auto;
+  position: sticky;
+  top: 1rem;
+}
+.chapters li.front, .chapters button:disabled { color: var(--muted); }
+.chapters li.current button { color: var(--accent); font-weight: 600; }
+button.link {
+  display: block;
+  border: none;
+  background: none;
+  padding: 0.1rem 0;
+  text-align: left;
+}
+button.link:disabled { opacity: 1; }
+
+.reading { max-width: 40rem; font-size: 1.05rem; line-height: 1.7; }
+.reading h2 { margin-top: 0; }
+.reading .s { cursor: pointer; border-radius: 3px; }
+.reading .s:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.reading .s.current { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.reading .s.flagged {
+  text-decoration: underline wavy var(--danger);
+  text-underline-offset: 0.25em;
+}
+.reading .s.flagged::after { content: " ⚑"; color: var(--danger); font-size: 0.8em; }
+
+.player {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 1.25rem;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.player button.primary { min-width: 5.5rem; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+#seek { flex: 1; min-width: 8rem; accent-color: var(--accent); }
+.clock { font-variant-numeric: tabular-nums; font-size: 0.9rem; color: var(--muted); min-width: 7rem; }
+.view[hidden] { display: none; }
+
+@media (max-width: 44rem) {
+  .listen { grid-template-columns: 1fr; }
+  .chapters { position: static; max-height: 12rem; }
+}

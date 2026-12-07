@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from booknar import jobs, runner, web
+from booknar import atomic, jobs, runner, web
 from tests.unit.test_jobs import write_book
 
 
@@ -60,7 +60,7 @@ class Api(unittest.TestCase):
             if origin:
                 fields["Origin"] = origin
             data = json.dumps(body or {}).encode()
-        status, content_type, reply = (api or self.api).handle(method, target, headers(**fields), data)
+        status, content_type, reply, _ = (api or self.api).handle(method, target, headers(**fields), data)
         return status, json.loads(reply) if content_type == "application/json" else reply.decode()
 
     def test_a_job_is_added_moved_and_removed_through_the_api(self):
@@ -139,6 +139,7 @@ class Requests(unittest.TestCase):
 
         Once(None, ("127.0.0.1", 50000), None)
         head, _, body = Once.reply_bytes.partition(b"\r\n\r\n")
+        self.head = head.decode("latin-1").split("\r\n")
         return int(head.split(b" ", 2)[1]), body
 
     def get(self, path):
@@ -171,6 +172,79 @@ class Requests(unittest.TestCase):
         status, _ = self.request(b"POST /api/queue HTTP/1.1\r\nHost: 127.0.0.1:8470\r\n"
                                  b"Content-Type: application/json\r\nContent-Length: 10000000\r\n\r\n")
         self.assertEqual(status, 413)
+
+
+class Audio(unittest.TestCase):
+    """Chapter files served with Range support."""
+
+    DATA = bytes(range(256)) * 4
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "books")
+        write_book(os.path.join(self.root, "moby-dick"))
+        atomic.write_bytes(os.path.join(self.root, "moby-dick", "audio", "019.opus"), self.DATA)
+        self.api = web.Api(FakeRunner(jobs.Queue(self.root)))
+
+    def get(self, path="/api/listen/moby-dick/audio/019.opus", range_header=None):
+        fields = {"Host": "127.0.0.1:8470"}
+        if range_header is not None:
+            fields["Range"] = range_header
+        return self.api.handle("GET", path, headers(**fields))
+
+    def test_a_range_request_returns_206_with_its_bytes_and_content_range(self):
+        status, content_type, data, extra = self.get(range_header="bytes=100-199")
+        self.assertEqual((status, content_type, data), (206, "audio/ogg", self.DATA[100:200]))
+        self.assertEqual(extra, {"Accept-Ranges": "bytes", "Content-Range": "bytes 100-199/1024"})
+
+    def test_open_suffix_and_overlong_ranges_end_at_the_last_byte(self):
+        for value in ("bytes=1000-", "bytes=-24", "bytes=1000-5000"):
+            with self.subTest(value=value):
+                status, _, data, extra = self.get(range_header=value)
+                self.assertEqual((status, data, extra["Content-Range"]), (206, self.DATA[1000:], "bytes 1000-1023/1024"))
+
+    def test_without_a_usable_range_the_whole_file_is_sent(self):
+        for value in (None, "bytes=0-1,5-6", "bytes=9-3", "items=0-1", "bytes=-"):
+            with self.subTest(value=value):
+                status, _, data, extra = self.get(range_header=value)
+                self.assertEqual((status, data, extra), (200, self.DATA, {"Accept-Ranges": "bytes"}))
+
+    def test_a_range_past_the_end_is_not_satisfiable(self):
+        for value in ("bytes=1024-", "bytes=-0"):
+            with self.subTest(value=value):
+                status, _, _, extra = self.get(range_header=value)
+                self.assertEqual((status, extra["Content-Range"]), (416, "bytes */1024"))
+
+    def test_a_request_for_an_earlier_encoding_of_the_file_is_refused(self):
+        atomic.write_json(os.path.join(self.root, "moby-dick", "work", "c019", "encoded.json"), {"input_sha": "new"})
+        path = "/api/listen/moby-dick/audio/019.opus"
+        self.assertEqual(self.get(path + "?v=old", range_header="bytes=0-9")[0], 412)
+        self.assertEqual(self.get(path + "?v=new", range_header="bytes=0-9")[0], 206)
+
+    def test_only_a_books_chapter_files_are_served(self):
+        with open(os.path.join(self.root, "moby-dick", "audio", "notes.txt"), "w") as f:
+            f.write("x")
+        for path in ("/api/listen/moby-dick/audio/notes.txt", "/api/listen/moby-dick/audio/../book.json",
+                     "/api/listen/../moby-dick/audio/019.opus", "/api/listen/queue.json/audio/019.opus",
+                     "/api/listen/moby-dick/audio/018.opus", "/api/listen/typee/audio/019.opus",
+                     "/api/listen/moby-dick/audio/19.opus", "/api/listen/.moby/audio/019.opus"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(path)[0], 404)
+
+    def test_a_range_request_through_the_handler_sends_its_headers(self):
+        requests = Requests()
+        requests.handler = web.handler(self.api)
+        status, body = requests.request(b"GET /api/listen/moby-dick/audio/019.opus HTTP/1.1\r\n"
+                                        b"Host: 127.0.0.1:8470\r\nRange: bytes=10-19\r\n\r\n")
+        self.assertEqual((status, body), (206, self.DATA[10:20]))
+        self.assertIn("Content-Range: bytes 10-19/1024", requests.head)
+        self.assertIn("Accept-Ranges: bytes", requests.head)
+        self.assertIn("Content-Length: 10", requests.head)
+        status, body = requests.request(b"HEAD /api/listen/moby-dick/audio/019.opus HTTP/1.1\r\n"
+                                        b"Host: 127.0.0.1:8470\r\n\r\n")
+        self.assertEqual((status, body), (200, b""))
+        self.assertIn("Content-Length: 1024", requests.head)
 
 
 class Hosts(unittest.TestCase):

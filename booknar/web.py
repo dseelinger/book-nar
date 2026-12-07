@@ -4,6 +4,11 @@ Only the files directly in `booknar/web/` are served, by exact path; anything el
 is 404. A request that changes something must carry a JSON body, and an `Origin` header, when sent,
 must name the same host and port as `Host`. When listening on a loopback address, `Host` must be a loopback
 name, which blocks DNS rebinding.
+
+A book's chapter files are served under `/api/listen/<book>/audio/`, answering a single-range `Range`
+request with `206 Partial Content`. `<book>` is a folder directly inside the books folder. A `v`
+query that is not the chapter's current version is refused with 412, so a page never gets bytes of
+two encodings of one file.
 """
 
 import http.server
@@ -14,7 +19,7 @@ import re
 import sys
 import urllib.parse
 
-from booknar import jobs, runner
+from booknar import jobs, listen, narration, runner
 
 BOOKS = "books"
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -23,6 +28,10 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 MAX_BODY = 64 * 1024
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
+LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus))?$")
+RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+AUDIO = "audio/ogg"
+REDO_BATCH = 1
 
 
 def is_loopback(host):
@@ -54,8 +63,43 @@ def static_files(folder=WEB):
     return files
 
 
+def byte_range(value, size):
+    """`(first, last)` byte, inclusive, for a `Range` header value; None to send the whole file, which
+    answers a missing, malformed or multiple range; False when the range cannot be satisfied."""
+    m = RANGE.match((value or "").strip())
+    if not m or not (m.group(1) or m.group(2)):
+        return None
+    if not m.group(1):
+        n = int(m.group(2))
+        return (max(0, size - n), size - 1) if n and size else False
+    first = int(m.group(1))
+    last = int(m.group(2)) if m.group(2) else size - 1
+    if m.group(2) and last < first:
+        return None
+    if first >= size:
+        return False
+    return first, min(last, size - 1)
+
+
+def ranged(path, content_type, range_header):
+    """The file at `path`, or the part of it that `range_header` asks for."""
+    size = os.path.getsize(path)
+    span = byte_range(range_header, size)
+    if span is False:
+        return 416, "text/plain; charset=utf-8", b"range not satisfiable\n", \
+            {"Accept-Ranges": "bytes", "Content-Range": f"bytes */{size}"}
+    with open(path, "rb") as f:
+        if span is None:
+            return 200, content_type, f.read(), {"Accept-Ranges": "bytes"}
+        first, last = span
+        f.seek(first)
+        data = f.read(last - first + 1)
+    return 206, content_type, data, {"Accept-Ranges": "bytes", "Content-Range": f"bytes {first}-{last}/{size}"}
+
+
 class Api:
-    """Answers requests: `handle(method, target, headers, body)` returns `(status, content type, bytes)`."""
+    """Answers requests: `handle(method, target, headers, body)` returns
+    `(status, content type, bytes, extra headers)`."""
 
     def __init__(self, run, *, loopback=True, files=None):
         self.runner = run
@@ -74,9 +118,14 @@ class Api:
             if file is None:
                 return text(404, "not found")
             with open(file, "rb") as f:
-                return 200, TYPES[os.path.splitext(file)[1]], f.read()
+                return 200, TYPES[os.path.splitext(file)[1]], f.read(), {}
         if method == "GET":
-            return self.get(path)
+            try:
+                return self.get(path, headers, urllib.parse.parse_qs(target.partition("?")[2]))
+            except listen.ListenError as e:
+                return text(404, str(e))
+            except (narration.NarrationError, OSError) as e:
+                return text(400, str(e))
         origin = headers.get("Origin")
         if origin is not None and \
                 urllib.parse.urlsplit(origin).netloc.lower() != (headers.get("Host") or "").strip().lower():
@@ -98,7 +147,32 @@ class Api:
         except jobs.QueueError as e:
             return text(400, str(e))
 
-    def get(self, path):
+    def book_folder(self, name):
+        """The folder of the book `name` directly inside the books folder, or None."""
+        if not isinstance(name, str) or not LISTEN.match(f"/api/listen/{name}"):
+            return None
+        real = os.path.realpath(os.path.join(self.queue.root, name))
+        if os.path.dirname(real) != self.queue.root or not os.path.isfile(os.path.join(real, "book.json")):
+            return None
+        return real
+
+    def get(self, path, headers, query=None):
+        m = LISTEN.match(path)
+        if m:
+            folder = self.book_folder(m.group(1))
+            if folder is None:
+                return text(404, f"no book {m.group(1)}")
+            if m.group(3):
+                file = os.path.join(folder, "audio", m.group(3))
+                if not os.path.isfile(file):
+                    return text(404, "not found")
+                wanted = (query or {}).get("v")
+                if wanted and wanted[0] != listen.version(folder, "c" + m.group(3).split(".")[0]):
+                    return text(412, "the chapter has been encoded again; reload it")
+                return ranged(file, AUDIO, headers.get("Range"))
+            if m.group(2):
+                return js(200, listen.chapter(folder, m.group(2)))
+            return js(200, dict(listen.contents(folder), book=m.group(1)))
         if path == "/api/status":
             return js(200, self.runner.status())
         if path == "/api/queue":
@@ -120,6 +194,8 @@ class Api:
         if method == "POST" and path == "/api/queue":
             job = self.queue.add(data.get("book"), data.get("chapters"), data.get("batch", 8))
             return js(201, job)
+        if method == "POST" and path == "/api/flag":
+            return self.flag(data.get("book"), data.get("sentence"))
         m = JOB.match(path)
         if m:
             job_id = int(m.group(1))
@@ -131,13 +207,30 @@ class Api:
                 return js(200, self.runner.queue_view())
         return text(404, "not found")
 
+    def flag(self, name, sentence):
+        """Flags the sentence for regeneration and queues its chapter, unless a job that is not running
+        already narrates that chapter alone."""
+        folder = self.book_folder(name)
+        if folder is None:
+            raise jobs.NotFound(f"no book {name}")
+        try:
+            number, _ = narration.flag(folder, sentence)
+        except (narration.NarrationError, OSError) as e:
+            raise jobs.QueueError(str(e)) from None
+        view = self.runner.queue_view()
+        for job in view["jobs"]:
+            if job["book"] == name and job["chapters"] == str(number) and job["id"] != view["active"]:
+                return js(200, {"sentence": sentence, "job": job, "queued": False})
+        job = self.queue.add(name, str(number), REDO_BATCH)
+        return js(201, {"sentence": sentence, "job": job, "queued": True})
+
 
 def text(status, message):
-    return status, "text/plain; charset=utf-8", (message + "\n").encode("utf-8")
+    return status, "text/plain; charset=utf-8", (message + "\n").encode("utf-8"), {}
 
 
 def js(status, obj):
-    return status, "application/json", json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    return status, "application/json", json.dumps(obj, ensure_ascii=False).encode("utf-8"), {}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -152,6 +245,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.dispatch("POST")
+
+    def do_HEAD(self):
+        self.dispatch("GET")
 
     def do_DELETE(self):
         self.dispatch("DELETE")
@@ -170,8 +266,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.log_error("%s: %s", type(e).__name__, e)
             self.reply(*text(500, "server error"))
 
-    def reply(self, status, content_type, data):
+    def reply(self, status, content_type, data, extra=None):
         self.send_response(status)
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")

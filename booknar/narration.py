@@ -9,6 +9,12 @@ A batch holds pending sentences of one chapter, in book order. Its seed is 1234 
 index of its first sentence: the 0-based position among all of the book's sentences, front matter
 included.
 
+A line in the chapter's `redo.jsonl` flags a done sentence's clip, named by the `seed` and `made_at`
+of its done record. While the sentence's last done record still has them, the redo is outstanding:
+the sentence stays done and is pending too. It is generated alone, with a seed one above every seed
+in its done lines, into `<sentence id>.<seed>.<extension>`, and its done record names that file in
+`clip`. The earlier clip is kept.
+
 One `narrate` at a time holds a book: it takes an OS byte-range lock on `<book>/work/narrating.lock`,
 which the OS releases when the holder exits or is killed. The holder writes its PID and start time
 into the file for the refusal message.
@@ -21,7 +27,7 @@ import os
 import sys
 import time
 
-from booknar import atomic, book, narrator
+from booknar import atomic, book, clips, narrator
 from booknar.guard import ELITE, EliteRunning
 
 if os.name == "nt":
@@ -33,6 +39,7 @@ SEED = 1234
 WORK = "work"
 RUNS = "runs"
 DONE = "done.jsonl"
+REDO = "redo.jsonl"
 LOCK = "narrating.lock"
 LOCK_AT = 1 << 20  # Windows locks are mandatory: the locked byte lies past the text so others can read it.
 
@@ -177,22 +184,45 @@ def select(b, numbers=None):
     return [c for n, c in enumerate(chapters) if n in numbers]
 
 
-def read_done(path):
-    """The last parseable line for each ID in a `done.jsonl`; a missing file is empty."""
-    done = {}
+def read_lines(path):
+    """Every parseable line with a text `id` in a JSON lines file, in order; a missing file has none."""
     try:
         with open(path, "rb") as f:
             lines = f.read().split(b"\n")
     except FileNotFoundError:
-        return done
+        return []
+    records = []
     for line in lines:
         try:
             record = json.loads(line)
         except ValueError:
             continue
         if isinstance(record, dict) and isinstance(record.get("id"), str):
-            done[record["id"]] = record
-    return done
+            records.append(record)
+    return records
+
+
+def read_done(path):
+    """The last parseable line for each ID in a `done.jsonl` or `redo.jsonl`; a missing file is empty."""
+    return {record["id"]: record for record in read_lines(path)}
+
+
+def clip_name(sentence_id, record, extension):
+    """The file name of the clip that the done record `record` describes."""
+    name = record.get("clip") if record else None
+    return name if isinstance(name, str) else f"{sentence_id}.{extension}"
+
+
+def outstanding(record, redo):
+    """True when the redo line `redo` flags the clip that the done record `record` describes."""
+    return (record is not None and redo is not None and "seed" in record
+            and (redo.get("seed"), redo.get("made_at")) == (record.get("seed"), record.get("made_at")))
+
+
+def next_seed(records, sentence_id):
+    """One above every seed in the done lines `records` for the sentence."""
+    seeds = [r["seed"] for r in records if r["id"] == sentence_id and isinstance(r.get("seed"), int)]
+    return max(seeds) + 1 if seeds else SEED
 
 
 class JsonLines:
@@ -236,7 +266,10 @@ def eta_text(now, finish):
 
 
 def plan(b, chapters, book_dir, narrator_sha, extension):
-    """For each chapter, `(chapter, sentences, pending)`; each sentence is `(book index, sentence)`."""
+    """For each chapter, `(chapter, sentences, pending, redo)`; each sentence is `(book index, sentence)`.
+
+    `redo` maps the ID of each pending sentence whose redo is outstanding to the seed to make it with.
+    """
     index = {}
     for c in b["chapters"]:
         for p in c["paragraphs"]:
@@ -245,17 +278,79 @@ def plan(b, chapters, book_dir, narrator_sha, extension):
     result = []
     for c in chapters:
         folder = os.path.join(book_dir, WORK, c["id"])
-        done = read_done(os.path.join(folder, DONE))
+        lines = read_lines(os.path.join(folder, DONE))
+        done = {r["id"]: r for r in lines}
+        flags = read_done(os.path.join(folder, REDO))
         sentences = [(index[s["id"]], s) for p in c["paragraphs"] for s in p["sentences"]]
-        pending = [(i, s) for i, s in sentences if not is_done(s, done.get(s["id"]), narrator_sha,
-                                                                os.path.join(folder, f"{s['id']}.{extension}"))]
-        result.append((c, sentences, pending))
+        pending = []
+        redo = {}
+        for i, s in sentences:
+            record = done.get(s["id"])
+            if not is_done(s, record, narrator_sha, clip_path(folder, s["id"], record, extension)):
+                pending.append((i, s))
+            elif outstanding(record, flags.get(s["id"])):
+                pending.append((i, s))
+                redo[s["id"]] = next_seed(lines, s["id"])
+        result.append((c, sentences, pending, redo))
     return result
+
+
+def clip_path(folder, sentence_id, record, extension):
+    return os.path.join(folder, clip_name(sentence_id, record, extension))
 
 
 def is_done(sentence, record, narrator_sha, clip):
     return (record is not None and record.get("text_sha") == sentence["sha256"]
             and record.get("narrator_sha") == narrator_sha and os.path.isfile(clip))
+
+
+def groups(pending, batch, redo):
+    """`(group, seed)` for each model call, in book order. A sentence in `redo` is alone, with its seed;
+    the others go in runs of up to `batch`, seeded 1234 plus the book-order index of the first."""
+    run = []
+    for item in pending:
+        seed = redo.get(item[1]["id"])
+        if seed is None:
+            run.append(item)
+            continue
+        yield from _batches(run, batch)
+        run = []
+        yield [item], seed
+    yield from _batches(run, batch)
+
+
+def _batches(run, batch):
+    for start in range(0, len(run), batch):
+        group = run[start:start + batch]
+        yield group, SEED + group[0][0]
+
+
+def flag(book_dir, sentence_id, extension=clips.FlacWriter.extension, wallclock=time.time):
+    """Appends a redo line for the sentence's current clip to its chapter's `redo.jsonl`.
+
+    Returns `(chapter number, chapter)`. Raises NarrationError when the book has no such sentence or
+    it is not done.
+    """
+    b = load_book(book_dir)
+    voice, _ = load_narrator(book_dir)
+    cid = sentence_id.split(".", 1)[0] if isinstance(sentence_id, str) else None
+    for number, c in enumerate(b["chapters"]):
+        if c["id"] != cid:
+            continue
+        sentence = next((s for p in c["paragraphs"] for s in p["sentences"] if s["id"] == sentence_id), None)
+        if sentence is None:
+            break
+        folder = os.path.join(book_dir, WORK, cid)
+        record = read_done(os.path.join(folder, DONE)).get(sentence_id)
+        if not is_done(sentence, record, voice["narrator_hash"], clip_path(folder, sentence_id, record, extension)):
+            raise NarrationError(f"{sentence_id} is not narrated yet")
+        if not isinstance(record.get("seed"), int):
+            raise NarrationError(f"{sentence_id}: its done line has no seed; it cannot be flagged")
+        JsonLines(os.path.join(folder, REDO)).append({"id": sentence_id, "seed": record.get("seed"),
+                                                     "made_at": record.get("made_at"),
+                                                     "flagged_at": utc_stamp(wallclock())})
+        return number, c
+    raise NarrationError(f"the book has no sentence {sentence_id!r}")
 
 
 def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch=8, limit=None,
@@ -282,19 +377,19 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
     with holding(book_dir, wallclock):
         chapters = plan(b, select(b, numbers), book_dir, narrator_sha, writer.extension)
 
-        run_total = sum(len(sentences) for _, sentences, _ in chapters)
-        run_done = run_total - sum(len(pending) for _, _, pending in chapters)
+        run_total = sum(len(sentences) for _, sentences, _, _ in chapters)
+        run_done = run_total - sum(len(pending) for _, _, pending, _ in chapters)
         work = []
         room = limit
-        for c, sentences, pending in chapters:
+        for c, sentences, pending, redo in chapters:
             chapter_done = len(sentences) - len(pending)
             if room is not None:
                 pending = pending[:room]
                 room -= len(pending)
             if pending:
-                work.append((c, chapter_done, pending))
-        pending_words = sum(s["words"] for _, _, pending in work for _, s in pending)
-        pending_count = sum(len(pending) for _, _, pending in work)
+                work.append((c, chapter_done, pending, redo))
+        pending_words = sum(s["words"] for _, _, pending, _ in work for _, s in pending)
+        pending_count = sum(len(pending) for _, _, pending, _ in work)
         report("plan", f"{run_done}/{run_total} sentences done; {pending_count} to narrate, {pending_words:,} words",
                {"run_done": run_done, "run_total": run_total, "pending": pending_count, "pending_words": pending_words})
         if not work:
@@ -306,16 +401,14 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
         made = words = 0
         audio_s = 0.0
         started = None
-        for c, chapter_done, pending in work:
+        for c, chapter_done, pending, redo in work:
             folder = os.path.join(book_dir, WORK, c["id"])
             log = JsonLines(os.path.join(folder, DONE))
             chapter_total = sum(len(p["sentences"]) for p in c["paragraphs"])
-            for start in range(0, len(pending), batch):
-                group = pending[start:start + batch]
+            for group, seed in groups(pending, batch, redo):
                 guard(elite_running, pause_requested)
                 if started is None:
                     started = clock()
-                seed = SEED + group[0][0]
                 t = clock()
                 g = engine.generate([s["text"] for _, s in group], seed)
                 make_s = clock() - t
@@ -323,11 +416,12 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
                 if len(g.clips) != len(group):
                     raise RuntimeError(f"the engine returned {len(g.clips)} clips for {len(group)} sentences")
                 for (_, s), clip in zip(group, g.clips):
-                    atomic.write(os.path.join(folder, f"{s['id']}.{writer.extension}"),
+                    named = {"clip": f"{s['id']}.{seed}.{writer.extension}"} if s["id"] in redo else {}
+                    atomic.write(clip_path(folder, s["id"], named, writer.extension),
                                  lambda f, clip=clip: writer.write(f, clip, g.sample_rate))
                     log.append({"id": s["id"], "text_sha": s["sha256"], "narrator_sha": narrator_sha,
                                 "samples": len(clip), "sample_rate": g.sample_rate, "seed": seed,
-                                "batch": g.together, "made_at": utc_stamp(wallclock())})
+                                "batch": g.together, "made_at": utc_stamp(wallclock()), **named})
                     audio_s += len(clip) / g.sample_rate
                 made += len(group)
                 words += sum(s["words"] for _, s in group)

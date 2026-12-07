@@ -37,3 +37,12 @@
   process and when it started, and exits with code 1; in `serve` the job fails with that message and
   the queue stops. The hold is released when its process exits or is killed, so a crashed run never
   blocks the book.
+- Added: the `serve` page has a Listen view. It plays a book's encoded chapters with the chapter's text
+  beside them, highlights the sentence being read, seeks when you click a sentence or move the
+  position bar, and has buttons for play and pause, back a paragraph, and the previous and next
+  chapter. The browser keeps the book and sentence, so reopening the page resumes there. Flag sentence
+  marks the highlighted sentence to be made again with a new seed. The flag goes in
+  `work/<chapter>/redo.jsonl` and queues that chapter as a job, which Start runs; the chapter is then
+  encoded again and the manifest rewritten. Until the new clip is in the chapter file, the old one
+  plays and the page shows the sentence as flagged. Chapter files are served with HTTP Range support,
+  so the browser can seek in them.
