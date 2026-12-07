@@ -1,0 +1,81 @@
+"""Speech engines. `generate(texts, seed)` returns a `Generated`: one mono float clip per text.
+
+`QwenEngine` imports torch and qwen_tts only in `load`. `FakeEngine` is stdlib, for tests.
+"""
+
+import array
+from collections import namedtuple
+
+BASE_MODEL = r"C:\dev\the-heavens-declare\data\spikes\voices\hf\local\Qwen3-TTS-12Hz-1.7B-Base"
+LANGUAGE = "English"
+
+# clips: one per text, in order; together: how many sentences each model call generated.
+Generated = namedtuple("Generated", "clips sample_rate together")
+
+
+def in_batch_or_singly(texts, call, out_of_memory, recover):
+    """`call(texts)`; if that raises `out_of_memory`, `recover()` and then `call([text])` for each.
+
+    Returns `(clips, together)`.
+    """
+    try:
+        return call(texts), len(texts)
+    except out_of_memory:
+        recover()
+    return [call([text])[0] for text in texts], 1
+
+
+class QwenEngine:
+    def __init__(self, model, prompt, torch):
+        self._model = model
+        self._prompt = prompt
+        self._torch = torch
+
+    @classmethod
+    def load(cls, narrator_wav, ref_text, model_path=BASE_MODEL):
+        """Loads the Base model on `cuda:0` and builds the voice-clone prompt from the narrator clip."""
+        import soundfile as sf
+        import torch
+        from qwen_tts import Qwen3TTSModel
+        model = Qwen3TTSModel.from_pretrained(model_path, device_map="cuda:0", dtype=torch.bfloat16,
+                                              attn_implementation="sdpa")
+        audio, sr = sf.read(narrator_wav, dtype="float32")
+        prompt = model.create_voice_clone_prompt(ref_audio=(audio, sr), ref_text=ref_text,
+                                                 x_vector_only_mode=False)
+        return cls(model, prompt, torch)
+
+    def generate(self, texts, seed):
+        torch = self._torch
+        rates = set()
+
+        def call(group):
+            wavs, sr = self._model.generate_voice_clone(
+                text=group, language=[LANGUAGE] * len(group), voice_clone_prompt=self._prompt * len(group))
+            rates.add(sr)
+            return wavs
+
+        def recover():
+            torch.cuda.empty_cache()
+            torch.manual_seed(seed)
+
+        torch.manual_seed(seed)
+        clips, together = in_batch_or_singly(list(texts), call, torch.OutOfMemoryError, recover)
+        if len(rates) != 1:
+            raise RuntimeError(f"the model returned sample rates {sorted(rates)}")
+        return Generated(clips, rates.pop(), together)
+
+
+class FakeEngine:
+    """Silence, `seconds_per_word` long per word. Records each call as `(texts, seed)` in `calls`."""
+
+    def __init__(self, sample_rate=24000, seconds_per_word=0.01):
+        self.sample_rate = sample_rate
+        self.seconds_per_word = seconds_per_word
+        self.calls = []
+
+    def generate(self, texts, seed):
+        texts = list(texts)
+        self.calls.append((texts, seed))
+        clips = [array.array("f", bytes(4 * round(len(t.split()) * self.seconds_per_word * self.sample_rate)))
+                 for t in texts]
+        return Generated(clips, self.sample_rate, len(texts))

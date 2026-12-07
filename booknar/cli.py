@@ -1,13 +1,15 @@
 """The command line: `python -m booknar <command>`.
 
-Modules imported here load no audio or model library (torch, numpy, soundfile).
+Modules imported here load no audio or model library (torch, numpy, soundfile). Exit codes: 0 done,
+1 refused or failed, 3 Elite Dangerous is running.
 """
 
 import argparse
 import os
 import sys
 
-from booknar import book, narrator
+from booknar import book, narration, narrator
+from booknar.guard import EliteRunning
 
 
 def parser():
@@ -32,6 +34,14 @@ def parser():
     vimp.add_argument("--seed", required=True, type=int)
     vimp.add_argument("--model", required=True, help="the model that designed it")
     vimp.set_defaults(run=run_voice_import)
+
+    nar = commands.add_parser("narrate", help="generate the pending sentences of a book's chapters")
+    nar.add_argument("--book", required=True, help="the book's folder, holding book.json and narrator/")
+    nar.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; "
+                                        "default: every chapter but front matter")
+    nar.add_argument("--batch", type=int, default=8, help="sentences per model call (default 8)")
+    nar.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder")
+    nar.set_defaults(run=run_narrate)
     return p
 
 
@@ -52,11 +62,26 @@ def run_voice_import(args):
           f"wav sha256 {r['wav_sha256']}, narrator hash {r['narrator_hash']}")
 
 
+def run_narrate(args):
+    from booknar import clips, engine, guard
+
+    model = args.model or engine.BASE_MODEL
+    numbers = narration.parse_chapters(args.chapters) if args.chapters else None
+    made = narration.narrate(
+        args.book, numbers=numbers, batch=args.batch, writer=clips.FlacWriter(),
+        elite_running=guard.elite_running,
+        open_engine=lambda wav, ref_text: engine.QwenEngine.load(wav, ref_text, model_path=model))
+    print(f"narrated {made} sentences")
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
         args.run(args)
-    except (book.BookError, narrator.NarratorError, OSError) as e:
+    except EliteRunning as e:
+        print(f"booknar: {e}", file=sys.stderr)
+        return 3
+    except (book.BookError, narrator.NarratorError, narration.NarrationError, OSError) as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 1
     return 0

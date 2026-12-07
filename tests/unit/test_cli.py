@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from booknar import cli
 
@@ -12,6 +13,10 @@ from booknar import cli
 class Imports(unittest.TestCase):
     def test_the_cli_loads_no_audio_or_model_library(self):
         import booknar.book  # noqa: F401
+        import booknar.clips  # noqa: F401
+        import booknar.engine  # noqa: F401
+        import booknar.guard  # noqa: F401
+        import booknar.narration  # noqa: F401
         import booknar.narrator  # noqa: F401
         for name in ("torch", "numpy", "soundfile", "qwen_tts"):
             self.assertNotIn(name, sys.modules)
@@ -53,6 +58,17 @@ class Commands(unittest.TestCase):
                                     "--ref-text", "Hi.", "--description", "d", "--seed", "1", "--model", "m")
         self.assertEqual(code, 1)
         self.assertIn("import the book first", err)
+
+    def test_narrate_exits_three_while_elite_runs(self):
+        self.run_cli("import", self.chapters, "--book", self.book_dir, "--title", "T", "--author", "A",
+                     "--source", "S")
+        self.run_cli("voice", "import", "--book", self.book_dir, "--wav", self.wav, "--ref-text", "Hi.",
+                     "--description", "d", "--seed", "1", "--model", "m")
+        with mock.patch("booknar.guard.elite_running", return_value=True):
+            code, _, err = self.run_cli("narrate", "--book", self.book_dir, "--chapters", "0")
+        self.assertEqual(code, 3)
+        self.assertIn("EliteDangerous64.exe is running", err)
+        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work")))
 
 
 if __name__ == "__main__":

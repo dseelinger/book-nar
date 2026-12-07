@@ -1,0 +1,257 @@
+"""Narrates a book's pending sentences in batches into `<book>/work/<chapter id>/`.
+
+Each sentence's clip is `<sentence id>.<extension>`, written through a temporary file and a rename.
+Then a line is appended to the chapter's `done.jsonl` and flushed to disk. A sentence is done when
+its clip exists and the last line for its ID records its current text hash and the book's narrator
+hash; anything else is pending.
+
+A batch holds pending sentences of one chapter, in book order. Its seed is 1234 plus the book-order
+index of its first sentence: the 0-based position among all of the book's sentences, front matter
+included.
+"""
+
+import hashlib
+import json
+import os
+import sys
+import time
+
+from booknar import atomic, book, narrator
+from booknar.guard import ELITE, EliteRunning
+
+SEED = 1234
+WORK = "work"
+RUNS = "runs"
+DONE = "done.jsonl"
+
+
+class NarrationError(ValueError):
+    pass
+
+
+def load_book(book_dir):
+    path = os.path.join(book_dir, book.FILE)
+    if not os.path.isfile(path):
+        raise NarrationError(f"{book_dir}: no {book.FILE}; import the book first")
+    with open(path, encoding="utf-8") as f:
+        b = json.load(f)
+    if b.get("format") != book.FORMAT or b.get("version") != book.VERSION:
+        raise NarrationError(f"{path}: not a {book.FORMAT} version {book.VERSION} file")
+    return b
+
+
+def load_narrator(book_dir):
+    """`narrator.json` and the path of its clip, refused unless the clip's SHA-256 matches `wav_sha256`."""
+    folder = os.path.join(book_dir, narrator.FOLDER)
+    path = os.path.join(folder, narrator.FILE)
+    if not os.path.isfile(path):
+        raise NarrationError(f"{book_dir}: no {narrator.FOLDER}/{narrator.FILE}; import the narrator first")
+    with open(path, encoding="utf-8") as f:
+        record = json.load(f)
+    wav = os.path.join(folder, record["wav"])
+    digest = hashlib.sha256()
+    with open(wav, "rb") as f:
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    if digest.hexdigest() != record["wav_sha256"]:
+        raise NarrationError(f"{wav}: its SHA-256 does not match {narrator.FILE}; import the narrator again")
+    return record, wav
+
+
+def parse_chapters(spec):
+    """Chapter numbers from `"19"`, `"19,21"` or `"19-22"`, as a set of ints."""
+    numbers = set()
+    for part in spec.split(","):
+        part = part.strip()
+        try:
+            if "-" in part:
+                first, last = (int(x) for x in part.split("-", 1))
+                if first > last:
+                    raise ValueError
+                numbers.update(range(first, last + 1))
+            else:
+                numbers.add(int(part))
+        except ValueError:
+            raise NarrationError(f"--chapters: {part!r} is not a chapter number or range") from None
+    return numbers
+
+
+def select(b, numbers=None):
+    """The chapters to narrate, in book order: those numbered, or every chapter but front matter."""
+    chapters = b["chapters"]
+    if numbers is None:
+        return [c for c in chapters if not c["front_matter"]]
+    missing = sorted(n for n in numbers if not 0 <= n < len(chapters))
+    if missing:
+        raise NarrationError(f"--chapters: the book has chapters 0 to {len(chapters) - 1}, not {missing}")
+    return [c for n, c in enumerate(chapters) if n in numbers]
+
+
+def read_done(path):
+    """The last parseable line for each ID in a `done.jsonl`; a missing file is empty."""
+    done = {}
+    try:
+        with open(path, "rb") as f:
+            lines = f.read().split(b"\n")
+    except FileNotFoundError:
+        return done
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and isinstance(record.get("id"), str):
+            done[record["id"]] = record
+    return done
+
+
+class JsonLines:
+    """Appends JSON lines to a file, each flushed to disk.
+
+    Opening ends an unterminated last line, so a torn record stays a line of its own.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        try:
+            with open(path, "r+b") as f:
+                f.seek(0, os.SEEK_END)
+                if f.tell():
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":
+                        f.write(b"\n")
+                        f.flush()
+                        os.fsync(f.fileno())
+        except FileNotFoundError:
+            pass
+
+    def append(self, record):
+        line = json.dumps(record, ensure_ascii=False) + "\n"
+        with open(self.path, "ab") as f:
+            f.write(line.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+
+
+def utc_stamp(t, fmt="%Y-%m-%dT%H:%M:%SZ"):
+    return time.strftime(fmt, time.gmtime(t))
+
+
+def eta_text(now, finish):
+    """`21:47` local time, with the weekday when it is not today: `Tue 03:12`."""
+    at = time.localtime(finish)
+    same_day = time.localtime(now)[:3] == at[:3]
+    return time.strftime("%H:%M" if same_day else "%a %H:%M", at)
+
+
+def plan(b, chapters, book_dir, narrator_sha, extension):
+    """For each chapter, `(chapter, sentences, pending)`; each sentence is `(book index, sentence)`."""
+    index = {}
+    for c in b["chapters"]:
+        for p in c["paragraphs"]:
+            for s in p["sentences"]:
+                index[s["id"]] = len(index)
+    result = []
+    for c in chapters:
+        folder = os.path.join(book_dir, WORK, c["id"])
+        done = read_done(os.path.join(folder, DONE))
+        sentences = [(index[s["id"]], s) for p in c["paragraphs"] for s in p["sentences"]]
+        pending = [(i, s) for i, s in sentences if not is_done(s, done.get(s["id"]), narrator_sha,
+                                                                os.path.join(folder, f"{s['id']}.{extension}"))]
+        result.append((c, sentences, pending))
+    return result
+
+
+def is_done(sentence, record, narrator_sha, clip):
+    return (record is not None and record.get("text_sha") == sentence["sha256"]
+            and record.get("narrator_sha") == narrator_sha and os.path.isfile(clip))
+
+
+def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch=8, limit=None,
+            out=sys.stdout, clock=time.monotonic, wallclock=time.time):
+    """Generates the pending sentences of the chosen chapters. Returns the number generated.
+
+    `open_engine(narrator_wav, ref_text)` is called only when there is pending work.
+    `elite_running()` is checked before that and before each batch; when it is true, `EliteRunning`
+    is raised and nothing new is started. `limit` caps the sentences generated in this run.
+    """
+    if batch < 1:
+        raise NarrationError("--batch must be at least 1")
+    b = load_book(book_dir)
+    record, wav = load_narrator(book_dir)
+    narrator_sha = record["narrator_hash"]
+    chapters = plan(b, select(b, numbers), book_dir, narrator_sha, writer.extension)
+
+    run_total = sum(len(sentences) for _, sentences, _ in chapters)
+    run_done = run_total - sum(len(pending) for _, _, pending in chapters)
+    work = []
+    room = limit
+    for c, sentences, pending in chapters:
+        chapter_done = len(sentences) - len(pending)
+        if room is not None:
+            pending = pending[:room]
+            room -= len(pending)
+        if pending:
+            work.append((c, chapter_done, pending))
+    pending_words = sum(s["words"] for _, _, pending in work for _, s in pending)
+    pending_count = sum(len(pending) for _, _, pending in work)
+    print(f"{run_done}/{run_total} sentences done; {pending_count} to narrate, {pending_words:,} words",
+          file=out, flush=True)
+    if not work:
+        return 0
+
+    guard(elite_running)
+    engine = open_engine(wav, record["ref_text"])
+    runs = JsonLines(os.path.join(book_dir, RUNS, utc_stamp(wallclock(), "%Y%m%dT%H%M%SZ") + ".jsonl"))
+    made = words = 0
+    audio_s = 0.0
+    started = None
+    for c, chapter_done, pending in work:
+        folder = os.path.join(book_dir, WORK, c["id"])
+        log = JsonLines(os.path.join(folder, DONE))
+        chapter_total = sum(len(p["sentences"]) for p in c["paragraphs"])
+        for start in range(0, len(pending), batch):
+            group = pending[start:start + batch]
+            guard(elite_running)
+            if started is None:
+                started = clock()
+            seed = SEED + group[0][0]
+            t = clock()
+            g = engine.generate([s["text"] for _, s in group], seed)
+            make_s = clock() - t
+            if len(g.clips) != len(group):
+                raise RuntimeError(f"the engine returned {len(g.clips)} clips for {len(group)} sentences")
+            for (_, s), clip in zip(group, g.clips):
+                atomic.write(os.path.join(folder, f"{s['id']}.{writer.extension}"),
+                             lambda f, clip=clip: writer.write(f, clip, g.sample_rate))
+                log.append({"id": s["id"], "text_sha": s["sha256"], "narrator_sha": narrator_sha,
+                            "samples": len(clip), "sample_rate": g.sample_rate, "seed": seed,
+                            "batch": g.together, "made_at": utc_stamp(wallclock())})
+                audio_s += len(clip) / g.sample_rate
+            made += len(group)
+            words += sum(s["words"] for _, s in group)
+            chapter_done += len(group)
+            run_done += len(group)
+            elapsed = max(clock() - started, 1e-9)
+            now = wallclock()
+            remaining = pending_words - words
+            wps = words / elapsed
+            finish = now + remaining / wps if wps else now
+            line = {"at": utc_stamp(now), "chapter": c["id"], "title": c["title"],
+                    "first": group[0][1]["id"], "last": group[-1][1]["id"], "sentences": len(group),
+                    "seed": seed, "batch": g.together, "make_s": round(make_s, 3),
+                    "chapter_done": chapter_done, "chapter_total": chapter_total,
+                    "run_done": run_done, "run_total": run_total,
+                    "x_realtime": round(audio_s / elapsed, 3), "words_per_second": round(wps, 2),
+                    "remaining_words": remaining, "eta": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(finish))}
+            runs.append(line)
+            print(f"{c['id']} {c['title']}  chapter {chapter_done}/{chapter_total}  run {run_done}/{run_total}  "
+                  f"{line['x_realtime']:.2f}x real time  {wps:.1f} words/s  ETA {eta_text(now, finish)}",
+                  file=out, flush=True)
+    return made
+
+
+def guard(elite_running):
+    if elite_running():
+        raise EliteRunning(f"{ELITE} is running; nothing new started")
