@@ -21,3 +21,8 @@
   with code 3 instead. It refuses to start when the card has less free memory than the batch size
   needs, naming the free and required MB and the largest batch that fits; `--min-free-mb` overrides
   the figure. Each batch's GPU memory figures are recorded in the run log.
+- Added: when every sentence of a chapter is narrated, `run.ps1 narrate` encodes the chapter to
+  `audio/<number>.opus` (mono Opus, 32 kbps, 0.3 s between sentences and 0.8 s between paragraphs)
+  and writes `manifest.json`, which gives every sentence's start and end in its chapter's file.
+  A chapter is encoded again when any of its clips changes. `run.ps1 encode` and `run.ps1 manifest`
+  do either by hand. `docs/manifest.md` documents the manifest.

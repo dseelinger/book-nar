@@ -1,0 +1,47 @@
+"""Encodes fake-engine FLAC clips with the real ffmpeg and checks the decoded length against the manifest."""
+
+import os
+import tempfile
+import unittest
+
+from booknar import atomic, book, clips, encode, engine, manifest, narration, narrator
+
+RATE = 24000
+
+
+class FfmpegEncode(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.book_dir = os.path.join(self.tmp.name, "O'Brien book")
+        chapters = [{"index": 0, "title": "One",
+                     "paragraphs": [["First sentence of the chapter.", "A second, longer sentence follows it here."],
+                                    ["A new paragraph."]]}]
+        b = book.from_chapters_json({"frontMatter": False, "chapters": chapters}, title="T", author="A",
+                                    source="S", source_sha256="0" * 64)
+        atomic.write_json(os.path.join(self.book_dir, book.FILE), b)
+        wav = os.path.join(self.tmp.name, "n.wav")
+        with open(wav, "wb") as f:
+            f.write(b"RIFF\x04\x00\x00\x00WAVE")
+        narrator.import_voice(self.book_dir, wav, ref_text="Hi.", description="d", seed=1, model="m")
+        narration.narrate(self.book_dir, writer=clips.FlacWriter(), elite_running=lambda: False,
+                          open_engine=lambda w, r: engine.FakeEngine(sample_rate=RATE, seconds_per_word=0.2),
+                          report=lambda *a: None)
+
+    def test_a_chapter_decodes_to_its_clips_plus_gaps_and_the_manifest_ends_there(self):
+        [(chapter, lay)] = encode.update(self.book_dir)
+        path = os.path.join(self.book_dir, "audio", "000.opus")
+        code, size, err = encode.run_ffmpeg(["-i", path, "-f", "s16le", "-ac", "1", "-ar", str(RATE), "pipe:1"])
+        self.assertEqual(code, 0, err)
+        decoded_s = size / 2 / RATE
+        clip_samples = round(0.2 * RATE) * (5 + 7 + 3)
+        self.assertEqual(lay["samples"], clip_samples + round(0.3 * RATE) + round(0.8 * RATE))
+        self.assertAlmostEqual(decoded_s, lay["samples"] / RATE, delta=0.1)
+        m = manifest.write(self.book_dir, model="Base")
+        self.assertTrue(m["chapters"][0]["complete"])
+        self.assertAlmostEqual(m["chapters"][0]["paragraphs"][-1]["sentences"][-1]["end_s"], decoded_s, delta=0.1)
+        self.assertEqual(encode.update(self.book_dir), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

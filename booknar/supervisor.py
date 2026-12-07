@@ -3,7 +3,8 @@
 Before each start it waits out Elite Dangerous (or stops, with `on_elite="stop"`) and checks that the
 card has the free memory the batch size needs. When the worker exits 3 because Elite started, the
 model's GPU memory is released with the process and a new worker is started once Elite has exited.
-Imports no audio or model library.
+`finish` is called with a chapter ID when the worker reports that chapter's last sentence done, and
+with None after each worker exits. Imports no audio or model library.
 """
 
 import collections
@@ -94,8 +95,9 @@ def memory_refusal(batch, min_free_mb, gpu_memory):
     return f"{free:,} MB free on the GPU; {source} needs {need:,} MB; {advice}"
 
 
-def run_worker(process, out):
-    """Prints the worker's progress text until it exits. Returns `(exit code, last lines, made)`."""
+def run_worker(process, out, on_chapter=None):
+    """Prints the worker's progress text until it exits, calling `on_chapter(chapter id)` after a
+    batch that finishes a chapter. Returns `(exit code, last lines, made)`."""
     tail = collections.deque(maxlen=TAIL)
     made = 0
     try:
@@ -105,19 +107,26 @@ def run_worker(process, out):
                 if line.strip():
                     tail.append(line)
                 continue
-            if m[worker.MARK] == "batch":
-                made += m["record"]["sentences"]
             if "text" in m:
                 print(m["text"], file=out, flush=True)
+            if m[worker.MARK] == "batch":
+                record = m["record"]
+                made += record["sentences"]
+                total = record.get("chapter_total")
+                if on_chapter and total is not None and record.get("chapter_done") == total:
+                    on_chapter(record["chapter"])
         return process.wait(), list(tail), made
     finally:
         process.kill()
 
 
 def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_running, gpu_memory, start,
-              sleep=None, poll_s=POLL_S, out=None, err=None):
+              finish=None, sleep=None, poll_s=POLL_S, out=None, err=None):
     """Runs `start(command)` until the worker finishes. Returns the exit code: 0 done, 1 refused or
-    failed, 3 Elite Dangerous is running and `on_elite` is `"stop"`."""
+    failed, 3 Elite Dangerous is running and `on_elite` is `"stop"`.
+
+    `finish(chapter id or None)` returns False when it failed; the run then ends with 1, not 0.
+    """
     sleep = sleep or time.sleep
     out = out or sys.stdout
     err = err or sys.stderr
@@ -125,6 +134,13 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
         print("booknar: --batch must be at least 1", file=err)
         return 1
     made = 0
+    finished = True
+
+    def on_chapter(chapter):
+        nonlocal finished
+        if finish and not finish(chapter):
+            finished = False
+
     while True:
         if elite_running():
             if on_elite == "stop":
@@ -138,11 +154,12 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
         if refusal:
             print(f"booknar: {refusal}", file=err)
             return 1
-        code, tail, worker_made = run_worker(start(command), out)
+        code, tail, worker_made = run_worker(start(command), out, on_chapter)
         made += worker_made
+        on_chapter(None)
         if code == 0:
             print(f"narrated {made} sentences", file=out, flush=True)
-            return 0
+            return 0 if finished else 1
         if code == 3:
             if on_elite == "stop":
                 print(f"booknar: {ELITE} started; the worker stopped after {made} sentences", file=err)

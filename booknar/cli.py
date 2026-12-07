@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 
-from booknar import book, narration, narrator
+from booknar import book, encode, engine, manifest, narration, narrator
 from booknar.guard import EliteRunning
 
 
@@ -46,7 +46,23 @@ def parser():
     nar.add_argument("--min-free-mb", type=int, default=None,
                      help="free GPU memory needed to start, in MB; default: from the batch size")
     nar.set_defaults(run=run_narrate)
+
+    enc = commands.add_parser("encode", help="encode finished chapters to <book>/audio/ and write the manifest")
+    enc.add_argument("--book", required=True, help="the book's folder, holding book.json and work/")
+    enc.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; default: every chapter")
+    enc.add_argument("--force", action="store_true", help="encode finished chapters whose file is current too")
+    enc.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder, named in the manifest")
+    enc.set_defaults(run=run_encode)
+
+    man = commands.add_parser("manifest", help="write <book>/manifest.json")
+    man.add_argument("--book", required=True, help="the book's folder, holding book.json and work/")
+    man.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder, named in the manifest")
+    man.set_defaults(run=run_manifest)
     return p
+
+
+def model_name(path):
+    return os.path.basename(os.path.normpath(path or engine.BASE_MODEL))
 
 
 def run_import(args):
@@ -67,15 +83,55 @@ def run_voice_import(args):
 
 
 def run_narrate(args):
-    from booknar import engine, gpu, guard, supervisor
+    from booknar import gpu, guard, supervisor
 
-    if args.chapters:
-        narration.parse_chapters(args.chapters)
+    numbers = narration.parse_chapters(args.chapters) if args.chapters else None
     command = supervisor.worker_command(args.book, batch=args.batch, chapters=args.chapters,
                                         model=args.model or engine.BASE_MODEL)
+
+    def finish(chapter):
+        try:
+            if chapter is None:
+                ids = {c["id"] for c in narration.select(narration.load_book(args.book), numbers)}
+            else:
+                ids = {chapter}
+            encode_and_write(args.book, ids=ids, force=False, model=model_name(args.model))
+        except (encode.EncodeError, narration.NarrationError, OSError) as e:
+            print(f"booknar: {e}", file=sys.stderr, flush=True)
+            return False
+        return True
+
     return supervisor.supervise(command, batch=args.batch, min_free_mb=args.min_free_mb,
                                 on_elite=args.on_elite, elite_running=guard.elite_running,
-                                gpu_memory=gpu.memory, start=supervisor.start_process)
+                                gpu_memory=gpu.memory, start=supervisor.start_process, finish=finish)
+
+
+def encode_and_write(book_dir, *, ids, force, model):
+    """Encodes the finished chapters among `ids` (every chapter when None) and writes the manifest,
+    printing a line for each."""
+    for chapter, lay in encode.update(book_dir, ids=ids, force=force):
+        print(f"encoded {os.path.join(book_dir, encode.AUDIO, encode.file_name(chapter))}: "
+              f"{chapter['id']} {chapter['title']}, {lay['samples'] / lay['sample_rate']:.1f} s", flush=True)
+    write_manifest(book_dir, model)
+
+
+def write_manifest(book_dir, model):
+    m = manifest.write(book_dir, model=model)
+    complete = sum(c["complete"] for c in m["chapters"])
+    print(f"wrote {os.path.join(book_dir, manifest.FILE)}: {complete} of {len(m['chapters'])} chapters complete",
+          flush=True)
+
+
+def run_encode(args):
+    ids = None
+    if args.chapters:
+        ids = {c["id"] for c in narration.select(narration.load_book(args.book),
+                                                 narration.parse_chapters(args.chapters))}
+    encode_and_write(args.book, ids=ids, force=args.force, model=model_name(args.model))
+
+
+def run_manifest(args):
+    write_manifest(args.book, model_name(args.model))
 
 
 def main(argv=None):
@@ -85,7 +141,7 @@ def main(argv=None):
     except EliteRunning as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 3
-    except (book.BookError, narrator.NarratorError, narration.NarrationError, OSError) as e:
+    except (book.BookError, narrator.NarratorError, narration.NarrationError, encode.EncodeError, OSError) as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 1
     return code or 0

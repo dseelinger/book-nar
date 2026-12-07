@@ -167,6 +167,36 @@ class Supervisor(unittest.TestCase):
         self.supervise()
         self.assertEqual(self.out.getvalue().splitlines(), ["batch 1", "narrated 8 sentences"])
 
+    def test_a_chapter_is_finished_when_its_last_batch_is_reported_and_all_are_swept_after_the_worker_exits(self):
+        self.tasklist = [ELITE_DOWN]
+        calls = []
+
+        def finish(chapter):
+            calls.append((chapter, len(self.out.getvalue().splitlines())))
+            return True
+
+        def chapter_line(n, cid, done, total):
+            return json.dumps({"booknar": "batch", "text": f"batch {n}",
+                               "record": {"sentences": 8, "chapter": cid, "chapter_done": done, "chapter_total": total}})
+
+        self.processes = [FakeProcess([chapter_line(1, "c019", 8, 10), chapter_line(2, "c019", 10, 10),
+                                       chapter_line(3, "c020", 8, 30)], 0)]
+        self.assertEqual(self.supervise(finish=finish), 0)
+        self.assertEqual(calls, [("c019", 2), (None, 3)])
+
+    def test_a_failed_finish_ends_an_otherwise_finished_run_with_one(self):
+        self.tasklist = [ELITE_DOWN]
+        self.processes = [FakeProcess([batch_line(1)], 0)]
+        self.assertEqual(self.supervise(finish=lambda chapter: False), 1)
+        self.assertIn("narrated 8 sentences", self.out.getvalue())
+
+    def test_finished_chapters_are_swept_before_a_restart_after_elite(self):
+        self.tasklist = [ELITE_DOWN, ELITE_UP, ELITE_DOWN]
+        calls = []
+        self.processes = [FakeProcess([batch_line(1)], 3), FakeProcess([batch_line(2)], 0)]
+        self.assertEqual(self.supervise(finish=lambda chapter: calls.append(chapter) or True), 0)
+        self.assertEqual(calls, [None, None])
+
     def test_a_tasklist_or_nvidia_smi_that_does_not_answer_raises_oserror(self):
         def hang(command, **kw):
             raise subprocess.TimeoutExpired(command, kw["timeout"])

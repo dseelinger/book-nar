@@ -52,3 +52,18 @@ would fit:
 | 7–8 | 10,500 |
 
 `--min-free-mb` replaces the figure from the table, and a batch above 8 needs it.
+
+When every sentence of a chapter is done, `narrate` joins its clips with 0.3 s of silence between
+sentences and 0.8 s between paragraphs and encodes them with ffmpeg (on PATH, with libopus) as mono
+Opus at 32 kbps: chapter 19 becomes `books/moby-dick/audio/019.opus`. It then writes
+`books/moby-dick/manifest.json`, which lists every chapter, paragraph and sentence with where each
+sentence starts and ends in its chapter's file. [docs/manifest.md](docs/manifest.md) documents the
+format. A chapter is encoded again when any of its clips changes; the FLAC clips are kept.
+
+`encode` encodes the finished chapters whose file is missing or out of date (all of them with
+`--force`) and writes the manifest; `manifest` writes only the manifest:
+
+```powershell
+.\run.ps1 encode --book books/moby-dick --chapters 19
+.\run.ps1 manifest --book books/moby-dick
+```

@@ -29,6 +29,30 @@ def write(path, fill):
         raise
 
 
+def produce(path, make):
+    """Writes `path` by calling `make(temp)` with the path of an empty temporary file in its folder,
+    then renames that file into place. For a program that writes a file by name.
+
+    If `make` or the rename raises, the temporary file is removed and any previous `path` is left
+    as it was.
+    """
+    folder, name = os.path.split(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=folder, prefix="." + name + ".", suffix=".tmp")
+    os.close(fd)
+    try:
+        make(temp)
+        with open(temp, "r+b") as f:
+            os.fsync(f.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.remove(temp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def write_bytes(path, data):
     write(path, lambda f: f.write(data))
 

@@ -14,9 +14,11 @@ class Imports(unittest.TestCase):
     def test_the_cli_loads_no_audio_or_model_library(self):
         import booknar.book  # noqa: F401
         import booknar.clips  # noqa: F401
+        import booknar.encode  # noqa: F401
         import booknar.engine  # noqa: F401
         import booknar.gpu  # noqa: F401
         import booknar.guard  # noqa: F401
+        import booknar.manifest  # noqa: F401
         import booknar.narration  # noqa: F401
         import booknar.narrator  # noqa: F401
         import booknar.supervisor  # noqa: F401
@@ -80,6 +82,35 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("not a chapter number", err)
         elite.assert_not_called()
+
+    def import_book(self):
+        self.run_cli("import", self.chapters, "--book", self.book_dir, "--title", "T", "--author", "A",
+                     "--source", "S")
+        self.run_cli("voice", "import", "--book", self.book_dir, "--wav", self.wav, "--ref-text", "Hi.",
+                     "--description", "d", "--seed", "1", "--model", "m")
+
+    def test_manifest_lists_every_chapter_as_incomplete_before_any_is_encoded(self):
+        self.import_book()
+        code, out, _ = self.run_cli("manifest", "--book", self.book_dir, "--model", os.path.join("models", "Base", ""))
+        self.assertEqual(code, 0)
+        self.assertIn("0 of 1 chapters complete", out)
+        with open(os.path.join(self.book_dir, "manifest.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["narrator"]["model"], "Base")
+        self.assertFalse(m["chapters"][0]["complete"])
+
+    def test_encode_with_nothing_finished_runs_no_ffmpeg_and_writes_the_manifest(self):
+        self.import_book()
+        with mock.patch("booknar.encode.run_ffmpeg") as ffmpeg:
+            code, out, _ = self.run_cli("encode", "--book", self.book_dir, "--chapters", "0")
+        self.assertEqual(code, 0)
+        ffmpeg.assert_not_called()
+        self.assertTrue(os.path.isfile(os.path.join(self.book_dir, "manifest.json")))
+
+    def test_encode_without_a_book_exits_one(self):
+        code, _, err = self.run_cli("encode", "--book", self.book_dir)
+        self.assertEqual(code, 1)
+        self.assertIn("import the book first", err)
 
 
 if __name__ == "__main__":
