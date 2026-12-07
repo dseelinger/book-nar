@@ -2,6 +2,7 @@
 `memory()` returns the GPU memory figures for the last `generate` call, in MB, as a dict.
 
 `QwenEngine` imports torch and qwen_tts only in `load`. `FakeEngine` is stdlib, for tests.
+`QwenDesigner` and `FakeDesigner` make narrator voices from a description.
 """
 
 import array
@@ -10,6 +11,9 @@ from collections import namedtuple
 from booknar import gpu
 
 BASE_MODEL = r"C:\dev\the-heavens-declare\data\spikes\voices\hf\local\Qwen3-TTS-12Hz-1.7B-Base"
+DESIGN_MODEL = (r"C:\dev\the-heavens-declare\data\spikes\voices\hf\hub\models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+                r"\snapshots\5ecdb67327fd37bb2e042aab12ff7391903235d3")
+DESIGN_MODEL_NAME = "Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 LANGUAGE = "English"
 
 # clips: one per text, in order; together: how many sentences each model call generated.
@@ -79,6 +83,54 @@ class QwenEngine:
         except OSError:
             pass
         return figures
+
+
+class QwenDesigner:
+    """The VoiceDesign model: one clip per call, `design(line, description, language, seed)`
+    returning `(clip, sample_rate)`."""
+
+    def __init__(self, model, torch):
+        self._model = model
+        self._torch = torch
+
+    @classmethod
+    def load(cls, model_path=DESIGN_MODEL):
+        """Loads the VoiceDesign model on `cuda:0`."""
+        import torch
+        from qwen_tts import Qwen3TTSModel
+        model = Qwen3TTSModel.from_pretrained(model_path, device_map="cuda:0", dtype=torch.bfloat16,
+                                              attn_implementation="sdpa")
+        return cls(model, torch)
+
+    def design(self, line, description, language, seed):
+        self._torch.manual_seed(seed)
+        wavs, sr = self._model.generate_voice_design(text=line, language=language, instruct=description)
+        return wavs[0], sr
+
+    def memory(self):
+        """PyTorch's peak allocated and reserved memory in MB since the model was loaded."""
+        mb = 1 << 20
+        return {"allocated_mb": round(self._torch.cuda.max_memory_allocated() / mb),
+                "reserved_mb": round(self._torch.cuda.max_memory_reserved() / mb)}
+
+
+class FakeDesigner:
+    """Silence, `seconds_per_word` long per word of the line, with a first sample that differs by seed.
+    Records each call as `(line, description, language, seed)` in `calls`."""
+
+    def __init__(self, sample_rate=24000, seconds_per_word=0.4):
+        self.sample_rate = sample_rate
+        self.seconds_per_word = seconds_per_word
+        self.calls = []
+
+    def design(self, line, description, language, seed):
+        self.calls.append((line, description, language, seed))
+        clip = array.array("f", bytes(4 * round(len(line.split()) * self.seconds_per_word * self.sample_rate)))
+        clip[0] = (seed % 1000 + 1) / 1000
+        return clip, self.sample_rate
+
+    def memory(self):
+        return {}
 
 
 class FakeEngine:

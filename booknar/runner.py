@@ -1,6 +1,7 @@
 """Runs the queue's jobs one at a time through `supervisor.supervise`, in a thread of the server.
 
-A started queue runs its first job; a job that finishes is removed and the next one starts. Pause
+A started queue runs its first job; a job that finishes is removed and the next one starts. A
+design job runs the design worker, with the same Elite and free-memory checks. Pause
 lets the worker finish its batch, then the worker exits; Stop now kills it, losing at most that
 batch. Either leaves the job first in the queue and the queue stopped. A failed job also stops the
 queue. Whether the queue is started is kept in the queue file, so a restarted server carries on.
@@ -62,12 +63,23 @@ def eta_text(record):
     return narration.eta_text(now, finish)
 
 
+def describe(job):
+    """The log line that starts a job."""
+    head = f"job {job['id']}: {job['title']} ({job['book']})"
+    if jobs.kind(job) == jobs.DESIGN:
+        seeds = job["seeds"]
+        return f"{head}, design {len(seeds)} {job['language']} voices, seeds {seeds[0]}-{seeds[-1]}"
+    return f"{head}, chapters {job['chapters'] or 'all'}, batch {job['batch']}"
+
+
 class Runner:
-    def __init__(self, queue, *, model=None, supervise=supervisor.supervise, start=supervisor.start_process,
+    def __init__(self, queue, *, model=None, design_model=None, supervise=supervisor.supervise,
+                 start=supervisor.start_process,
                  elite_running=guard.elite_running, gpu_memory=gpu.memory, finisher=cli.finisher,
                  clock=time.time, echo=sys.stdout):
         self.queue = queue
         self.model = model
+        self.design_model = design_model
         self._supervise = supervise
         self._start = start
         self._elite_running = elite_running
@@ -166,8 +178,7 @@ class Runner:
                 self._plan = self._batch = self._batch_text = None
                 self._state = "running"
                 self._wake.clear()
-            self.log.write(f"job {job['id']}: {job['title']} ({job['book']}), "
-                           f"chapters {job['chapters'] or 'all'}, batch {job['batch']}\n")
+            self.log.write(describe(job) + "\n")
             try:
                 code = self._run(job)
             except Exception as e:  # a job's failure must not end the thread
@@ -194,6 +205,15 @@ class Runner:
 
     def _run(self, job):
         folder = self.queue.folder(job)
+        if jobs.kind(job) == jobs.DESIGN:
+            command = supervisor.design_command(folder, description=job["description"], ref_text=job["ref_text"],
+                                                language=job["language"], seeds=job["seeds"],
+                                                model=self.design_model or engine.DESIGN_MODEL)
+            return self._supervise(command, batch=1, min_free_mb=gpu.DESIGN_FREE_MB, need_for="voice design",
+                                   elite_running=self._check_elite, gpu_memory=self._gpu_memory,
+                                   start=self._started, sleep=self._sleep, out=self.log, err=self.log,
+                                   halt=self._halted, on_message=self._message, unit="candidates",
+                                   verb="designed")
         command = supervisor.worker_command(folder, batch=job["batch"], chapters=job["chapters"],
                                             model=self.model or engine.BASE_MODEL)
         finish = self._finisher(folder, job["chapters"], cli.model_name(self.model), out=self.log, err=self.log)
@@ -243,6 +263,9 @@ class Runner:
         with self._lock:
             if m.get("booknar") == "plan":
                 self._plan = m.get("record")
+            elif m.get("booknar") == "candidate" and isinstance(m.get("record"), dict):
+                r = m["record"]
+                self._plan = dict(self._plan or {}, run_done=r.get("run_done"), run_total=r.get("run_total"))
             elif m.get("booknar") == "batch":
                 self._batch = m.get("record")
                 self._batch_text = m.get("text")

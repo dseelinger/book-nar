@@ -46,3 +46,10 @@
   encoded again and the manifest rewritten. Until the new clip is in the chapter file, the old one
   plays and the page shows the sentence as flagged. Chapter files are served with HTTP Range support,
   so the browser can seek in them.
+- Added: the `serve` page has a Voice view for designing a book's narrator with the Qwen3-TTS
+  VoiceDesign model. Give a description, a reference line, a language and a number of candidates
+  (default 3); Design queues a job that makes one candidate per seed in `narrator/candidates/`, a WAV
+  with a JSON beside it, under the same Elite guard and free-memory check as narration. The page plays
+  the candidates, and Use this voice makes one the narrator as `voice import` does. When sentences
+  are already narrated with the current voice, it says how many would be generated again and asks
+  before switching.

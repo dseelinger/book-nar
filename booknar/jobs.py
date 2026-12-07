@@ -1,28 +1,40 @@
 """The narration queue, `<books>/queue.json`: jobs in the order they run, and whether the queue is started.
 
-A job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the book's folder relative to the
-books folder, with `/` separators, and `chapters` a `--chapters` value or None. Every change is
-written through a temporary file and a rename.
+A narration job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the book's folder
+relative to the books folder, with `/` separators, and `chapters` a `--chapters` value or None. A
+design job is `{"id", "kind": "design", "book", "title", "description", "ref_text", "language",
+"seeds"}`. A job without `kind` is a narration job. Every change is written through a temporary file
+and a rename.
 """
 
 import json
 import os
 import threading
 
-from booknar import atomic, book, gpu, narration
+from booknar import atomic, book, design, gpu, narration
 
 FORMAT = "booknar-queue"
 VERSION = 1
 FILE = "queue.json"
 MAX_BATCH = max(gpu.REQUIRED_FREE_MB)
+NARRATE = "narrate"
+DESIGN = "design"
 
 
 class QueueError(ValueError):
     pass
 
 
+def kind(job):
+    return job.get("kind", NARRATE)
+
+
 class NotFound(QueueError):
     pass
+
+
+def _copy(job):
+    return {k: list(v) if isinstance(v, list) else v for k, v in job.items()}
 
 
 class Queue:
@@ -52,11 +64,11 @@ class Queue:
 
     def jobs(self):
         with self._lock:
-            return [dict(j) for j in self._jobs]
+            return [_copy(j) for j in self._jobs]
 
     def first(self):
         with self._lock:
-            return dict(self._jobs[0]) if self._jobs else None
+            return _copy(self._jobs[0]) if self._jobs else None
 
     @property
     def running(self):
@@ -112,6 +124,32 @@ class Queue:
             self._next += 1
             self._save()
             return dict(job)
+
+    def add_design(self, folder, description, ref_text, language, count=3):
+        """Appends a design job for `count` candidates and returns it. Its seeds follow every seed
+        used by the book's candidates and its queued design jobs. Raises QueueError when refused."""
+        if not isinstance(folder, str) or not folder.strip():
+            raise QueueError("give the book's folder")
+        try:
+            description, ref_text = design.check(description, ref_text, language, count)
+        except design.DesignError as e:
+            raise QueueError(str(e)) from None
+        rel = self.resolve(folder.strip())
+        book_dir = os.path.join(self.root, *rel.split("/"))
+        try:
+            b = narration.load_book(book_dir)
+        except (narration.NarrationError, OSError, ValueError) as e:
+            raise QueueError(str(e)) from None
+        with self._lock:
+            used = design.used_seeds(book_dir)
+            used.update(s for j in self._jobs if kind(j) == DESIGN and j["book"] == rel for s in j["seeds"])
+            first = max(used, default=0) + 1
+            job = {"id": self._next, "kind": DESIGN, "book": rel, "title": b["title"], "description": description,
+                   "ref_text": ref_text, "language": language, "seeds": list(range(first, first + count))}
+            self._jobs.append(job)
+            self._next += 1
+            self._save()
+            return _copy(job)
 
     def remove(self, job_id):
         with self._lock:

@@ -9,6 +9,9 @@ QUERY = ["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noh
 # context and allocator overhead.
 REQUIRED_FREE_MB = {2: 6500, 4: 7800, 6: 9200, 8: 10500}
 
+# Free MB a voice design job needs: batch 2's figure. One 7 s candidate peaked at 4,223 MB allocated.
+DESIGN_FREE_MB = REQUIRED_FREE_MB[2]
+
 
 def parse_memory(output):
     """`(total, used)` MB from the first line of `nvidia-smi` CSV output. Raises ValueError."""

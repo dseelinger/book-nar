@@ -9,6 +9,10 @@ A book's chapter files are served under `/api/listen/<book>/audio/`, answering a
 request with `206 Partial Content`. `<book>` is a folder directly inside the books folder. A `v`
 query that is not the chapter's current version is refused with 412, so a page never gets bytes of
 two encodings of one file.
+
+A book's voice candidates are served as WAV under `/api/voice/<book>/candidates/`, and its narrator
+clip as `/api/voice/<book>/narrator.wav`. Choosing a candidate that would make done sentences be
+generated again needs `confirm` set to their number; it is refused while the book is being narrated.
 """
 
 import http.server
@@ -19,7 +23,7 @@ import re
 import sys
 import urllib.parse
 
-from booknar import jobs, listen, narration, runner
+from booknar import design, jobs, listen, narration, narrator, runner
 
 BOOKS = "books"
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -29,8 +33,10 @@ MAX_BODY = 64 * 1024
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
 LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus))?$")
+VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav)?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
+WAV = "audio/wav"
 REDO_BATCH = 1
 
 
@@ -146,6 +152,8 @@ class Api:
             return text(409, str(e))
         except jobs.QueueError as e:
             return text(400, str(e))
+        except (design.DesignError, narration.NarrationError, narrator.NarratorError, OSError) as e:
+            return text(400, str(e))
 
     def book_folder(self, name):
         """The folder of the book `name` directly inside the books folder, or None."""
@@ -157,6 +165,9 @@ class Api:
         return real
 
     def get(self, path, headers, query=None):
+        m = VOICE.match(path)
+        if m:
+            return self.voice(m, headers)
         m = LISTEN.match(path)
         if m:
             folder = self.book_folder(m.group(1))
@@ -196,6 +207,14 @@ class Api:
             return js(201, job)
         if method == "POST" and path == "/api/flag":
             return self.flag(data.get("book"), data.get("sentence"))
+        if method == "POST" and path == "/api/voice/design":
+            if self.book_folder(data.get("book")) is None:
+                raise jobs.NotFound(f"no book {data.get('book')}")
+            job = self.queue.add_design(data.get("book"), data.get("description"), data.get("ref_text"),
+                                        data.get("language"), data.get("count", 3))
+            return js(201, job)
+        if method == "POST" and path == "/api/voice/choose":
+            return self.choose(data.get("book"), data.get("seed"), data.get("confirm"))
         m = JOB.match(path)
         if m:
             job_id = int(m.group(1))
@@ -219,10 +238,61 @@ class Api:
             raise jobs.QueueError(str(e)) from None
         view = self.runner.queue_view()
         for job in view["jobs"]:
-            if job["book"] == name and job["chapters"] == str(number) and job["id"] != view["active"]:
+            if jobs.kind(job) == jobs.NARRATE and job["book"] == name and job["chapters"] == str(number) \
+                    and job["id"] != view["active"]:
                 return js(200, {"sentence": sentence, "job": job, "queued": False})
         job = self.queue.add(name, str(number), REDO_BATCH)
         return js(201, {"sentence": sentence, "job": job, "queued": True})
+
+
+    def voice(self, m, headers):
+        """The Voice page's data for a book, or one of its clips."""
+        folder = self.book_folder(m.group(1))
+        if folder is None:
+            return text(404, f"no book {m.group(1)}")
+        if m.group(2):
+            record = design.current_narrator(folder)
+            file = os.path.join(folder, narrator.FOLDER, narrator.WAV)
+            if record is None or not os.path.isfile(file):
+                return text(404, "the book has no narrator yet")
+            return ranged(file, WAV, headers.get("Range"))
+        if m.group(3):
+            seed = int(m.group(3))
+            if design.read(folder, seed) is None:
+                return text(404, f"no candidate {seed}")
+            return ranged(design.wav_path(folder, seed), WAV, headers.get("Range"))
+        view = self.runner.queue_view()
+        queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.DESIGN and j["book"] == m.group(1)]
+        return js(200, dict(design.view(folder), book=m.group(1), jobs=queued, active=view["active"]))
+
+    def choose(self, name, seed, confirm):
+        """Makes candidate `seed` the book's narrator. When that would generate done sentences again,
+        `confirm` must be their number."""
+        folder = self.book_folder(name)
+        if folder is None:
+            raise jobs.NotFound(f"no book {name}")
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise jobs.QueueError("seed must be a whole number")
+        view = self.runner.queue_view()
+        for job in view["jobs"]:
+            if job["id"] == view["active"] and jobs.kind(job) == jobs.NARRATE and job["book"] == name:
+                raise runner.Busy("the book is being narrated; pause or stop the job first")
+        held = narration.holder(folder)
+        if held:
+            raise runner.Busy(held)
+        try:
+            count = design.regenerated(folder, seed)
+        except design.DesignError as e:
+            raise jobs.NotFound(str(e)) from None
+        if count and confirm != count:
+            raise runner.Busy(f"{count:,} sentences narrated with the current voice would be generated again; "
+                              f"confirm to switch")
+        try:
+            record = design.choose(folder, seed)
+        except narration.Held as e:
+            raise runner.Busy(str(e)) from None
+        return js(200, {"narrator": {k: record[k] for k in ("description", "ref_text", "seed", "model")},
+                        "regenerate": count})
 
 
 def text(status, message):

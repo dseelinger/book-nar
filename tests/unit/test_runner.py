@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 
-from booknar import jobs, narration, runner, supervisor
+from booknar import engine, gpu, jobs, narration, runner, supervisor
 from tests.unit.test_jobs import write_book
 
 
@@ -219,6 +219,50 @@ class Runner(unittest.TestCase):
         self.assertTrue(self.workers[0].stopped)
         self.assertTrue(jobs.Queue(self.root).running)
         self.assertEqual(len(self.queue.jobs()), 1)
+
+    def candidate_line(self, seed, done, total):
+        return json.dumps({"booknar": "candidate", "text": f"candidate {seed}",
+                           "record": {"seed": seed, "run_done": done, "run_total": total}})
+
+    def test_a_design_job_runs_the_design_worker_with_its_settings_and_is_removed_when_done(self):
+        self.queue.add_design("typee", "-A low voice.", "A line of words.", "German", 2)
+        self.queue.add("moby-dick")
+        self.workers = [Worker(batches=0, extra=[self.candidate_line(1, 1, 2), self.candidate_line(2, 2, 2)]),
+                        Worker()]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: not self.queue.jobs() and r.status()["state"] == "idle")
+        design = self.commands[0]
+        self.assertEqual(design[2:4], ["-m", "booknar.design_worker"])
+        self.assertIn("--description=-A low voice.", design)
+        self.assertIn("--language=German", design)
+        self.assertEqual(design[design.index("--seeds") + 1], "1,2")
+        self.assertEqual(design[design.index("--model") + 1], engine.DESIGN_MODEL)
+        self.assertEqual(self.commands[1][2:4], ["-m", "booknar.worker"])
+        log = r.status()["log"]
+        self.assertIn("job 1: Typee (typee), design 2 German voices, seeds 1-2", log)
+        self.assertIn("designed 2 candidates", log)
+
+    def test_a_design_job_shows_its_candidates_done_as_the_jobs_count(self):
+        self.queue.add_design("typee", "A low voice.", "A line of words.", "English", 2)
+        self.workers = [Worker(batches=0, hold=True, extra=[self.candidate_line(1, 1, 2)])]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: (r.status()["plan"] or {}).get("run_done") == 1)
+        self.assertEqual(r.status()["plan"]["run_total"], 2)
+        r.stop()
+
+    def test_a_design_job_needs_the_design_figure_free_on_the_card(self):
+        self.queue.add_design("typee", "A low voice.", "A line of words.", "English", 1)
+        r = runner.Runner(self.queue, start=self.start, elite_running=lambda: False,
+                          gpu_memory=lambda: (8000, 3000), echo=None)
+        self.addCleanup(r.close, 5)
+        r.run()
+        r.start()
+        wait_for(lambda: r.status()["state"] == "failed")
+        self.assertEqual(r.status()["error"],
+                         f"booknar: 5,000 MB free on the GPU; voice design needs {gpu.DESIGN_FREE_MB:,} MB")
+        self.assertEqual(self.commands, [])
 
 
 class Log(unittest.TestCase):

@@ -363,8 +363,8 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
     true, `Paused` is raised. `limit` caps the sentences generated in this run.
     `report(kind, text, record)` receives the `"plan"` message and each `"batch"` message with its
     runs line; by default `text` is printed to `out`.
-    The book's narration lock is held from before the plan until return; while another handle holds it,
-    `Held` is raised and nothing is started.
+    The book's narration lock is held from before the narrator is read until return; while another
+    handle holds it, `Held` is raised and nothing is started.
     """
     if report is None:
         def report(kind, text, record):
@@ -372,9 +372,9 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
     if batch < 1:
         raise NarrationError("--batch must be at least 1")
     b = load_book(book_dir)
-    record, wav = load_narrator(book_dir)
-    narrator_sha = record["narrator_hash"]
     with holding(book_dir, wallclock):
+        record, wav = load_narrator(book_dir)
+        narrator_sha = record["narrator_hash"]
         chapters = plan(b, select(b, numbers), book_dir, narrator_sha, writer.extension)
 
         run_total = sum(len(sentences) for _, sentences, _, _ in chapters)

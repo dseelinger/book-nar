@@ -35,6 +35,12 @@ def worker_command(book, *, batch, model, chapters=None, python=PYTHON):
     return command
 
 
+def design_command(book, *, description, ref_text, language, seeds, model, python=PYTHON):
+    return [python, "-B", "-m", "booknar.design_worker", "--book", book, f"--description={description}",
+            f"--ref-text={ref_text}", f"--language={language}", "--seeds", ",".join(map(str, seeds)),
+            "--model", model]
+
+
 def worker_env(environ=None):
     """The worker's environment: offline, no bytecode written, `HF_HOME` inside the repository unless
     set, and the repository on `PYTHONPATH`."""
@@ -101,10 +107,15 @@ def message(line):
     return m if isinstance(m, dict) and worker.MARK in m else None
 
 
-def memory_refusal(batch, min_free_mb, gpu_memory):
-    """Why the card has too little free memory for `batch`, or None when it has enough."""
+def memory_refusal(batch, min_free_mb, gpu_memory, need_for=None):
+    """Why the card has too little free memory for `batch`, or None when it has enough. With
+    `need_for`, `min_free_mb` is what that work needs, and the refusal names no batch size."""
     total, used = gpu_memory()
     free = total - used
+    if need_for is not None:
+        if free >= min_free_mb:
+            return None
+        return f"{free:,} MB free on the GPU; {need_for} needs {min_free_mb:,} MB"
     if min_free_mb is not None:
         need, source = min_free_mb, "--min-free-mb"
     else:
@@ -121,8 +132,8 @@ def memory_refusal(batch, min_free_mb, gpu_memory):
 
 def run_worker(process, out, on_chapter=None, on_message=None):
     """Prints the worker's progress text until it exits, calling `on_message(message)` for each
-    message and `on_chapter(chapter id)` after a batch that finishes a chapter. Returns
-    `(exit code, last lines, made)`."""
+    message and `on_chapter(chapter id)` after a batch that finishes a chapter. `made` counts the
+    sentences of each batch and each candidate. Returns `(exit code, last lines, made)`."""
     tail = collections.deque(maxlen=TAIL)
     made = 0
     try:
@@ -142,6 +153,8 @@ def run_worker(process, out, on_chapter=None, on_message=None):
                 total = record.get("chapter_total")
                 if on_chapter and total is not None and record.get("chapter_done") == total:
                     on_chapter(record["chapter"])
+            elif m[worker.MARK] == "candidate":
+                made += 1
         return process.wait(), list(tail), made
     finally:
         process.kill()
@@ -149,7 +162,7 @@ def run_worker(process, out, on_chapter=None, on_message=None):
 
 def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_running, gpu_memory, start,
               finish=None, sleep=None, poll_s=POLL_S, out=None, err=None, halt=None, on_message=None,
-              held=None):
+              held=None, need_for=None, unit="sentences", verb="narrated"):
     """Runs `start(command)` until the worker finishes. Returns the exit code: 0 done, 1 refused or
     failed, 3 Elite Dangerous is running and `on_elite` is `"stop"`, 4 halted.
 
@@ -160,6 +173,9 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
     `halt()` is checked before each start, between Elite checks, and when a worker exits with other
     than 0; when it is true no worker is started and the run ends with 4. The caller that sets it
     pauses or stops the running worker itself, and makes `sleep` return early.
+
+    `need_for` names the work `min_free_mb` is for, in place of a batch size. `verb` and `unit` word
+    the line printed when the worker finishes, such as "narrated 12 sentences".
     """
     sleep = sleep or time.sleep
     out = out or sys.stdout
@@ -178,7 +194,7 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
     halted = halt or (lambda: False)
 
     def stopped():
-        print(f"stopped after {made} sentences", file=out, flush=True)
+        print(f"stopped after {made} {unit}", file=out, flush=True)
         return PAUSED
 
     def refused():
@@ -206,7 +222,7 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
                 return stopped()
             if refused():
                 return 1
-        refusal = memory_refusal(batch, min_free_mb, gpu_memory)
+        refusal = memory_refusal(batch, min_free_mb, gpu_memory, need_for)
         if refusal:
             print(f"booknar: {refusal}", file=err)
             return 1
@@ -214,13 +230,13 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
         made += worker_made
         on_chapter(None)
         if code == 0:
-            print(f"narrated {made} sentences", file=out, flush=True)
+            print(f"{verb} {made} {unit}", file=out, flush=True)
             return 0 if finished else 1
         if code == PAUSED or halted():
             return stopped()
         if code == 3:
             if on_elite == "stop":
-                print(f"booknar: {ELITE} started; the worker stopped after {made} sentences", file=err)
+                print(f"booknar: {ELITE} started; the worker stopped after {made} {unit}", file=err)
                 return 3
             print(f"{ELITE} started; the worker stopped and released the GPU", file=out, flush=True)
             continue

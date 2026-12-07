@@ -1,0 +1,237 @@
+"""Designs narrator candidates for a book into `<book>/narrator/candidates/`, and makes one the narrator.
+
+A candidate is `<seed>.wav`, 16-bit mono PCM, then `<seed>.json` beside it, each written through a
+temporary file and a rename. The JSON records the description, reference line, language, seed and
+model and the WAV's SHA-256. A candidate exists when its JSON does and the WAV's SHA-256 matches it;
+a design run makes only the seeds that do not exist. Each seed is one model call with that seed set.
+"""
+
+import hashlib
+import io
+import json
+import os
+import re
+import time
+
+from booknar import atomic, book, clips, narration, narrator
+
+FORMAT = "booknar-candidate"
+VERSION = 1
+FOLDER = "candidates"
+LANGUAGES = ("English", "Chinese", "German", "Italian", "Portuguese", "Spanish", "Japanese", "Korean",
+             "French", "Russian")
+MAX_CANDIDATES = 8
+MAX_TEXT = 2000
+FILE_NAME = re.compile(r"^(\d+)\.(?:wav|json)$")
+
+
+class DesignError(ValueError):
+    pass
+
+
+def folder(book_dir):
+    return os.path.join(book_dir, narrator.FOLDER, FOLDER)
+
+
+def wav_path(book_dir, seed):
+    return os.path.join(folder(book_dir), f"{seed}.wav")
+
+
+def json_path(book_dir, seed):
+    return os.path.join(folder(book_dir), f"{seed}.json")
+
+
+def model_name(path):
+    """The model's name for a folder: `X` for a Hugging Face cache snapshot of `models--Qwen--X`,
+    otherwise the folder's own name."""
+    parts = os.path.normpath(path).replace("\\", "/").split("/")
+    for part in reversed(parts):
+        if part.startswith("models--"):
+            return part.split("--")[-1]
+    return parts[-1]
+
+
+def check(description, ref_text, language, count):
+    """`(description, ref_text)` stripped. Raises DesignError unless the settings can be designed."""
+    if not isinstance(description, str) or not description.strip():
+        raise DesignError("give a description of the voice")
+    if not isinstance(ref_text, str) or not ref_text.strip():
+        raise DesignError("give a reference line for the voice to read")
+    if len(description) > MAX_TEXT or len(ref_text) > MAX_TEXT:
+        raise DesignError(f"the description and the reference line are at most {MAX_TEXT:,} characters")
+    if "\n" in ref_text.strip() or "\r" in ref_text.strip():
+        raise DesignError("the reference line is one line")
+    if language not in LANGUAGES:
+        raise DesignError(f"the language must be one of {', '.join(LANGUAGES)}")
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_CANDIDATES:
+        raise DesignError(f"the number of candidates must be 1 to {MAX_CANDIDATES}")
+    return description.strip(), ref_text.strip()
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read(book_dir, seed):
+    """The candidate's record, or None when it does not exist or its WAV does not match it."""
+    try:
+        with open(json_path(book_dir, seed), encoding="utf-8") as f:
+            record = json.load(f)
+        if not isinstance(record, dict) or record.get("format") != FORMAT or record.get("seed") != seed:
+            return None
+        if sha256_file(wav_path(book_dir, seed)) != record.get("wav_sha256"):
+            return None
+    except (FileNotFoundError, ValueError):
+        return None
+    return record
+
+
+def used_seeds(book_dir):
+    """Every seed with a WAV or JSON file in the candidates folder, whole or not."""
+    try:
+        names = os.listdir(folder(book_dir))
+    except FileNotFoundError:
+        return set()
+    return {int(m.group(1)) for m in map(FILE_NAME.match, names) if m}
+
+
+def candidates(book_dir):
+    """Every candidate's record, by seed."""
+    return [r for r in (read(book_dir, seed) for seed in sorted(used_seeds(book_dir))) if r is not None]
+
+
+def wav_bytes(clip, sample_rate):
+    f = io.BytesIO()
+    clips.WavWriter().write(f, clip, sample_rate)
+    return f.getvalue()
+
+
+def design(book_dir, *, open_designer, description, ref_text, language, seeds, model, elite_running,
+           pause_requested=None, report=None, wallclock=time.time):
+    """Makes the candidates among `seeds` that do not exist. Returns the number made.
+
+    `open_designer()` is called only when there is one to make. `elite_running()` and
+    `pause_requested()` are checked before that and before each candidate, as in `narration.narrate`.
+    `report(kind, text, record)` receives a `"plan"` message and a `"candidate"` message for each
+    candidate made. Raises DesignError when a seed is taken by a candidate with other settings.
+    """
+    if report is None:
+        def report(kind, text, record):
+            print(text, flush=True)
+    description, ref_text = check(description, ref_text, language, 1)
+    if not seeds or len(set(seeds)) != len(seeds) or \
+            any(isinstance(s, bool) or not isinstance(s, int) or s < 0 for s in seeds):
+        raise DesignError("the seeds must be distinct whole numbers")
+    if not os.path.isfile(os.path.join(book_dir, book.FILE)):
+        raise DesignError(f"{book_dir}: no {book.FILE}; import the book first")
+    settings = {"description": description, "ref_text": ref_text, "language": language, "model": model}
+    pending = []
+    for seed in seeds:
+        record = read(book_dir, seed)
+        if record is None:
+            pending.append(seed)
+        elif any(record.get(k) != v for k, v in settings.items()):
+            raise DesignError(f"candidate {seed} already exists with other settings")
+    total = len(seeds)
+    done = total - len(pending)
+    report("plan", f"{done}/{total} candidates done; {len(pending)} to design",
+           {"run_done": done, "run_total": total, "pending": len(pending)})
+    if not pending:
+        return 0
+    narration.guard(elite_running, pause_requested)
+    designer = open_designer()
+    for seed in pending:
+        narration.guard(elite_running, pause_requested)
+        clip, sample_rate = designer.design(ref_text, description, language, seed)
+        data = wav_bytes(clip, sample_rate)
+        atomic.write_bytes(wav_path(book_dir, seed), data)
+        record = {"format": FORMAT, "version": VERSION, "seed": seed, **settings,
+                  "wav": f"{seed}.wav", "wav_sha256": hashlib.sha256(data).hexdigest(),
+                  "samples": len(clip), "sample_rate": sample_rate,
+                  "made_at": narration.utc_stamp(wallclock())}
+        atomic.write_json(json_path(book_dir, seed), record)
+        done += 1
+        report("candidate", f"candidate {seed}: {len(clip) / sample_rate:.2f} s ({done}/{total})",
+               dict(record, run_done=done, run_total=total, **designer.memory()))
+    return len(pending)
+
+
+def current_narrator(book_dir):
+    """The book's `narrator.json`, or None when it has none."""
+    try:
+        with open(os.path.join(book_dir, narrator.FOLDER, narrator.FILE), encoding="utf-8") as f:
+            record = json.load(f)
+    except FileNotFoundError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def done_count(book_dir, narrator_sha):
+    """How many of the book's sentences are done with the narrator whose hash is `narrator_sha`."""
+    b = narration.load_book(book_dir)
+    extension = clips.FlacWriter.extension
+    count = 0
+    for c in b["chapters"]:
+        work = os.path.join(book_dir, narration.WORK, c["id"])
+        done = narration.read_done(os.path.join(work, narration.DONE))
+        for p in c["paragraphs"]:
+            for s in p["sentences"]:
+                record = done.get(s["id"])
+                if record is not None and narration.is_done(
+                        s, record, narrator_sha, narration.clip_path(work, s["id"], record, extension)):
+                    count += 1
+    return count
+
+
+def candidate_hash(record):
+    return narrator.narrator_hash(record["wav_sha256"], record["ref_text"])
+
+
+def regenerated(book_dir, seed):
+    """How many sentences would be generated again if candidate `seed` became the narrator: those done
+    with the current narrator, or none when the candidate is the current narrator."""
+    record = read(book_dir, seed)
+    if record is None:
+        raise DesignError(f"no candidate {seed}")
+    current = current_narrator(book_dir)
+    if current is None or current.get("narrator_hash") == candidate_hash(record):
+        return 0
+    return done_count(book_dir, current.get("narrator_hash"))
+
+
+def choose(book_dir, seed):
+    """Makes candidate `seed` the book's narrator, as `voice import` does; returns `narrator.json`'s object.
+
+    Holds the book's narration lock while it does, so no narration starts on a half-written narrator.
+    Raises `narration.Held` while another handle holds it.
+    """
+    record = read(book_dir, seed)
+    if record is None:
+        raise DesignError(f"no candidate {seed}")
+    with narration.holding(book_dir):
+        return narrator.import_voice(book_dir, wav_path(book_dir, seed), ref_text=record["ref_text"],
+                                     description=record["description"], seed=seed, model=record["model"])
+
+
+def view(book_dir):
+    """The Voice page's data: the current narrator, how many sentences are done with it, and every
+    candidate with its length, whether it is the narrator, and how many sentences choosing it would
+    generate again."""
+    current = current_narrator(book_dir)
+    current_sha = current.get("narrator_hash") if current else None
+    done = done_count(book_dir, current_sha) if current_sha else 0
+    shown = []
+    for r in candidates(book_dir):
+        is_current = candidate_hash(r) == current_sha
+        shown.append({"seed": r["seed"], "description": r["description"], "ref_text": r["ref_text"],
+                      "language": r["language"], "model": r["model"], "made_at": r.get("made_at"),
+                      "duration_s": round(r["samples"] / r["sample_rate"], 2), "current": is_current,
+                      "regenerate": 0 if is_current else done})
+    narrator_view = None
+    if current:
+        narrator_view = {k: current.get(k) for k in ("description", "ref_text", "seed", "model")}
+    return {"narrator": narrator_view, "done": done, "candidates": shown, "languages": list(LANGUAGES)}

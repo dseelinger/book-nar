@@ -14,6 +14,7 @@
     <button type="button" class="tab" data-view="progress" aria-pressed="true">Progress</button>
     <button type="button" class="tab" data-view="queue" aria-pressed="false">Queue</button>
     <button type="button" class="tab" data-view="listen" aria-pressed="false">Listen</button>
+    <button type="button" class="tab" data-view="voice" aria-pressed="false">Voice</button>
   </nav>
   <div class="controls">
     <button type="button" id="start">Start</button>
@@ -91,6 +92,47 @@
               title="Make the highlighted sentence again with a new seed; it plays as it is until then">Flag sentence</button>
     </div>
     <audio id="audio" preload="metadata"></audio>
+  </section>
+
+  <section id="voice" class="view" hidden>
+    <label class="book-pick">Book
+      <select id="voice-book"></select>
+    </label>
+    <p id="voice-message" class="muted" hidden></p>
+
+    <h2>Narrator</h2>
+    <div id="voice-current" class="voice-current"></div>
+
+    <h2>Design voices</h2>
+    <form id="design" class="design">
+      <label class="wide">Description
+        <textarea id="design-description" rows="3" maxlength="2000" required
+                  placeholder="A warm, mature male narrator in his fifties, low to mid pitch, at a measured, steady pace"></textarea>
+      </label>
+      <label class="wide">Reference line <span id="design-words"></span>
+        <input id="design-line" maxlength="2000" required autocomplete="off"
+               placeholder="One sentence of 10 to 20 words, read by every candidate">
+      </label>
+      <label>Language
+        <select id="design-language"></select>
+      </label>
+      <label>Candidates
+        <input id="design-count" type="number" min="1" max="8" value="3" required>
+      </label>
+      <button type="submit">Design</button>
+    </form>
+    <p class="muted">Each candidate gets its own seed. Designing is a job in the queue: press Start to run it.
+      The narrator copies the voice from its candidate and the exact words of the reference line.</p>
+    <ul id="voice-jobs" class="voice-jobs"></ul>
+
+    <h2>Candidates</h2>
+    <p id="voice-empty" class="muted" hidden>No candidates yet.</p>
+    <div id="voice-confirm" class="confirm" role="alertdialog" aria-labelledby="voice-confirm-text" hidden>
+      <p id="voice-confirm-text"></p>
+      <button type="button" id="voice-switch" class="danger">Switch voice</button>
+      <button type="button" id="voice-cancel">Cancel</button>
+    </div>
+    <ol id="candidates" class="candidates"></ol>
   </section>
 </main>
 </body>

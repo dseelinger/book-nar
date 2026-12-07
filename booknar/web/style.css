@@ -201,6 +201,34 @@ button.link:disabled { opacity: 1; }
 .clock { font-variant-numeric: tabular-nums; font-size: 0.9rem; color: var(--muted); min-width: 7rem; }
 .view[hidden] { display: none; }
 
+textarea {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+  resize: vertical;
+}
+form.design label.wide { flex: 1 1 100%; }
+#design-count { width: 5rem; }
+#design-words.warn { color: var(--warn); }
+.voice-current, .candidates > li, .confirm {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.voice-current p, .candidates p { margin: 0.2rem 0; }
+.voice-current audio, .candidates audio { display: block; width: 100%; max-width: 28rem; margin: 0.4rem 0; }
+.candidates { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.6rem; }
+.candidates li.current { border-color: var(--accent); }
+.candidates .meta { font-size: 0.8rem; color: var(--muted); }
+.candidates .line { font-style: italic; }
+.confirm { border-color: var(--danger); margin: 0.5rem 0; }
+.confirm p { margin: 0 0 0.5rem; }
+.voice-jobs { margin: 0.5rem 0; padding-left: 1.25rem; font-size: 0.85rem; }
+
 @media (max-width: 44rem) {
   .listen { grid-template-columns: 1fr; }
   .chapters { position: static; max-height: 12rem; }

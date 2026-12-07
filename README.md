@@ -89,6 +89,19 @@ the job first in the queue, and **Start** carries on from where it stopped. A jo
 being narrated by another process fails with a message naming that process, and the queue stops. A server stopped while
 the queue was running starts it again when it next starts.
 
+**Voice** designs a narrator for a book with the Qwen3-TTS 1.7B VoiceDesign model. Give a
+description of the voice, a reference line for it to read (one sentence of 10 to 20 words gives a
+clip of about 4 to 8 s), one of the model's ten languages and a number of candidates (default 3).
+**Design** adds a job to the queue that makes one candidate per seed, each seed one higher than any
+the book has used, as `books/moby-dick/narrator/candidates/<seed>.wav` with a JSON beside it giving
+the description, line, language, seed and model. The job runs like a narration job, with the same
+Elite guard and free-memory check (6,500 MB); it loads only the VoiceDesign model, and a stopped job
+makes only the candidates it has not made yet. The page plays each candidate and the current
+narrator's clip. **Use this voice** makes a candidate the book's narrator, exactly as `voice import`
+does. When sentences are already narrated with the current voice, the page says how many would be
+generated again and asks for confirmation before switching. The narrator cannot be changed while the
+book is being narrated.
+
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
 `127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and
 `--port` changes the port. The page has no login, so `serve` prints a warning when `--host` is not
