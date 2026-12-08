@@ -1,4 +1,5 @@
 import io
+import time
 import unittest
 import zipfile
 from unittest import mock
@@ -151,6 +152,47 @@ class Limits(unittest.TestCase):
                 mock.patch.object(sentences, "MOST_BOOK_SENTENCES", 4):
             read = epub.read(spine(["<p>One. Two.</p><p>Three.</p>", "<p>Four.</p>"]))[2]
         self.assertEqual([c["paragraphs"] for c in read["chapters"]], [[["One.", "Two."], ["Three."]], [["Four."]]])
+
+
+class Time(unittest.TestCase):
+    def test_unterminated_markup_is_read_in_time_proportional_to_its_size(self):
+        cases = {unit: unit * (2 ** 20 // len(unit))
+                 for unit in ("<", "<script>", "<body>", "<body ", "<script ", "<p ", "<h1 ", "<!--")}
+        cases["<script ...>"] = "<script " * 2 ** 17 + ">"
+        for name, markup in cases.items():
+            with self.subTest(name):
+                started = time.monotonic()
+                list(epub._blocks(markup))
+                self.assertLess(time.monotonic() - started, 5)
+
+    def test_unclosed_elements_and_comments_hide_nothing_after_them(self):
+        markup = "<script>one <style>x</style>two <!--y-->three <!-- four"
+        self.assertEqual(list(epub._blocks(markup)), [(False, "one two three <!-- four")])
+
+    def test_a_spine_of_ten_thousand_references_is_read(self):
+        read = epub.read(spine(["<div></div>", "<p>Word.</p>"], ["i1"] * 9_999 + ["i2"]))[2]
+        self.assertEqual([c["paragraphs"] for c in read["chapters"]], [[["Word."]]])
+
+    def test_a_spine_of_more_than_ten_thousand_references_is_refused_before_any_item_is_read(self):
+        data = spine(["<p>Word.</p>"], ["i1"] * 10_001)
+        with mock.patch.object(epub, "_chapter", wraps=epub._chapter) as chapter:
+            with self.assertRaisesRegex(epub.EpubError, "more than 10000 references"):
+                epub.read(data)
+        chapter.assert_not_called()
+
+    def test_an_empty_entry_the_spine_names_again_is_read_once(self):
+        data = make({"OEBPS/content.opf": package(item("empty", "empty.xhtml") + item("one", "one.xhtml"),
+                                                  '<itemref idref="empty"/>' * 3 + '<itemref idref="one"/>'),
+                     "OEBPS/empty.xhtml": "", "OEBPS/one.xhtml": page("<p>Word.</p>")})
+        with mock.patch.object(epub, "_bytes", wraps=epub._bytes) as read:
+            epub.read(data)
+        names = [call.args[1].filename for call in read.call_args_list]
+        self.assertEqual(names.count("OEBPS/empty.xhtml"), 1)
+
+    def test_an_entry_named_in_another_case_is_found(self):
+        data = make({"OEBPS/content.opf": package(item("one", "ONE.xhtml"), '<itemref idref="one"/>'),
+                     "OEBPS/one.xhtml": page("<p>Word.</p>")})
+        self.assertEqual(epub.read(data)[2]["chapters"][0]["paragraphs"], [["Word."]])
 
 
 class Characters(unittest.TestCase):

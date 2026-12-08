@@ -1,9 +1,18 @@
+import time
 import unittest
 
 from booknar import sentences
 
 
 class Sentences(unittest.TestCase):
+    def test_a_long_paragraph_is_split_in_time_proportional_to_its_length(self):
+        for unit, times, count in (("Ab. ", 2 ** 18, 2 ** 18), ("ab. ", 2 ** 20, 1)):
+            with self.subTest(unit):
+                started = time.monotonic()
+                found = sentences.split(unit * times)
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(len(found), count)
+
     def test_titles_and_initials_stay_inside_their_sentence(self):
         self.assertEqual(sentences.split("Mr. Hale met H. G. Wells at the inn. They talked until dawn."),
                          ["Mr. Hale met H. G. Wells at the inn.", "They talked until dawn."])

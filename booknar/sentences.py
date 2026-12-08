@@ -86,10 +86,11 @@ def split(paragraph, most=None):
 
 
 def _starts_a_sentence(text, at):
-    following = text[at:].lstrip()
-    if not following:
+    while at < len(text) and text[at].isspace():
+        at += 1
+    if at == len(text):
         return False
-    c = following[0]
+    c = text[at]
     return c.isupper() or c.isdecimal() or c in OPENERS
 
 

@@ -19,6 +19,7 @@ from booknar import sentences
 MOST_ENTRY_BYTES = 32 * 1024 * 1024
 MOST_SPINE_BYTES = 128 * 1024 * 1024
 MOST_CHAPTERS = 1000
+MOST_ITEMREFS = 10_000
 MOST_XML_BYTES = 2 * 1024 * 1024
 MOST_NAMESPACE_CHARACTERS = 256
 # The two methods EPUB allows. zipfile does not bound what the others decompress to.
@@ -28,8 +29,13 @@ ENCRYPTION = "META-INF/encryption.xml"
 FONT_OBFUSCATION = frozenset(("http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"))
 MARKUP_TYPES = frozenset(("application/xhtml+xml", "text/html", "application/x-dtbook+xml"))
 
-BODY = re.compile(r"<body\b[^>]*>(.*)</body\s*>", re.IGNORECASE | re.DOTALL)
-HIDDEN = re.compile(r"<(script|style|head)\b[^>]*>.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
+# A pattern ending in `[^>]*>` is run only up to the last ">"; past it, each "<" would scan to the end.
+BODY_OPEN = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
+BODY_CLOSE = re.compile(r"</body\s*>", re.IGNORECASE)
+HIDDEN_OPEN = re.compile(r"<(?:(script)|(style)|(head))\b|<!--", re.IGNORECASE)
+# What ends a comment, then each element `HIDDEN_OPEN` captures, in its group order.
+HIDDEN_CLOSE = tuple(re.compile(end, re.IGNORECASE)
+                     for end in ("-->", r"</script\s*>", r"</style\s*>", r"</head\s*>"))
 HEADING_OPEN = re.compile(r"<h[1-6]\b[^>]*>", re.IGNORECASE)
 BLOCK_TAG = re.compile(r"</?(p|div|li|ul|ol|dl|dt|dd|blockquote|section|article|header|footer|aside|nav|figure"
                        r"|figcaption|table|tr|td|th|pre|h[1-6])\b[^>]*>|<(br|hr)\b[^>]*>", re.IGNORECASE)
@@ -50,9 +56,10 @@ def read(data):
     `chapters` is the `{"frontMatter", "chapters"}` object `book.from_chapters_json` takes. Raises
     `EpubError` for a file that is not an EPUB, is protected, has no text, has an entry above
     `MOST_ENTRY_BYTES` or compressed by a method outside `COMPRESSIONS`, has more than
-    `MOST_SPINE_BYTES` of markup in its spine, has more than `MOST_CHAPTERS` chapters, passes a limit
-    of `sentences.Tally`, or has an XML file that is above `MOST_XML_BYTES`, declares an entity or an
-    attribute list, or has a namespace name above `MOST_NAMESPACE_CHARACTERS`.
+    `MOST_SPINE_BYTES` of markup in its spine, has more than `MOST_ITEMREFS` spine references or
+    `MOST_CHAPTERS` chapters, passes a limit of `sentences.Tally`, or has an XML file that is above
+    `MOST_XML_BYTES`, declares an entity or an attribute list, or has a namespace name above
+    `MOST_NAMESPACE_CHARACTERS`.
     """
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -70,14 +77,17 @@ def read(data):
 
 
 def _read(archive):
-    encryption = _entry(archive, ENCRYPTION)
+    folded = {}
+    for name in archive.namelist():
+        folded.setdefault(name.lower(), name)
+    encryption = _entry(archive, folded, ENCRYPTION)
     if encryption and any(_local(e) == "EncryptionMethod" and e.get("Algorithm", "") not in FONT_OBFUSCATION
                           for e in _xml(archive, encryption).iter()):
         raise EpubError("the EPUB is protected, so its text cannot be read")
-    container = _entry(archive, CONTAINER)
+    container = _entry(archive, folded, CONTAINER)
     rootfile = container and next((e for e in _xml(archive, container).iter() if _local(e) == "rootfile"), None)
     package_path = rootfile.get("full-path") if rootfile is not None else None
-    package_entry = package_path and _entry(archive, package_path)
+    package_entry = package_path and _entry(archive, folded, package_path)
     if not package_entry:
         raise EpubError("the file is not an EPUB: it names no package file")
 
@@ -88,14 +98,27 @@ def _read(archive):
         if item.get("id") is not None and item.get("href") is not None:
             manifest.setdefault(item.get("id"), item)
 
+    itemrefs = _children(package, "spine", "itemref")
+    if len(itemrefs) > MOST_ITEMREFS:
+        raise EpubError(f"the EPUB's spine has more than {MOST_ITEMREFS} references")
     chapters, spine_bytes, tally = [], 0, sentences.Tally()
-    for itemref in _children(package, "spine", "itemref"):
-        item = manifest.get(itemref.get("idref"))
+    # A repeated reference resolves its href once. An entry smaller than its compressed size is also
+    # read once, since reading it again costs time `MOST_SPINE_BYTES` does not count.
+    entries, kept = {}, {}
+    for itemref in itemrefs:
+        idref = itemref.get("idref")
+        item = manifest.get(idref)
         if itemref.get("linear", "").lower() == "no" or item is None or item.get("media-type") not in MARKUP_TYPES:
             continue
-        entry = _entry(archive, _resolve(folder, item.get("href")))
+        if idref not in entries:
+            entries[idref] = _entry(archive, folded, _resolve(folder, item.get("href")))
+        entry = entries[idref]
         if entry:
-            data = _bytes(archive, entry, MOST_ENTRY_BYTES)
+            data = kept.get(entry.filename)
+            if data is None:
+                data = _bytes(archive, entry, MOST_ENTRY_BYTES)
+                if len(data) < entry.compress_size:
+                    kept[entry.filename] = data
             spine_bytes += len(data)
             if spine_bytes > MOST_SPINE_BYTES:
                 raise EpubError(f"the EPUB's spine has more than {MOST_SPINE_BYTES} bytes of markup")
@@ -131,18 +154,53 @@ def _chapter(markup, number, tally):
 
 def _blocks(markup):
     """The markup's block elements as `(is a heading, text)`."""
-    found = BODY.search(markup)
-    body = found.group(1) if found else markup
-    body = HIDDEN.sub(" ", body)
+    body = _hide(_body(markup))
     body = WHITESPACE.sub(" ", body)
-    body = HEADING_OPEN.sub(BREAK + HEADING, body)
-    body = BLOCK_TAG.sub(BREAK, body)
-    body = TAG.sub("", body)
+    body = _sub_tags(HEADING_OPEN, BREAK + HEADING, body)
+    body = _sub_tags(BLOCK_TAG, BREAK, body)
+    body = _sub_tags(TAG, "", body)
     for block in body.split(BREAK):
         # A character reference can name a control character.
         text = WHITESPACE.sub(" ", sentences.plain(html.unescape(block.replace(HEADING, "")))).strip()
         if text:
             yield HEADING in block, text
+
+
+def _body(markup):
+    """What is between the first body tag and the last closing one, else all of `markup`."""
+    opened = BODY_OPEN.search(markup, 0, markup.rfind(">") + 1)
+    closed = None
+    if opened:
+        for closed in BODY_CLOSE.finditer(markup, opened.end()):
+            pass
+    return markup[opened.end():closed.start()] if closed else markup
+
+
+def _hide(text):
+    """`text` with each comment and each script, style or head element replaced by a space."""
+    kept, done, at, tag_end, unclosed = [], 0, 0, -1, set()
+    while found := HIDDEN_OPEN.search(text, at):
+        at = found.start() + 1
+        kind = found.lastindex or 0
+        if kind and tag_end < found.end():
+            tag_end = text.find(">", found.end())
+            if tag_end < 0:
+                break
+        # No end was found for an earlier opener of this kind, so there is none for this one.
+        if kind in unclosed:
+            continue
+        closed = HIDDEN_CLOSE[kind].search(text, tag_end + 1 if kind else found.end())
+        if closed is None:
+            unclosed.add(kind)
+            continue
+        kept += text[done:found.start()], " "
+        done = at = closed.end()
+    return "".join(kept) + text[done:]
+
+
+def _sub_tags(pattern, replacement, text):
+    end = text.rfind(">") + 1
+    return pattern.sub(replacement, text[:end]) + text[end:]
 
 
 def _local(element):
@@ -173,12 +231,14 @@ def _resolve(folder, href):
     return "/".join(parts)
 
 
-def _entry(archive, path):
-    names = archive.namelist()
-    if path not in names:
-        wanted = path.lower()
-        path = next((n for n in names if n.lower() == wanted), None)
-    return None if path is None else archive.getinfo(path)
+def _entry(archive, folded, path):
+    """The entry named `path`, else the first whose name differs only in case, else None. `folded` maps
+    each lowercased name to the first name that lowercases to it."""
+    try:
+        return archive.getinfo(path)
+    except KeyError:
+        name = folded.get(path.lower())
+        return None if name is None else archive.getinfo(name)
 
 
 def _bytes(archive, entry, most):
