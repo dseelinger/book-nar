@@ -13,7 +13,8 @@
   matter unchecked, and opens Voice on the book. Narrate the rest queues the checked chapters the
   first time. The form that queues a book you already have is under it.
 - Added: `import` reads a `.txt` or `.epub` book, taking the title and author from the file when it
-  names them.
+  names them. An EPUB is refused when it has more than 128 MB of markup or 999 chapters, or is
+  compressed by a method EPUB does not allow.
 - Changed: `import` refuses a folder that already has a `book.json`. With `--replace` it imports over
   it and reports how many narrated sentences will be generated again. `--source` is now optional.
 - Added: the Library shows the books folder, and Change sets another one for the next start. It is

@@ -16,6 +16,10 @@ from xml.etree import ElementTree
 from booknar import sentences
 
 MOST_ENTRY_BYTES = 32 * 1024 * 1024
+MOST_SPINE_BYTES = 128 * 1024 * 1024
+MOST_CHAPTERS = 999
+# The two methods EPUB allows. zipfile does not bound what the others decompress to.
+COMPRESSIONS = frozenset((zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED))
 CONTAINER = "META-INF/container.xml"
 ENCRYPTION = "META-INF/encryption.xml"
 FONT_OBFUSCATION = frozenset(("http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"))
@@ -41,8 +45,9 @@ def read(data):
     name is None.
 
     `chapters` is the `{"frontMatter", "chapters"}` object `book.from_chapters_json` takes. Raises
-    `EpubError` for a file that is not an EPUB, is protected, has an entry above `MOST_ENTRY_BYTES`
-    or has no text.
+    `EpubError` for a file that is not an EPUB, is protected, has no text, has an entry above
+    `MOST_ENTRY_BYTES` or compressed by a method outside `COMPRESSIONS`, has more than
+    `MOST_SPINE_BYTES` of markup in its spine, or has more than `MOST_CHAPTERS` chapters.
     """
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -76,16 +81,22 @@ def _read(archive):
         if item.get("id") is not None and item.get("href") is not None:
             manifest.setdefault(item.get("id"), item)
 
-    chapters = []
+    chapters, spine_bytes = [], 0
     for itemref in _children(package, "spine", "itemref"):
         item = manifest.get(itemref.get("idref"))
         if itemref.get("linear", "").lower() == "no" or item is None or item.get("media-type") not in MARKUP_TYPES:
             continue
         entry = _entry(archive, _resolve(folder, item.get("href")))
         if entry:
-            chapter = _chapter(_text(archive, entry), len(chapters) + 1)
+            data = _bytes(archive, entry)
+            spine_bytes += len(data)
+            if spine_bytes > MOST_SPINE_BYTES:
+                raise EpubError(f"the EPUB's spine has more than {MOST_SPINE_BYTES} bytes of markup")
+            chapter = _chapter(_decode(data), len(chapters) + 1)
             if chapter:
                 chapters.append(chapter)
+                if len(chapters) > MOST_CHAPTERS:
+                    raise EpubError(f"IDs have three digits; more than {MOST_CHAPTERS} is not supported")
     if not chapters:
         raise EpubError("the EPUB's spine has no text to read")
     return (_metadata(package, "title"), _metadata(package, "creator"),
@@ -158,6 +169,8 @@ def _entry(archive, path):
 
 
 def _bytes(archive, entry):
+    if entry.compress_type not in COMPRESSIONS:
+        raise EpubError(f"{entry.filename} uses a compression EPUB does not allow")
     with archive.open(entry) as f:
         data = f.read(MOST_ENTRY_BYTES + 1)
     if entry.file_size > MOST_ENTRY_BYTES or len(data) > MOST_ENTRY_BYTES:
@@ -165,8 +178,7 @@ def _bytes(archive, entry):
     return data
 
 
-def _text(archive, entry):
-    data = _bytes(archive, entry)
+def _decode(data):
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
     return data.decode(encoding, errors="replace")
 

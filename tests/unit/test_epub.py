@@ -44,9 +44,9 @@ def item(ident, href):
     return f'<item id="{ident}" href="{href}" media-type="application/xhtml+xml"/>'
 
 
-def make(entries):
+def make(entries, compression=zipfile.ZIP_DEFLATED):
     stream = io.BytesIO()
-    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(stream, "w", compression) as z:
         for path, text in {"mimetype": "application/epub+zip", "META-INF/container.xml": CONTAINER,
                            **entries}.items():
             z.writestr(path, text)
@@ -92,6 +92,45 @@ class Spine(unittest.TestCase):
                          ("The Night Watch", "H. G. Wellstone", "night-watch.epub", "epub"))
 
 
+def spine(bodies, refs=None):
+    """An EPUB with a page for each body, named in the spine in order, or as `refs` says."""
+    names = [f"i{n}" for n in range(1, len(bodies) + 1)]
+    manifest = "".join(item(name, f"{name}.xhtml") for name in names)
+    itemrefs = "".join(f'<itemref idref="{name}"/>' for name in (names if refs is None else refs))
+    return make({"OEBPS/content.opf": package(manifest, itemrefs),
+                 **{f"OEBPS/{name}.xhtml": page(body) for name, body in zip(names, bodies)}})
+
+
+class Limits(unittest.TestCase):
+    SIZE = len(page("<p>Word.</p>").encode())
+
+    def test_spine_items_whose_total_passes_the_limit_refuse_the_book(self):
+        with mock.patch.object(epub, "MOST_ENTRY_BYTES", 2000), \
+                mock.patch.object(epub, "MOST_SPINE_BYTES", 3 * self.SIZE - 1):
+            with self.assertRaisesRegex(epub.EpubError, f"more than {3 * self.SIZE - 1} bytes of markup"):
+                epub.read(spine(["<p>Word.</p>"] * 3))
+
+    def test_an_item_counts_again_each_time_the_spine_names_it(self):
+        # The second body has no paragraphs, so reading it gives no chapter.
+        for body in ("<p>Word.</p>", "<div>    </div>"):
+            data = spine([body, "<p>Word.</p>"], ["i1"] * 4 + ["i2"])
+            with self.subTest(body), mock.patch.object(epub, "MOST_SPINE_BYTES", 3 * self.SIZE):
+                with self.assertRaisesRegex(epub.EpubError, "bytes of markup"):
+                    epub.read(data)
+
+    def test_an_epub_at_both_limits_reads_whole(self):
+        with mock.patch.object(epub, "MOST_SPINE_BYTES", 3 * self.SIZE), \
+                mock.patch.object(epub, "MOST_CHAPTERS", 3):
+            self.assertEqual(len(epub.read(spine(["<p>Word.</p>"] * 3))[2]["chapters"]), 3)
+
+    def test_the_thousandth_chapter_refuses_the_book_before_the_next_item_is_read(self):
+        data = spine(["<p>Word.</p>"] * 1001)
+        with mock.patch.object(epub, "_chapter", wraps=epub._chapter) as chapter:
+            with self.assertRaisesRegex(epub.EpubError, "three digits; more than 999 is not supported"):
+                epub.read(data)
+        self.assertEqual(chapter.call_count, 1000)
+
+
 class Refusals(unittest.TestCase):
     def test_an_encrypted_epub_is_refused_as_protected(self):
         data = one_page({"META-INF/encryption.xml":
@@ -113,6 +152,13 @@ class Refusals(unittest.TestCase):
         with mock.patch.object(epub, "MOST_ENTRY_BYTES", 2000):
             with self.assertRaisesRegex(epub.EpubError, "one.xhtml is larger"):
                 epub.read(data)
+
+    def test_an_entry_compressed_by_a_method_epub_does_not_allow_is_refused(self):
+        entries = {"OEBPS/content.opf": package(item("one", "one.xhtml"), '<itemref idref="one"/>'),
+                   "OEBPS/one.xhtml": page("<p>Secret.</p>")}
+        for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with self.subTest(method), self.assertRaisesRegex(epub.EpubError, "compression EPUB does not allow"):
+                epub.read(make(entries, method))
 
     def test_a_refused_epub_is_a_refused_book(self):
         with self.assertRaisesRegex(book.BookError, "not a zip"):
