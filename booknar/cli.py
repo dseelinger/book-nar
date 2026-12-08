@@ -10,7 +10,7 @@ import argparse
 import os
 import sys
 
-from booknar import book, encode, engine, jobs, manifest, narration, narrator, settings
+from booknar import book, encode, engine, importer, jobs, manifest, narration, narrator, settings
 from booknar.guard import EliteRunning
 
 
@@ -20,12 +20,13 @@ def parser():
                                                              "in the repository)")
     commands = p.add_subparsers(dest="command", required=True)
 
-    imp = commands.add_parser("import", help="import a chapters.json into <book>/book.json")
-    imp.add_argument("chapters", help="chapters.json in the d47 spike layout")
+    imp = commands.add_parser("import", help="import a .txt, .epub or chapters.json into <book>/book.json")
+    imp.add_argument("file", help="a .txt, .epub, or .json in the d47 spike layout")
     imp.add_argument("--book", required=True, help="the book's folder, such as books/moby-dick")
-    imp.add_argument("--title", required=True)
-    imp.add_argument("--author", required=True)
-    imp.add_argument("--source", required=True, help="where the text came from")
+    imp.add_argument("--title", help="default: the one the .txt or .epub names")
+    imp.add_argument("--author", help="default: the one the .txt or .epub names")
+    imp.add_argument("--source", help="where the text came from; default: the file's name")
+    imp.add_argument("--replace", action="store_true", help="import over the folder's book.json")
     imp.set_defaults(run=run_import)
 
     voice = commands.add_parser("voice", help="manage the book's narrator")
@@ -80,13 +81,17 @@ def model_name(path, config=None):
 
 
 def run_import(args):
-    b = book.import_chapters_json(args.chapters, args.book, title=args.title, author=args.author,
-                                  source=args.source)
+    b, again = importer.import_file(args.file, args.book, title=args.title, author=args.author,
+                                    source=args.source, replace=args.replace)
     chapters = b["chapters"]
     sentences = sum(len(p["sentences"]) for c in chapters for p in c["paragraphs"])
     words = sum(c["words"] for c in chapters)
     print(f"wrote {os.path.join(args.book, book.FILE)}: {len(chapters)} chapters, "
           f"{sentences:,} sentences, {words:,} words")
+    if again is not None:
+        gone, changed = again
+        print(f"{gone + changed:,} done sentences will be generated again: {gone:,} whose ID is gone, "
+              f"{changed:,} whose text changed")
 
 
 def run_voice_import(args):

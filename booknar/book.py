@@ -1,5 +1,7 @@
 """Imports a book into `<book>/book.json`: chapters, paragraphs and sentences with IDs and hashes.
 
+An import writes `book.json` and nothing else; finished clips and done lines are left as they are.
+
 IDs come from position. A chapter's number is its 0-based position (`c000` is the first); a
 paragraph's and a sentence's are 1-based within their parent (`c019.p003.s001`). Each number has
 three digits; a book with more than 999 of any part is refused.
@@ -14,7 +16,7 @@ import hashlib
 import json
 import os
 
-from booknar import atomic
+from booknar import atomic, epub, textbook
 
 FORMAT = "booknar-book"
 VERSION = 1
@@ -40,7 +42,7 @@ def number(prefix, n):
     return f"{prefix}{n:03d}"
 
 
-def from_chapters_json(data, *, title, author, source, source_sha256):
+def from_chapters_json(data, *, title, author, source, source_sha256, layout="d47-chapters"):
     """The book.json object for the d47 spike's chapters.json layout.
 
     `{"frontMatter": bool, "chapters": [{"index", "title", "words", "paragraphs": [[sentence]]}]}`;
@@ -81,7 +83,7 @@ def from_chapters_json(data, *, title, author, source, source_sha256):
         "author": author,
         "source": source,
         "language": LANGUAGE,
-        "imported_from": {"layout": "d47-chapters", "sha256": source_sha256},
+        "imported_from": {"layout": layout, "sha256": source_sha256},
         "chapters": chapters,
     }
 
@@ -109,11 +111,47 @@ def import_chapters_json(path, book_dir, *, title, author, source):
     """Reads a chapters.json file and writes `<book_dir>/book.json`; returns the book object."""
     with open(path, "rb") as f:
         raw = f.read()
-    try:
-        data = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as e:
-        raise BookError(f"{path}: not UTF-8 JSON: {e}") from e
-    book = from_chapters_json(data, title=title, author=author, source=source,
-                              source_sha256=hashlib.sha256(raw).hexdigest())
+    book = parse(raw, path, title=title, author=author, source=source)
     atomic.write_json(os.path.join(book_dir, FILE), book)
     return book
+
+
+def parse(raw, path, *, title=None, author=None, source=None):
+    """The book.json object for the bytes of a `.txt`, `.epub` or `.json` file, read by `path`'s
+    extension.
+
+    A title or author not given is the one the file names; with neither, the book is refused. A
+    `.json` file names neither. `source` defaults to the file's name.
+    """
+    name = os.path.basename(path)
+    stem, extension = os.path.splitext(name)
+    extension = extension.lower()
+    if extension == ".json":
+        layout, file_title, file_author = "d47-chapters", None, None
+        try:
+            data = json.loads(raw.decode("utf-8-sig"))
+        except (UnicodeDecodeError, ValueError) as e:
+            raise BookError(f"{path}: not UTF-8 JSON: {e}") from e
+    elif extension == ".txt":
+        layout = "text"
+        file_title, file_author, data = textbook.read(raw, title or stem)
+        if not data["chapters"]:
+            raise BookError(f"{path}: the text has no paragraphs to read")
+    elif extension == ".epub":
+        layout = "epub"
+        try:
+            file_title, file_author, data = epub.read(raw)
+        except epub.EpubError as e:
+            raise BookError(f"{path}: {e}") from e
+    else:
+        raise BookError(f"{path}: import reads .txt, .epub and .json files")
+    for option, value in (("--title", title or file_title), ("--author", author or file_author)):
+        if not value:
+            raise BookError(f"{path}: the file names no {option[2:]}; give {option}")
+    if layout == "text" and data["frontMatter"]:
+        data["chapters"][0]["title"] = title or file_title
+        # A text with no headings is the book itself, which narration must not skip.
+        data["frontMatter"] = len(data["chapters"]) > 1
+    return from_chapters_json(data, title=title or file_title, author=author or file_author,
+                              source=source or name, source_sha256=hashlib.sha256(raw).hexdigest(),
+                              layout=layout)

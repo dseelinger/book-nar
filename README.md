@@ -24,12 +24,19 @@ the key. `python -m booknar --settings <file>` reads another file.
 `HF_HOME` set to `.hf-home` in the repository. Run it from the repository root; paths given as
 arguments are relative to the current folder.
 
-Import a book from a `chapters.json` in the d47 spike layout. This writes `books/moby-dick/book.json`
-with an ID, word count and SHA-256 for every chapter, paragraph and sentence:
+Import a book from a plain-text or EPUB file, such as one downloaded from Project Gutenberg. This
+writes `books/moby-dick/book.json` with an ID, word count and SHA-256 for every chapter, paragraph
+and sentence:
 
 ```powershell
-.\run.ps1 import C:\dev\d47\spikes\2806\chapters.json --book books/moby-dick --title 'Moby-Dick; or, The Whale' --author 'Herman Melville' --source 'Project Gutenberg #2701'
+.\run.ps1 import "$HOME\Downloads\pg15.txt" --book books/moby-dick
 ```
+
+The title and author are read from the Gutenberg header or the EPUB's metadata; `--title` and
+`--author` set them, and are required when the file names none. `--source` records where the text came
+from and defaults to the file's name. A folder that already has a `book.json` is refused unless
+`--replace` is given, which reports how many narrated sentences will be generated again. A
+`chapters.json` in the d47 spike layout is imported the same way, with `--title` and `--author`.
 
 Import the book's narrator: a reference clip, the exact words spoken in it, and the description,
 seed and model it was designed with. This copies the clip to `books/moby-dick/narrator/narrator.wav`

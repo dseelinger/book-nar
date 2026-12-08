@@ -1,0 +1,119 @@
+import io
+import unittest
+import zipfile
+from unittest import mock
+
+from booknar import book, epub
+
+CONTAINER = """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>
+"""
+
+ENCRYPTION = """<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+    xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData><enc:EncryptionMethod Algorithm="ALGORITHM"/>
+  <enc:CipherData><enc:CipherReference URI="OEBPS/one.xhtml"/></enc:CipherData></enc:EncryptedData>
+</encryption>
+"""
+
+
+def package(manifest, spine):
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>The Night Watch</dc:title>
+    <dc:creator>H. G. Wellstone</dc:creator>
+  </metadata>
+  <manifest>{manifest}</manifest>
+  <spine>{spine}</spine>
+</package>
+"""
+
+
+def page(body):
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Page</title><style>p {{ margin: 0 }}</style></head>
+<body>{body}</body></html>
+"""
+
+
+def item(ident, href):
+    return f'<item id="{ident}" href="{href}" media-type="application/xhtml+xml"/>'
+
+
+def make(entries):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
+        for path, text in {"mimetype": "application/epub+zip", "META-INF/container.xml": CONTAINER,
+                           **entries}.items():
+            z.writestr(path, text)
+    return stream.getvalue()
+
+
+def one_page(extra=None):
+    return make({"OEBPS/content.opf": package(item("one", "one.xhtml"), '<itemref idref="one"/>'),
+                 "OEBPS/one.xhtml": page("<p>Secret.</p>"), **(extra or {})})
+
+
+class Spine(unittest.TestCase):
+    def test_three_spine_items_are_three_chapters_in_spine_order(self):
+        manifest = (item("one", "text/one.xhtml") + item("two", "text/two%20page.xhtml")
+                    + item("three", "text/three.xhtml"))
+        data = make({
+            "OEBPS/content.opf": package(
+                manifest, '<itemref idref="three"/><itemref idref="one"/><itemref idref="two"/>'),
+            "OEBPS/text/one.xhtml": page("<h1>Chapter One</h1><h2>The Lamp</h2><p>The lamp was lit&nbsp;at dusk.</p>"
+                                         "<p>Mr. Hale <em>climbed</em>\n the stair.</p>"),
+            "OEBPS/text/two page.xhtml": page("<div><p>The tide was out.</p><h3>Later</h3><p>Night fell.</p></div>"),
+            "OEBPS/text/three.xhtml": page("<h2>Preface</h2><p>Written at sea &amp; ashore.</p>"),
+        })
+        title, author, read = epub.read(data)
+        self.assertEqual((title, author), ("The Night Watch", "H. G. Wellstone"))
+        self.assertEqual([c["title"] for c in read["chapters"]], ["Preface", "Chapter One. The Lamp", "Chapter 3"])
+        self.assertEqual([c["paragraphs"] for c in read["chapters"]], [
+            [["Written at sea & ashore."]],
+            [["The lamp was lit at dusk."], ["Mr. Hale climbed the stair."]],
+            [["The tide was out."], ["Later"], ["Night fell."]],
+        ])
+        self.assertFalse(read["frontMatter"])
+
+    def test_a_spine_with_no_text_gives_a_reason_not_an_empty_book(self):
+        data = make({"OEBPS/content.opf": package(item("cover", "cover.xhtml"), '<itemref idref="cover"/>'),
+                     "OEBPS/cover.xhtml": page('<div><img src="cover.jpg" alt=""/></div>')})
+        with self.assertRaisesRegex(epub.EpubError, "no text"):
+            epub.read(data)
+
+    def test_an_imported_epub_takes_its_title_and_author_from_the_package(self):
+        b = book.parse(one_page(), "night-watch.epub")
+        self.assertEqual((b["title"], b["author"], b["source"], b["imported_from"]["layout"]),
+                         ("The Night Watch", "H. G. Wellstone", "night-watch.epub", "epub"))
+
+
+class Refusals(unittest.TestCase):
+    def test_an_encrypted_epub_is_refused_as_protected(self):
+        data = one_page({"META-INF/encryption.xml":
+                         ENCRYPTION.replace("ALGORITHM", "http://www.w3.org/2001/04/xmlenc#aes128-cbc")})
+        with self.assertRaisesRegex(epub.EpubError, "protected"):
+            epub.read(data)
+
+    def test_obfuscated_fonts_do_not_protect_the_text(self):
+        data = one_page({"META-INF/encryption.xml":
+                         ENCRYPTION.replace("ALGORITHM", "http://www.idpf.org/2008/embedding")})
+        self.assertEqual(epub.read(data)[2]["chapters"][0]["paragraphs"], [["Secret."]])
+
+    def test_a_file_that_is_not_a_zip_gives_a_reason(self):
+        with self.assertRaisesRegex(epub.EpubError, "not a zip"):
+            epub.read(b"plain text")
+
+    def test_an_entry_above_the_size_limit_refuses_the_book(self):
+        data = one_page({"OEBPS/one.xhtml": page("<p>" + "word " * 1000 + "</p>")})
+        with mock.patch.object(epub, "MOST_ENTRY_BYTES", 2000):
+            with self.assertRaisesRegex(epub.EpubError, "one.xhtml is larger"):
+                epub.read(data)
+
+    def test_a_refused_epub_is_a_refused_book(self):
+        with self.assertRaisesRegex(book.BookError, "not a zip"):
+            book.parse(b"plain text", "x.epub")

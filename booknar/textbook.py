@@ -1,0 +1,165 @@
+"""Reads a plain-text book.
+
+Paragraphs are separated by blank lines. A block whose first line is a chapter heading starts a
+chapter, unless another heading follows it with no paragraph between: a run of headings is a contents
+list and starts none. A Project Gutenberg license header and footer are dropped, and the header's
+`Title:` and `Author:` lines are kept.
+"""
+
+import re
+
+from booknar import sentences
+
+CHAPTER = "chapter"
+PARAGRAPH = "paragraph"
+MOST_HEADING_LINES = 2
+MOST_HEADING_CHARACTERS = 80
+
+START_MARKER = re.compile(r"\s*\*{3}\s*START OF", re.IGNORECASE)
+END_MARKER = re.compile(r"\s*\*{3}\s*END OF", re.IGNORECASE)
+CHAPTER_LINE = re.compile(r"chapter\s+([ivxlcdm]+|\d+|[a-z]+(-[a-z]+)?)\b", re.IGNORECASE)
+ROMAN_LINE = re.compile(r"[IVXLCDM]+\.?")
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
+WHITESPACE = re.compile(r"\s+")
+
+
+class Parser:
+    """Takes a text one line at a time and gives `(CHAPTER or PARAGRAPH, text)` pieces.
+
+    Lines before a `*** START OF` line are held until it arrives, so a text without one gives its
+    pieces at `finish`.
+    """
+
+    def __init__(self):
+        self._held = []
+        self._block = []
+        self._started = False
+        self._ended = False
+        self._header = {}
+        self._chapter = None
+        self._takes_title = False
+        self._in_contents = False
+        self._finished = False
+
+    @property
+    def title(self):
+        """The header's `Title:` line, once a `*** START OF` line has been read."""
+        return self._header.get("Title:") if self._started else None
+
+    @property
+    def author(self):
+        """The header's `Author:` line, once a `*** START OF` line has been read."""
+        return self._header.get("Author:") if self._started else None
+
+    def feed(self, line):
+        """The pieces this line completes, in order."""
+        self._check_open()
+        pieces = []
+        line = line.rstrip("\r").replace("﻿", "")
+        if not self._started:
+            if START_MARKER.match(line):
+                self._held.clear()
+                self._started = True
+            else:
+                self._held.append(line)
+                for label in ("Title:", "Author:"):
+                    value = line[len(label):].strip()
+                    if value and line.lower().startswith(label.lower()):
+                        self._header.setdefault(label, value)
+        elif not self._ended:
+            if END_MARKER.match(line):
+                self._close(pieces)
+                self._ended = True
+            else:
+                self._body(line, pieces)
+        return pieces
+
+    def finish(self):
+        """The pieces the end of the text completes. No line may be fed after it."""
+        self._check_open()
+        pieces = []
+        if not self._started:
+            for line in self._held:
+                self._body(line, pieces)
+            self._held.clear()
+        self._close(pieces)
+        self._finished = True
+        return pieces
+
+    def _check_open(self):
+        if self._finished:
+            raise RuntimeError("the text has been finished")
+
+    def _body(self, line, pieces):
+        if line.strip():
+            self._block.append(line.strip())
+        else:
+            self._close(pieces)
+
+    def _close(self, pieces):
+        if not self._block:
+            return
+        lines, self._block = self._block, []
+        text = WHITESPACE.sub(" ", " ".join(lines)).strip()
+        if _is_heading(lines):
+            if self._chapter is not None or self._in_contents:
+                self._chapter = None
+                self._takes_title = False
+                self._in_contents = True
+            else:
+                self._chapter = text
+                self._takes_title = len(lines) == 1
+            return
+        if self._chapter is not None and self._takes_title and len(lines) == 1 and _is_capitalized_title(text):
+            self._chapter = f"{self._chapter} {text}"
+            self._takes_title = False
+            return
+        self._in_contents = False
+        if self._chapter is not None:
+            pieces.append((CHAPTER, self._chapter))
+            self._chapter = None
+        pieces.append((PARAGRAPH, text))
+
+
+def _is_heading(lines):
+    return (len(lines) <= MOST_HEADING_LINES
+            and all(len(line) <= MOST_HEADING_CHARACTERS for line in lines)
+            and bool(CHAPTER_LINE.match(lines[0]) or ROMAN_LINE.fullmatch(lines[0])))
+
+
+def _is_capitalized_title(text):
+    return (len(text) <= MOST_HEADING_CHARACTERS and any(c.isalpha() for c in text)
+            and not any(c.islower() for c in text))
+
+
+def assemble(parser, pieces, default_title):
+    """`(title, author, chapters)` from a finished parser's pieces; a title or author the text does
+    not name is None.
+
+    `chapters` is the `{"frontMatter", "chapters"}` object `book.from_chapters_json` takes, with no
+    chapters when the text has no paragraphs. Paragraphs before the first chapter start make a front
+    matter chapter named for the book, or `default_title` when the text names none.
+    """
+    chapters = []
+    heading, paragraphs, front = None, [], False
+    for kind, text in [*pieces, (CHAPTER, None)]:
+        if kind == PARAGRAPH:
+            paragraphs.append(sentences.split(text))
+            continue
+        if paragraphs:
+            front = front or heading is None
+            chapters.append({"title": heading or parser.title or default_title, "paragraphs": paragraphs})
+            paragraphs = []
+        heading = text
+    return parser.title, parser.author, {"frontMatter": front, "chapters": chapters}
+
+
+def read(data, default_title):
+    """`assemble` for the bytes of a UTF-8 text."""
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    parser = Parser()
+    pieces = []
+    for line in LINE_BREAK.split(data.decode(encoding, errors="replace")):
+        pieces.extend(parser.feed(line))
+    pieces.extend(parser.finish())
+    return assemble(parser, pieces, default_title)

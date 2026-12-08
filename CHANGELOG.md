@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Added: `import` reads a `.txt` or `.epub` book, taking the title and author from the file when it
+  names them.
+- Changed: `import` refuses a folder that already has a `book.json`. With `--replace` it imports over
+  it and reports how many narrated sentences will be generated again. `--source` is now optional.
 - Added: the Library shows the books folder, and Change sets another one for the next start. It is
   written to `settings.json` as `books`, and a missing folder is created. Books in the old folder are
   not moved.

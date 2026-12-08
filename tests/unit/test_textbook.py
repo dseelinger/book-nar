@@ -1,0 +1,222 @@
+import unittest
+
+from booknar import book, textbook
+
+GUTENBERG = """\
+The Project Gutenberg eBook of The Night Watch
+
+This ebook is for the use of anyone anywhere in the United States and
+most other parts of the world at no cost.
+
+Title: The Night Watch
+
+Author: H. G. Wellstone
+
+Release date: January 1, 1900 [eBook #9001]
+
+*** START OF THE PROJECT GUTENBERG EBOOK THE NIGHT WATCH ***
+
+
+
+
+THE NIGHT WATCH
+
+by H. G. Wellstone
+
+
+CONTENTS
+
+I. The Lamp
+II. The Shore
+
+
+I.
+THE LAMP.
+
+
+The lamp was lit at dusk, as it had been
+every night for forty years.
+
+Mr. Hale climbed the stair slowly.
+
+
+CHAPTER II.
+
+THE SHORE.
+
+Nothing moved on the shore. The tide was out.
+
+*** END OF THE PROJECT GUTENBERG EBOOK THE NIGHT WATCH ***
+
+Updated editions will replace the previous one.
+"""
+
+WITH_CONTENTS = """\
+Title: The Long Chase
+
+*** START OF THE PROJECT GUTENBERG EBOOK THE LONG CHASE ***
+
+THE LONG CHASE
+
+by A. Pursuer
+
+
+CONTENTS
+
+CHAPTER 1. Departure.
+
+CHAPTER 2. The Harbour.
+
+CHAPTER 3. The Chase.
+
+AFTERCONTENTS
+
+ETYMOLOGY.
+
+The word is old.
+
+EXTRACTS.
+
+Many have written of it.
+
+
+CHAPTER 1. Departure.
+
+They left at dawn.
+
+
+CHAPTER 2. The Harbour.
+
+The harbour was quiet.
+
+CHAPTER 3. The Chase.
+
+The chase began.
+
+*** END OF THE PROJECT GUTENBERG EBOOK THE LONG CHASE ***
+"""
+
+
+def read(text, default_title="Project Gutenberg #9001"):
+    return textbook.read(text.encode("utf-8"), default_title)
+
+
+def titles(data):
+    return [c["title"] for c in data["chapters"]]
+
+
+def paragraphs(chapter):
+    return [" ".join(p) for p in chapter["paragraphs"]]
+
+
+def parse(text, **options):
+    return book.parse(text.encode("utf-8"), "Short Notes.txt", **options)
+
+
+class Chapters(unittest.TestCase):
+    def test_the_gutenberg_header_and_footer_are_dropped_and_roman_numerals_start_chapters(self):
+        title, author, data = read(GUTENBERG)
+        self.assertEqual((title, author), ("The Night Watch", "H. G. Wellstone"))
+        self.assertEqual(titles(data), ["The Night Watch", "I. THE LAMP.", "CHAPTER II. THE SHORE."])
+        self.assertEqual(paragraphs(data["chapters"][1]),
+                         ["The lamp was lit at dusk, as it had been every night for forty years.",
+                          "Mr. Hale climbed the stair slowly."])
+        self.assertEqual(paragraphs(data["chapters"][2]), ["Nothing moved on the shore. The tide was out."])
+        everything = " ".join(line for c in data["chapters"] for line in paragraphs(c))
+        self.assertNotIn("Project Gutenberg", everything)
+        self.assertNotIn("Updated editions", everything)
+
+    def test_a_paragraph_is_split_into_its_sentences(self):
+        _, _, data = read("One. Two.\n")
+        self.assertEqual(data["chapters"][0]["paragraphs"], [["One.", "Two."]])
+
+    def test_a_text_with_no_headings_is_one_chapter_named_for_the_file(self):
+        title, author, data = read("First paragraph,\nwrapped.\n\nSecond paragraph.\n", "Short Notes")
+        self.assertEqual((title, author), (None, None))
+        self.assertEqual(titles(data), ["Short Notes"])
+        self.assertEqual(paragraphs(data["chapters"][0]), ["First paragraph, wrapped.", "Second paragraph."])
+
+    def test_a_wrapped_paragraph_ending_in_a_roman_numeral_is_not_a_heading(self):
+        _, _, data = read("He was crowned as Henry\nVIII.\n\nThe end.\n")
+        self.assertEqual(len(data["chapters"]), 1)
+        self.assertEqual(paragraphs(data["chapters"][0]), ["He was crowned as Henry VIII.", "The end."])
+
+    def test_a_text_with_no_paragraphs_gives_a_reason(self):
+        with self.assertRaisesRegex(book.BookError, "no paragraphs"):
+            parse("\n\n   \n", title="T", author="A")
+
+    def test_feeding_one_line_at_a_time_gives_the_same_book_as_reading_it_whole(self):
+        parser = textbook.Parser()
+        pieces = []
+        for line in GUTENBERG.split("\n"):
+            pieces.extend(parser.feed(line))
+        self.assertTrue(pieces)
+        pieces.extend(parser.finish())
+        self.assertEqual(textbook.assemble(parser, pieces, "Project Gutenberg #9001"), read(GUTENBERG))
+
+    def test_a_gutenberg_paragraph_arrives_once_the_blank_line_after_it_is_fed(self):
+        parser = textbook.Parser()
+        for line in ("*** START OF THE PROJECT GUTENBERG EBOOK X ***", "CHAPTER 1", "", "It began."):
+            self.assertEqual(parser.feed(line), [])
+        self.assertEqual(parser.feed(""), [(textbook.CHAPTER, "CHAPTER 1"), (textbook.PARAGRAPH, "It began.")])
+
+    def test_crlf_lines_and_a_byte_order_mark_are_read(self):
+        data = "﻿CHAPTER 1\r\n\r\nIt began.\r\n".encode("utf-8")
+        self.assertEqual(titles(textbook.read(data, "T")[2]), ["CHAPTER 1"])
+
+
+class FrontMatter(unittest.TestCase):
+    def test_a_contents_list_is_no_chapter_and_front_matter_is_one_chapter_named_for_the_book(self):
+        for after_contents in ("Epilogue", "A plain line."):
+            with self.subTest(after_contents):
+                _, _, data = read(WITH_CONTENTS.replace("AFTERCONTENTS", after_contents))
+                self.assertEqual(titles(data), ["The Long Chase", "CHAPTER 1. Departure.",
+                                                "CHAPTER 2. The Harbour.", "CHAPTER 3. The Chase."])
+                self.assertTrue(data["frontMatter"])
+                self.assertIn("The word is old.", paragraphs(data["chapters"][0]))
+                self.assertEqual(paragraphs(data["chapters"][1]), ["They left at dawn."])
+
+    def test_a_book_that_opens_at_a_heading_has_no_front_matter(self):
+        _, _, data = read("*** START OF THE PROJECT GUTENBERG EBOOK X ***\n\nCHAPTER I.\n\nOne.\n\n"
+                          "CHAPTER II.\n\nTwo.\n")
+        self.assertFalse(data["frontMatter"])
+        self.assertEqual(len(data["chapters"]), 2)
+
+    def test_chapters_after_a_contents_list_are_counted_without_the_front_matter(self):
+        b = parse("Title: The Long Chase\r\n\r\n*** START OF THE PROJECT GUTENBERG EBOOK ***\r\n\r\n"
+                  "CHAPTER 1. One.\r\n\r\nCHAPTER 2. Two.\r\n\r\nCHAPTER 3. Three.\r\n\r\nPreface.\r\n\r\n"
+                  "CHAPTER 1. One.\r\n\r\nA tale.\r\n\r\nCHAPTER 2. Two.\r\n\r\nA song.\r\n\r\n"
+                  "CHAPTER 3. Three.\r\n\r\nAn end.\r\n\r\n", author="A. Pursuer")
+        self.assertEqual([c["front_matter"] for c in b["chapters"]], [True, False, False, False])
+
+    def test_a_text_with_no_headings_is_not_front_matter(self):
+        b = parse("Only this.\n", title="T", author="A")
+        self.assertEqual([c["front_matter"] for c in b["chapters"]], [False])
+
+
+class Metadata(unittest.TestCase):
+    def test_title_and_author_come_from_the_header_and_the_source_is_the_file_name(self):
+        b = parse(GUTENBERG)
+        self.assertEqual((b["title"], b["author"], b["source"]),
+                         ("The Night Watch", "H. G. Wellstone", "Short Notes.txt"))
+        self.assertEqual(b["imported_from"]["layout"], "text")
+
+    def test_given_options_replace_what_the_header_names(self):
+        b = parse(GUTENBERG, title="Watch", author="Wellstone", source="Gutenberg #9001")
+        self.assertEqual((b["title"], b["author"], b["source"]), ("Watch", "Wellstone", "Gutenberg #9001"))
+        self.assertEqual(b["chapters"][0]["title"], "Watch")
+
+    def test_a_missing_title_or_author_is_refused_naming_the_option(self):
+        with self.assertRaisesRegex(book.BookError, "--title"):
+            parse("Only this.\n", author="A")
+        with self.assertRaisesRegex(book.BookError, "--author"):
+            parse("Only this.\n", title="T")
+
+    def test_a_json_file_needs_both_options(self):
+        raw = b'{"chapters": [{"title": "t", "paragraphs": [["Word."]]}]}'
+        with self.assertRaisesRegex(book.BookError, "--author"):
+            book.parse(raw, "chapters.json", title="T")
+
+    def test_another_extension_is_refused(self):
+        with self.assertRaisesRegex(book.BookError, ".txt, .epub"):
+            book.parse(b"x", "book.pdf", title="T", author="A")
