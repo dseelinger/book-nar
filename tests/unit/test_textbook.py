@@ -1,7 +1,9 @@
+import os
+import tempfile
 import unittest
 from unittest import mock
 
-from booknar import book, sentences, textbook
+from booknar import book, importer, sentences, textbook
 
 GUTENBERG = """\
 The Project Gutenberg eBook of The Night Watch
@@ -192,6 +194,48 @@ class Limits(unittest.TestCase):
         with mock.patch.object(sentences, "split", wraps=sentences.split) as split:
             self.refused("MOST_PARAGRAPHS", "One.\n\n" * 100, "chapter 1")
         self.assertEqual(split.call_count, 2)
+
+
+class Characters(unittest.TestCase):
+    def test_a_text_over_the_character_limit_is_refused_before_it_is_split(self):
+        with mock.patch.object(sentences, "MOST_BOOK_CHARACTERS", 20), \
+                mock.patch.object(sentences, "split", wraps=sentences.split) as split:
+            with self.assertRaisesRegex(book.BookError, "Short Notes.txt: the text has more than 20 characters"):
+                parse("One.\n\n" * 4, title="T", author="A")
+        self.assertEqual(split.call_count, 0)
+
+    def test_the_title_and_author_count_toward_the_character_limit(self):
+        with mock.patch.object(sentences, "MOST_BOOK_CHARACTERS", 20):
+            with self.assertRaisesRegex(book.BookError, "the book has more than 20 characters"):
+                parse("Twelve here.\n", title="Titled", author="Author")
+
+    def test_a_long_title_author_or_chapter_title_is_refused(self):
+        cases = (("the title has", "Word.\n", {"title": "T" * 21, "author": "A"}),
+                 ("the author has", "Word.\n", {"title": "T", "author": "A" * 21}),
+                 ("the title has", f"Title: {'T' * 21}\n\n*** START OF X ***\n\nWord.\n", {"author": "A"}),
+                 ("the title of chapter 1 has", "CHAPTER 1. A long way from home.\n\nWord.\n",
+                  {"title": "T", "author": "A"}))
+        for what, text, options in cases:
+            with self.subTest(what), mock.patch.object(sentences, "MOST_TITLE_CHARACTERS", 20):
+                with self.assertRaisesRegex(book.BookError, f"{what} more than 20 characters"):
+                    parse(text, **options)
+
+    def test_control_characters_are_removed_and_tabs_and_line_ends_read_as_before(self):
+        title, _, data = read("Title: A\x03B\n\n*** START OF X ***\n\nOne\ttwo\x01\x7f\x85\r\nthree.\rFour.\n")
+        self.assertEqual(title, "AB")
+        self.assertEqual(data["chapters"][0]["paragraphs"], [["One two three.", "Four."]])
+
+    def test_a_refused_import_leaves_no_book_json(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "notes.txt")
+            with open(path, "wb") as f:
+                f.write(b"One.\n\nTwo.\n")
+            for limit in ("MOST_BOOK_CHARACTERS", "MOST_TITLE_CHARACTERS"):
+                made = os.path.join(folder, limit)
+                with self.subTest(limit), mock.patch.object(sentences, limit, 2):
+                    with self.assertRaisesRegex(book.BookError, "more than 2 characters"):
+                        importer.import_file(path, made, title="Title", author="A")
+                    self.assertFalse(os.path.exists(made))
 
 
 class FrontMatter(unittest.TestCase):

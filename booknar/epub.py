@@ -111,10 +111,14 @@ def _read(archive):
 
 
 def _chapter(markup, number, tally):
-    headings, paragraphs = [], []
+    headings, paragraphs, gathered = [], [], 0
     for heading, text in _blocks(markup):
         if heading and not paragraphs:
-            headings.append(text)
+            tally.count(text)
+            # Past the title limit the book is refused if this item has a paragraph, so join no more.
+            if gathered <= sentences.MOST_TITLE_CHARACTERS:
+                headings.append(text)
+                gathered += len(text)
         else:
             tally.add(paragraphs, text, number)
     if not paragraphs:
@@ -135,7 +139,8 @@ def _blocks(markup):
     body = BLOCK_TAG.sub(BREAK, body)
     body = TAG.sub("", body)
     for block in body.split(BREAK):
-        text = WHITESPACE.sub(" ", html.unescape(block.replace(HEADING, ""))).strip()
+        # A character reference can name a control character.
+        text = WHITESPACE.sub(" ", sentences.plain(html.unescape(block.replace(HEADING, "")))).strip()
         if text:
             yield HEADING in block, text
 
@@ -151,7 +156,8 @@ def _children(package, parent, child):
 
 
 def _metadata(package, name):
-    values = (WHITESPACE.sub(" ", "".join(e.itertext())).strip() for e in _children(package, "metadata", name))
+    values = (WHITESPACE.sub(" ", sentences.plain("".join(e.itertext()))).strip()
+              for e in _children(package, "metadata", name))
     return next((v for v in values if v), None)
 
 
@@ -187,7 +193,7 @@ def _bytes(archive, entry, most):
 
 def _decode(data):
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-    return data.decode(encoding, errors="replace")
+    return sentences.plain(data.decode(encoding, errors="replace"))
 
 
 def _xml(archive, entry):

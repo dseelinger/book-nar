@@ -17,7 +17,9 @@
   compressed by a method EPUB does not allow. Either kind of book is refused when a chapter has more
   than 999 paragraphs, a paragraph more than 999 sentences or the book more than 500,000, and an EPUB
   also when one of its XML files is over 2 MB, declares an entity or an attribute list, or has a
-  namespace name over 256 characters.
+  namespace name over 256 characters. Control characters other than tab and line breaks are removed,
+  and a book is refused when it has more than 20,000,000 characters or a title, author or chapter
+  title of more than 1,000.
 - Changed: `import` refuses a folder that already has a `book.json`. With `--replace` it imports over
   it and reports how many narrated sentences will be generated again. `--source` is now optional.
 - Added: the Library shows the books folder, and Change sets another one for the next start. It is

@@ -10,6 +10,10 @@ Hashes are SHA-256 hex digests of UTF-8 text, never normalized. A sentence's tex
 paragraph's text is its sentences joined by "\\n"; a chapter's text is its paragraphs' texts joined
 by "\\n\\n". A chapter's title is not part of its text or its word count. Words are
 `len(text.split())`.
+
+`parse` refuses a title, author or chapter title of more than `sentences.MOST_TITLE_CHARACTERS`
+characters, and a book whose title, author, chapter titles and sentences have more than
+`sentences.MOST_BOOK_CHARACTERS`.
 """
 
 import hashlib
@@ -155,6 +159,20 @@ def parse(raw, path, *, title=None, author=None, source=None):
         data["chapters"][0]["title"] = title or file_title
         # A text with no headings is the book itself, which narration must not skip.
         data["frontMatter"] = len(data["chapters"]) > 1
-    return from_chapters_json(data, title=title or file_title, author=author or file_author,
+    book = from_chapters_json(data, title=title or file_title, author=author or file_author,
                               source=source or name, source_sha256=hashlib.sha256(raw).hexdigest(),
                               layout=layout)
+    _check_length(book, path)
+    return book
+
+
+def _check_length(book, path):
+    titles = [("the title", book["title"]), ("the author", book["author"])]
+    titles += [(f"the title of chapter {n}", c["title"]) for n, c in enumerate(book["chapters"], 1)]
+    for what, text in titles:
+        if len(text) > sentences.MOST_TITLE_CHARACTERS:
+            raise BookError(f"{path}: {what} has more than {sentences.MOST_TITLE_CHARACTERS} characters")
+    characters = sum(len(text) for _, text in titles) + sum(
+        len(s["text"]) for c in book["chapters"] for p in c["paragraphs"] for s in p["sentences"])
+    if characters > sentences.MOST_BOOK_CHARACTERS:
+        raise BookError(f"{path}: the book has more than {sentences.MOST_BOOK_CHARACTERS} characters")

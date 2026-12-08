@@ -3,8 +3,8 @@
 Paragraphs are separated by blank lines. A block whose first line is a chapter heading starts a
 chapter, unless another heading follows it with no paragraph between: a run of headings is a contents
 list and starts none. A Project Gutenberg license header and footer are dropped, and the header's
-`Title:` and `Author:` lines are kept. A book that passes a limit of `sentences.Tally` raises
-`sentences.TooLong`.
+`Title:` and `Author:` lines are kept. `read` removes the characters in `sentences.CONTROLS`. A book
+that passes a limit of `sentences.Tally` raises `sentences.TooLong`.
 """
 
 import itertools
@@ -156,17 +156,24 @@ def assemble(parser, pieces, default_title):
             continue
         if paragraphs:
             front = front or heading is None
-            chapters.append({"title": heading or parser.title or default_title, "paragraphs": paragraphs})
+            title = heading or parser.title or default_title
+            tally.count(title)
+            chapters.append({"title": title, "paragraphs": paragraphs})
             paragraphs = []
         heading = text
     return parser.title, parser.author, {"frontMatter": front, "chapters": chapters}
 
 
 def read(data, default_title):
-    """`assemble` for the bytes of a UTF-8 text."""
+    """`assemble` for the bytes of a UTF-8 text. A text of more than `sentences.MOST_BOOK_CHARACTERS`
+    characters is refused whole."""
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    text = data.decode(encoding, errors="replace")
+    if len(text) > sentences.MOST_BOOK_CHARACTERS:
+        raise sentences.TooLong(f"the text has more than {sentences.MOST_BOOK_CHARACTERS} characters")
+    text = sentences.plain(text)
     parser = Parser()
-    return assemble(parser, _pieces(parser, data.decode(encoding, errors="replace")), default_title)
+    return assemble(parser, _pieces(parser, text), default_title)
 
 
 def _pieces(parser, text):

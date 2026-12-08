@@ -153,6 +153,51 @@ class Limits(unittest.TestCase):
         self.assertEqual([c["paragraphs"] for c in read["chapters"]], [[["One.", "Two."], ["Three."]], [["Four."]]])
 
 
+class Characters(unittest.TestCase):
+    def test_an_entry_of_control_characters_reads_as_empty(self):
+        read = epub.read(spine(["\x03" * 50, "<p>Word.</p>"]))[2]
+        self.assertEqual([c["paragraphs"] for c in read["chapters"]], [[["Word."]]])
+        with self.assertRaisesRegex(epub.EpubError, "no text"):
+            epub.read(spine(["\x03" * 50] * 2))
+
+    def test_raw_and_referenced_control_characters_start_no_heading_or_paragraph(self):
+        read = epub.read(spine(["<p>One\x01two\x02three&#12;&#x81;&#1;.\tFour.</p>"]))[2]
+        self.assertEqual(read["chapters"], [{"title": "Chapter 1", "paragraphs": [["Onetwothree.", "Four."]]}])
+
+    def test_control_characters_in_the_package_title_are_removed(self):
+        text = package(item("one", "one.xhtml"), '<itemref idref="one"/>').replace("Night", "Night\x85&#x9f;")
+        self.assertEqual(epub.read(one_page({"OEBPS/content.opf": text}))[0], "The Night Watch")
+
+    def test_an_epub_over_the_character_limit_is_refused_before_the_next_item_is_read(self):
+        # The last body's headings lead no paragraph, so it gives no chapter.
+        for body in ("<p>Twelve here.</p>", "<h1>Twelve here.</h1><p>A.</p>", "<h1>Twelve here.</h1>"):
+            data = spine([body, body, "<p>Unread.</p>"])
+            with self.subTest(body), mock.patch.object(sentences, "MOST_BOOK_CHARACTERS", 20), \
+                    mock.patch.object(epub, "_chapter", wraps=epub._chapter) as chapter:
+                with self.assertRaisesRegex(epub.EpubError, "more than 20 characters"):
+                    epub.read(data)
+                self.assertEqual(chapter.call_count, 2)
+
+    def test_a_chapter_title_made_of_long_headings_refuses_the_book(self):
+        data = spine(["<h1>Twelve here.</h1><h2>Twelve more.</h2><p>Word.</p>"])
+        with mock.patch.object(sentences, "MOST_TITLE_CHARACTERS", 20):
+            with self.assertRaisesRegex(book.BookError, "the title of chapter 1 has more than 20 characters"):
+                book.parse(data, "x.epub")
+
+    def test_headings_past_the_title_limit_are_not_joined(self):
+        data = spine(["<h1>abcde</h1>" * 100 + "<p>Word.</p>"])
+        with mock.patch.object(sentences, "MOST_TITLE_CHARACTERS", 20):
+            title = epub.read(data)[2]["chapters"][0]["title"]
+        self.assertEqual(title, ". ".join(["abcde"] * 5))
+
+    def test_a_long_package_title_or_author_is_refused(self):
+        for what, old in (("title", "The Night Watch"), ("author", "H. G. Wellstone")):
+            text = package(item("one", "one.xhtml"), '<itemref idref="one"/>').replace(old, "x" * 21)
+            with self.subTest(what), mock.patch.object(sentences, "MOST_TITLE_CHARACTERS", 20):
+                with self.assertRaisesRegex(book.BookError, f"the {what} has more than 20 characters"):
+                    book.parse(one_page({"OEBPS/content.opf": text}), "x.epub")
+
+
 class Xml(unittest.TestCase):
     def refuses(self, entries, message):
         with self.assertRaisesRegex(epub.EpubError, message):
