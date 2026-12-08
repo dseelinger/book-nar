@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+- Added: a Windows installer, `book-nar-setup-<version>.exe`, attached to each GitHub release. It
+  needs no administrator rights, carries its own Python and an LGPL ffmpeg, asks where to keep books,
+  and adds a Start menu shortcut and, if ticked, a desktop one. The page then offers **Set up
+  narration**. Uninstalling stops a running server and keeps the books and the data folder. The
+  installer is not code-signed, so Windows SmartScreen warns on first run.
 - Added: **Set up narration** on the `serve` page, and `python -m booknar setup --data <folder>`,
   install PyTorch, the narration packages and the Qwen3-TTS Base and VoiceDesign models into the data
   folder and point its settings at them. Setup refuses a card, driver, drive or Python that cannot

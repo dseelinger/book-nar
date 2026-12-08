@@ -1,5 +1,6 @@
-"""Cuts a release: renames `## Unreleased` in CHANGELOG.md to the version, commits, tags, pushes
-main and the tag, and publishes a GitHub release whose notes are that changelog section.
+"""Cuts a release: renames `## Unreleased` in CHANGELOG.md to the version, builds the installer with
+`tools/build-installer.py`, commits, tags, pushes main and the tag, and publishes a GitHub release
+whose notes are that changelog section, with the installer attached.
 
   python tools/release.py patch|minor --title "<seven words or fewer>" [--dry-run]
 
@@ -23,6 +24,8 @@ UNRELEASED = "## Unreleased"
 UNRELEASED_LINE = re.compile(r"^## Unreleased[ \t]*$", re.M)
 NEXT_HEADING = re.compile(r"^## ", re.M)
 VERSION_LINE = re.compile(r'^__version__\s*=\s*"[^"]*"', re.M)
+UNSIGNED = ("The installer is not code-signed, so Windows SmartScreen warns when it is first run: choose "
+            "**More info**, then **Run anyway**.")
 
 
 def git(*args, check=True):
@@ -51,6 +54,22 @@ def split_changelog(text):
     following = NEXT_HEADING.search(text, heading.end())
     end = following.start() if following else len(text)
     return text[:heading.start()], text[heading.end():end].strip("\n"), text[end:]
+
+
+def installer(version):
+    return os.path.join("dist", f"book-nar-setup-{version}.exe")
+
+
+def publish(tag, title, entries, asset, run=subprocess.run):
+    """Creates the GitHub release for `tag` with `entries` and the unsigned-installer note as its
+    notes, and the file `asset` attached. Returns gh's exit code."""
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as notes:
+        notes.write(f"{entries}\n\n{UNSIGNED}\n")
+    try:
+        return run(["gh", "release", "create", tag, "--verify-tag", "--title", f"{tag} — {title}",
+                    "--notes-file", notes.name, asset]).returncode
+    finally:
+        os.unlink(notes.name)
 
 
 def main():
@@ -107,6 +126,9 @@ def main():
     if subprocess.run([sys.executable, "tools/check-commit.py"]).returncode != 0:
         git("checkout", "HEAD", "--", *staged)
         return refuse("tools/check-commit.py failed on the release commit; nothing committed")
+    if subprocess.run([sys.executable, "tools/build-installer.py", version]).returncode != 0:
+        git("checkout", "HEAD", "--", *staged)
+        return refuse("tools/build-installer.py failed; nothing committed")
     git("commit", "-m", f"Release {tag}", "-m", f"{args.title}.")
     git("tag", "-a", tag, "-m", f"{tag} — {args.title}")
     print(f"release: committed and tagged {tag}", flush=True)

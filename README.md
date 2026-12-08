@@ -1,8 +1,38 @@
 # book-nar
 Audio book narration tool.
 
+## Install
+
+Download `book-nar-setup-<version>.exe` from the newest
+[release](https://github.com/dseelinger/book-nar/releases) and run it. The installer is not
+code-signed, so Windows SmartScreen warns on first run: choose **More info**, then **Run anyway**. It
+needs no administrator rights. It installs the program, with its own Python and ffmpeg, into
+`%LOCALAPPDATA%\Programs\book-nar`, keeps the settings, the narration runtime and the models in
+`%LOCALAPPDATA%\book-nar`, and adds a **book-nar** shortcut to the Start menu, and to the desktop if
+you tick it.
+
+The installer asks where to keep books; the default is `Documents\book-nar\books`. While it is
+narrated, a book the length of Moby-Dick takes about 2 GB of work files. If OneDrive backs up
+Documents on this PC, a folder outside Documents keeps those files from being uploaded. To change the
+folder later, use **Change** beside the list of books in the Library, or set `books` in
+`%LOCALAPPDATA%\book-nar\settings.json`.
+
+The first time the page opens, it shows **Set up narration**, which downloads PyTorch and the
+Qwen3-TTS models, about 11 GB. Narration needs an NVIDIA card with compute capability 7.5 or later, a
+driver of version 580 or later, and at least 6,500 MB of memory; setup refuses a card without them
+and says why.
+
+Uninstalling stops a running book-nar server first, then removes the program and the shortcuts. It
+keeps the books folder and `%LOCALAPPDATA%\book-nar`, and says where they are.
+
+`python tools/build-installer.py <version>` builds the installer into `dist/`. It downloads the
+pinned embeddable Python, pip wheel and LGPL ffmpeg build into `build/downloads/`, each checked
+against a SHA-256, and needs Inno Setup 6. `tools/release.py` runs it and attaches the installer to
+the GitHub release.
+
 ## Usage
 
+This section runs book-nar from a checkout of the repository, which is how a developer runs it.
 The machine's paths are in `settings.json` in the repository root, which git ignores. Copy
 `settings.example.json` to `settings.json` and fill in:
 
@@ -121,7 +151,8 @@ the page, stops the server: it pauses the queue as **Pause narration** does, wai
 progress, and the next start waits for **Resume**. It asks first while a job is running. The shortcut
 runs `pythonw.exe` beside the settings' `python`, with the settings file and repository it was
 installed from; run `install` again after moving either. `.\run.ps1 serve` still runs the server in a
-console with its log, and stops a server the shortcut started.
+console with its log, and stops a server the shortcut started. The installer adds the same
+shortcut, running its own Python with `%LOCALAPPDATA%\book-nar\settings.json`.
 
 **Set up narration** shows at the top of the Library while narration's packages or models are
 missing or out of date in the folder that holds the settings file `serve` was started with. It runs
@@ -139,7 +170,8 @@ About 11 GB is downloaded. Each step is recorded (`runtime/installed.json`,
 requirements or revision changed runs again. **Stop** kills setup and pip or the download with it;
 pip's cache and the partial downloads stay in the folder, so the next run carries on. Setup is refused
 while the queue is started, and the queue cannot start while setup runs. Narration imports from
-`runtime/site-packages`, so the Python that ran setup must have it on its path.
+`runtime/site-packages`, so the Python that ran setup must have it on its path; the installed Python
+has it through `python313._pth`.
 
 **Library**, the first view, has a card for each book in the books folder. Each card has one status
 line and the actions for that status:

@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a book-nar patch or minor release with tools/release.py — check the branch and the suite stamp, choose a title from the unreleased changelog entries, rename `## Unreleased` to the version, commit, tag, push main and the tag, and publish a GitHub release whose notes are that changelog section. When the suite stamp is missing, runs the gate and fixes forward first. Shows progress as a checklist. Use when the user invokes /release, /release patch or /release minor, or says "cut a release", "release a patch", "release a minor".
+description: Cut a book-nar patch or minor release with tools/release.py — check the branch and the suite stamp, choose a title from the unreleased changelog entries, rename `## Unreleased` to the version, build the Windows installer, commit, tag, push main and the tag, and publish a GitHub release whose notes are that changelog section, with the installer attached. When the suite stamp is missing, runs the gate and fixes forward first. Shows progress as a checklist. Use when the user invokes /release, /release patch or /release minor, or says "cut a release", "release a patch", "release a minor".
 ---
 
 # Release
@@ -73,13 +73,16 @@ python tools/release.py <patch|minor> --title "<title>"
 ```
 
 Its lines map to the checklist: `vX -> vY` (the version), `committed and tagged`, `pushed main and
-vY`, `published vY`. Exit 1 means it refused or failed before anything left the machine: report the
-line it printed. Exit 3 means `main` and the tag are pushed but the GitHub release was not created:
+vY`, `published vY`. Before the commit it builds `dist/book-nar-setup-<version>.exe` with
+`tools/build-installer.py`, which needs Inno Setup 6 and downloads its pinned files into
+`build/downloads/` the first time. Exit 1 means it refused or failed before anything left the
+machine: report the line it printed. Exit 3 means `main` and the tag are pushed but the GitHub release was not created:
 read the `gh` error, fix what is outside the code (sign-in, network) and create it by hand with the
-same title and the changelog section as notes:
+same title, the changelog section and the line `release.py` adds about SmartScreen as notes, and the
+installer attached:
 
 ```bash
-gh release create v<version> --verify-tag --title "v<version> — <title>" --notes-file <section file>
+gh release create v<version> --verify-tag --title "v<version> — <title>" --notes-file <section file> dist/book-nar-setup-<version>.exe
 ```
 
 Never move or delete a tag, never `--force`, and never weaken a test to get a release out. No Claude
