@@ -16,7 +16,7 @@ import hashlib
 import json
 import os
 
-from booknar import atomic, epub, textbook
+from booknar import atomic, epub, sentences, textbook
 
 FORMAT = "booknar-book"
 VERSION = 1
@@ -134,7 +134,10 @@ def parse(raw, path, *, title=None, author=None, source=None):
             raise BookError(f"{path}: not UTF-8 JSON: {e}") from e
     elif extension == ".txt":
         layout = "text"
-        file_title, file_author, data = textbook.read(raw, title or stem)
+        try:
+            file_title, file_author, data = textbook.read(raw, title or stem)
+        except sentences.TooLong as e:
+            raise BookError(f"{path}: {e}") from e
         if not data["chapters"]:
             raise BookError(f"{path}: the text has no paragraphs to read")
     elif extension == ".epub":

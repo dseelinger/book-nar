@@ -1,6 +1,7 @@
 import unittest
+from unittest import mock
 
-from booknar import book, textbook
+from booknar import book, sentences, textbook
 
 GUTENBERG = """\
 The Project Gutenberg eBook of The Night Watch
@@ -163,6 +164,34 @@ class Chapters(unittest.TestCase):
     def test_crlf_lines_and_a_byte_order_mark_are_read(self):
         data = "﻿CHAPTER 1\r\n\r\nIt began.\r\n".encode("utf-8")
         self.assertEqual(titles(textbook.read(data, "T")[2]), ["CHAPTER 1"])
+
+
+class Limits(unittest.TestCase):
+    def refused(self, limit, text, message):
+        """The lines fed before a text is refused with `limit` patched to 2."""
+        with mock.patch.object(sentences, limit, 2), \
+                mock.patch.object(textbook.Parser, "feed", autospec=True, side_effect=textbook.Parser.feed) as feed:
+            with self.assertRaisesRegex(book.BookError, f"Short Notes.txt: {message}"):
+                parse(text, title="T", author="A")
+        return feed.call_count
+
+    def test_a_text_past_a_limit_is_refused(self):
+        for limit, text, message in (
+                ("MOST_PARAGRAPHS", "One.\n\nTwo.\n\nThree.\n", "chapter 1 has more than 2 paragraphs"),
+                ("MOST_SENTENCES", "One. Two. Three.\n", "a paragraph in chapter 1 has more than 2 sentences"),
+                ("MOST_BOOK_SENTENCES", "CHAPTER 1\n\nOne. Two.\n\nCHAPTER 2\n\nThree.\n",
+                 "the book has more than 2 sentences")):
+            with self.subTest(limit):
+                self.refused(limit, text, message)
+
+    def test_a_text_past_a_limit_is_not_read_further(self):
+        text = "*** START OF X ***\n\nOne.\n\nTwo.\n\nThree.\n\n" + "More.\n\n" * 100
+        self.assertEqual(self.refused("MOST_PARAGRAPHS", text, "chapter 1"), 8)
+
+    def test_a_text_with_no_start_marker_is_split_no_further_than_the_limit(self):
+        with mock.patch.object(sentences, "split", wraps=sentences.split) as split:
+            self.refused("MOST_PARAGRAPHS", "One.\n\n" * 100, "chapter 1")
+        self.assertEqual(split.call_count, 2)
 
 
 class FrontMatter(unittest.TestCase):

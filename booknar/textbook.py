@@ -3,9 +3,11 @@
 Paragraphs are separated by blank lines. A block whose first line is a chapter heading starts a
 chapter, unless another heading follows it with no paragraph between: a run of headings is a contents
 list and starts none. A Project Gutenberg license header and footer are dropped, and the header's
-`Title:` and `Author:` lines are kept.
+`Title:` and `Author:` lines are kept. A book that passes a limit of `sentences.Tally` raises
+`sentences.TooLong`.
 """
 
+import itertools
 import re
 
 from booknar import sentences
@@ -75,16 +77,22 @@ class Parser:
         return pieces
 
     def finish(self):
-        """The pieces the end of the text completes. No line may be fed after it."""
+        """The pieces the end of the text completes, made as they are taken. No line may be fed after
+        it."""
         self._check_open()
+        self._finished = True
+        return self._rest()
+
+    def _rest(self):
         pieces = []
         if not self._started:
             for line in self._held:
                 self._body(line, pieces)
+                yield from pieces
+                pieces.clear()
             self._held.clear()
         self._close(pieces)
-        self._finished = True
-        return pieces
+        yield from pieces
 
     def _check_open(self):
         if self._finished:
@@ -140,11 +148,11 @@ def assemble(parser, pieces, default_title):
     chapters when the text has no paragraphs. Paragraphs before the first chapter start make a front
     matter chapter named for the book, or `default_title` when the text names none.
     """
-    chapters = []
+    chapters, tally = [], sentences.Tally()
     heading, paragraphs, front = None, [], False
-    for kind, text in [*pieces, (CHAPTER, None)]:
+    for kind, text in itertools.chain(pieces, [(CHAPTER, None)]):
         if kind == PARAGRAPH:
-            paragraphs.append(sentences.split(text))
+            tally.add(paragraphs, text, len(chapters) + 1)
             continue
         if paragraphs:
             front = front or heading is None
@@ -158,8 +166,14 @@ def read(data, default_title):
     """`assemble` for the bytes of a UTF-8 text."""
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
     parser = Parser()
-    pieces = []
-    for line in LINE_BREAK.split(data.decode(encoding, errors="replace")):
-        pieces.extend(parser.feed(line))
-    pieces.extend(parser.finish())
-    return assemble(parser, pieces, default_title)
+    return assemble(parser, _pieces(parser, data.decode(encoding, errors="replace")), default_title)
+
+
+def _pieces(parser, text):
+    """The pieces of `text`, each line fed only once the pieces before it have been taken."""
+    start = 0
+    for found in LINE_BREAK.finditer(text):
+        yield from parser.feed(text[start:found.start()])
+        start = found.end()
+    yield from parser.feed(text[start:])
+    yield from parser.finish()

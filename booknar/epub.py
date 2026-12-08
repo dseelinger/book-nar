@@ -12,12 +12,15 @@ import urllib.parse
 import zipfile
 import zlib
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 from booknar import sentences
 
 MOST_ENTRY_BYTES = 32 * 1024 * 1024
 MOST_SPINE_BYTES = 128 * 1024 * 1024
-MOST_CHAPTERS = 999
+MOST_CHAPTERS = 1000
+MOST_XML_BYTES = 2 * 1024 * 1024
+MOST_NAMESPACE_CHARACTERS = 256
 # The two methods EPUB allows. zipfile does not bound what the others decompress to.
 COMPRESSIONS = frozenset((zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED))
 CONTAINER = "META-INF/container.xml"
@@ -47,7 +50,9 @@ def read(data):
     `chapters` is the `{"frontMatter", "chapters"}` object `book.from_chapters_json` takes. Raises
     `EpubError` for a file that is not an EPUB, is protected, has no text, has an entry above
     `MOST_ENTRY_BYTES` or compressed by a method outside `COMPRESSIONS`, has more than
-    `MOST_SPINE_BYTES` of markup in its spine, or has more than `MOST_CHAPTERS` chapters.
+    `MOST_SPINE_BYTES` of markup in its spine, has more than `MOST_CHAPTERS` chapters, passes a limit
+    of `sentences.Tally`, or has an XML file that is above `MOST_XML_BYTES`, declares an entity or an
+    attribute list, or has a namespace name above `MOST_NAMESPACE_CHARACTERS`.
     """
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -56,7 +61,9 @@ def read(data):
     try:
         with archive:
             return _read(archive)
-    except ElementTree.ParseError as e:
+    except sentences.TooLong as e:
+        raise EpubError(str(e)) from e
+    except (ElementTree.ParseError, expat.ExpatError) as e:
         raise EpubError(f"the EPUB's package could not be read: {e}") from e
     except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, EOFError, LookupError) as e:
         raise EpubError(f"the EPUB could not be read: {e}") from e
@@ -81,35 +88,35 @@ def _read(archive):
         if item.get("id") is not None and item.get("href") is not None:
             manifest.setdefault(item.get("id"), item)
 
-    chapters, spine_bytes = [], 0
+    chapters, spine_bytes, tally = [], 0, sentences.Tally()
     for itemref in _children(package, "spine", "itemref"):
         item = manifest.get(itemref.get("idref"))
         if itemref.get("linear", "").lower() == "no" or item is None or item.get("media-type") not in MARKUP_TYPES:
             continue
         entry = _entry(archive, _resolve(folder, item.get("href")))
         if entry:
-            data = _bytes(archive, entry)
+            data = _bytes(archive, entry, MOST_ENTRY_BYTES)
             spine_bytes += len(data)
             if spine_bytes > MOST_SPINE_BYTES:
                 raise EpubError(f"the EPUB's spine has more than {MOST_SPINE_BYTES} bytes of markup")
-            chapter = _chapter(_decode(data), len(chapters) + 1)
+            chapter = _chapter(_decode(data), len(chapters) + 1, tally)
             if chapter:
                 chapters.append(chapter)
                 if len(chapters) > MOST_CHAPTERS:
-                    raise EpubError(f"IDs have three digits; more than {MOST_CHAPTERS} is not supported")
+                    raise EpubError(f"IDs have three digits; more than {MOST_CHAPTERS} chapters is not supported")
     if not chapters:
         raise EpubError("the EPUB's spine has no text to read")
     return (_metadata(package, "title"), _metadata(package, "creator"),
             {"frontMatter": False, "chapters": chapters})
 
 
-def _chapter(markup, number):
+def _chapter(markup, number, tally):
     headings, paragraphs = [], []
     for heading, text in _blocks(markup):
         if heading and not paragraphs:
             headings.append(text)
         else:
-            paragraphs.append(sentences.split(text))
+            tally.add(paragraphs, text, number)
     if not paragraphs:
         return None
     title = headings[0] if headings else f"Chapter {number}"
@@ -168,13 +175,13 @@ def _entry(archive, path):
     return None if path is None else archive.getinfo(path)
 
 
-def _bytes(archive, entry):
+def _bytes(archive, entry, most):
     if entry.compress_type not in COMPRESSIONS:
         raise EpubError(f"{entry.filename} uses a compression EPUB does not allow")
     with archive.open(entry) as f:
-        data = f.read(MOST_ENTRY_BYTES + 1)
-    if entry.file_size > MOST_ENTRY_BYTES or len(data) > MOST_ENTRY_BYTES:
-        raise EpubError(f"{entry.filename} is larger than {MOST_ENTRY_BYTES} bytes")
+        data = f.read(most + 1)
+    if entry.file_size > most or len(data) > most:
+        raise EpubError(f"{entry.filename} is larger than {most} bytes")
     return data
 
 
@@ -184,4 +191,28 @@ def _decode(data):
 
 
 def _xml(archive, entry):
-    return ElementTree.fromstring(_bytes(archive, entry))
+    data = _bytes(archive, entry, MOST_XML_BYTES)
+    _check_xml(data, entry.filename)
+    return ElementTree.fromstring(data)
+
+
+def _check_xml(data, name):
+    """Refuses what lets a small XML file build a large tree: entity declarations, default attribute
+    values and long namespace names. The parser decodes the file first, so no encoding hides them."""
+    def entity(*_):
+        raise EpubError(f"{name} declares an entity")
+
+    def attribute_list(*_):
+        raise EpubError(f"{name} declares an attribute list")
+
+    def element(_, attributes):
+        for key, value in attributes.items():
+            if (key == "xmlns" or key.startswith("xmlns:")) and len(value) > MOST_NAMESPACE_CHARACTERS:
+                raise EpubError(f"{name} has a namespace name of more than {MOST_NAMESPACE_CHARACTERS} characters")
+
+    # Without namespace processing, the parser itself expands no names.
+    parser = expat.ParserCreate()
+    parser.EntityDeclHandler = entity
+    parser.AttlistDeclHandler = attribute_list
+    parser.StartElementHandler = element
+    parser.Parse(data, True)

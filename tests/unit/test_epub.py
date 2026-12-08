@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from booknar import book, epub
+from booknar import book, epub, sentences
 
 CONTAINER = """<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -123,12 +123,74 @@ class Limits(unittest.TestCase):
                 mock.patch.object(epub, "MOST_CHAPTERS", 3):
             self.assertEqual(len(epub.read(spine(["<p>Word.</p>"] * 3))[2]["chapters"]), 3)
 
-    def test_the_thousandth_chapter_refuses_the_book_before_the_next_item_is_read(self):
-        data = spine(["<p>Word.</p>"] * 1001)
+    def test_a_thousand_chapters_are_read(self):
+        b = book.parse(spine(["<p>Word.</p>"] * 1000), "long.epub")
+        self.assertEqual((len(b["chapters"]), b["chapters"][-1]["id"]), (1000, "c999"))
+
+    def test_the_chapter_after_the_thousandth_refuses_the_book_before_the_next_item_is_read(self):
+        data = spine(["<p>Word.</p>"] * 1002)
         with mock.patch.object(epub, "_chapter", wraps=epub._chapter) as chapter:
-            with self.assertRaisesRegex(epub.EpubError, "three digits; more than 999 is not supported"):
+            with self.assertRaisesRegex(epub.EpubError, "more than 1000 chapters"):
                 epub.read(data)
-        self.assertEqual(chapter.call_count, 1000)
+        self.assertEqual(chapter.call_count, 1001)
+
+    def test_a_book_past_a_sentence_or_paragraph_limit_is_refused_before_the_next_item_is_read(self):
+        cases = (("MOST_SENTENCES", ["<p>One. Two. Three.</p>"], "paragraph in chapter 1 has more than 2 sentences"),
+                 ("MOST_PARAGRAPHS", ["<p>One.</p>" * 3], "chapter 1 has more than 2 paragraphs"),
+                 ("MOST_BOOK_SENTENCES", ["<p>One.</p>", "<p>Two. Three.</p>"], "more than 2 sentences"))
+        for limit, bodies, message in cases:
+            data = spine(bodies + ["<p>Unread.</p>"])
+            with self.subTest(limit), mock.patch.object(sentences, limit, 2), \
+                    mock.patch.object(epub, "_chapter", wraps=epub._chapter) as chapter:
+                with self.assertRaisesRegex(epub.EpubError, message):
+                    epub.read(data)
+                self.assertEqual(chapter.call_count, len(bodies))
+
+    def test_a_book_at_every_sentence_and_paragraph_limit_reads_whole(self):
+        with mock.patch.object(sentences, "MOST_SENTENCES", 2), mock.patch.object(sentences, "MOST_PARAGRAPHS", 2), \
+                mock.patch.object(sentences, "MOST_BOOK_SENTENCES", 4):
+            read = epub.read(spine(["<p>One. Two.</p><p>Three.</p>", "<p>Four.</p>"]))[2]
+        self.assertEqual([c["paragraphs"] for c in read["chapters"]], [[["One.", "Two."], ["Three."]], [["Four."]]])
+
+
+class Xml(unittest.TestCase):
+    def refuses(self, entries, message):
+        with self.assertRaisesRegex(epub.EpubError, message):
+            epub.read(one_page(entries))
+
+    def opf(self, prolog="", metadata="", encoding="utf-8"):
+        text = package(item("one", "one.xhtml"), '<itemref idref="one"/>')
+        text = text.replace("<package ", prolog + "<package ").replace("</metadata>", metadata + "</metadata>")
+        return {"OEBPS/content.opf": text.replace('encoding="utf-8"', f'encoding="{encoding}"').encode(encoding)}
+
+    def test_a_package_above_the_xml_limit_is_refused(self):
+        with mock.patch.object(epub, "MOST_XML_BYTES", 400):
+            self.refuses({}, "content.opf is larger than 400 bytes")
+
+    def test_a_package_that_declares_an_entity_is_refused_in_any_encoding(self):
+        for encoding in ("utf-8", "utf-16"):
+            with self.subTest(encoding):
+                self.refuses(self.opf('<!DOCTYPE package [<!ENTITY a "aaaa">]>', encoding=encoding),
+                             "content.opf declares an entity")
+
+    def test_a_container_or_encryption_file_that_declares_an_entity_is_refused(self):
+        declared = '<!DOCTYPE x [<!ENTITY a "aaaa">]>'
+        for path, text in (("META-INF/container.xml", CONTAINER.replace("<container", declared + "<container")),
+                           ("META-INF/encryption.xml", declared + ENCRYPTION)):
+            with self.subTest(path):
+                self.refuses({path: text}, f"{path} declares an entity")
+
+    def test_a_package_that_declares_default_attributes_is_refused(self):
+        self.refuses(self.opf('<!DOCTYPE package [<!ATTLIST item x CDATA "aaaa">]>'), "declares an attribute list")
+
+    def test_a_package_with_a_long_namespace_name_is_refused(self):
+        for declaration in ("xmlns:a", "xmlns"):
+            with self.subTest(declaration):
+                self.refuses(self.opf(metadata=f'<x {declaration}="{"a" * 257}"/>'), "namespace name")
+
+    def test_a_package_with_a_doctype_that_declares_nothing_is_read(self):
+        doctype = '<!DOCTYPE package PUBLIC "+//ISBN 0-9673008-1-9//DTD OEB 1.2 Package//EN" "oebpkg12.dtd">'
+        self.assertEqual(epub.read(one_page(self.opf(doctype)))[0], "The Night Watch")
 
 
 class Refusals(unittest.TestCase):

@@ -1,4 +1,8 @@
-"""Splits an English paragraph into sentences."""
+"""Splits an English paragraph into sentences, and bounds how many a book may have."""
+
+MOST_PARAGRAPHS = 999  # in a chapter
+MOST_SENTENCES = 999  # in a paragraph
+MOST_BOOK_SENTENCES = 500_000
 
 ABBREVIATIONS = frozenset((
     "mr", "mrs", "ms", "messrs", "dr", "st", "jr", "sr", "prof", "rev", "hon", "gen", "col", "capt", "lt",
@@ -10,8 +14,34 @@ CLOSERS = "\"')]”’»"
 OPENERS = "\"'([“‘«"
 
 
-def split(paragraph):
-    """The sentences of `paragraph`. Titles such as "Mr." and initials such as "H. G." end none."""
+class TooLong(ValueError):
+    pass
+
+
+class Tally:
+    """Splits one book's paragraphs in order, raising `TooLong` at the first limit passed."""
+
+    def __init__(self):
+        self._sentences = 0
+
+    def add(self, paragraphs, text, chapter):
+        """Appends the sentences of `text` to `paragraphs`, those of chapter number `chapter`."""
+        if len(paragraphs) >= MOST_PARAGRAPHS:
+            raise TooLong(f"chapter {chapter} has more than {MOST_PARAGRAPHS} paragraphs")
+        found = split(text, MOST_SENTENCES + 1)
+        if len(found) > MOST_SENTENCES:
+            raise TooLong(f"a paragraph in chapter {chapter} has more than {MOST_SENTENCES} sentences")
+        self._sentences += len(found)
+        if self._sentences > MOST_BOOK_SENTENCES:
+            raise TooLong(f"the book has more than {MOST_BOOK_SENTENCES} sentences")
+        paragraphs.append(found)
+
+
+def split(paragraph, most=None):
+    """The sentences of `paragraph`. Titles such as "Mr." and initials such as "H. G." end none.
+
+    With `most`, stops at that many sentences and leaves out the rest of the paragraph.
+    """
     text = paragraph.strip()
     sentences = []
     start = i = 0
@@ -28,6 +58,8 @@ def split(paragraph):
                 and not (text[terminator] == "." and end == terminator + 1
                          and _ends_an_abbreviation(text, start, terminator))):
             sentences.append(text[start:end].strip())
+            if len(sentences) == most:
+                return sentences
             start = end
         i = end
     rest = text[start:].strip()
