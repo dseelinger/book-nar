@@ -1012,7 +1012,7 @@ const TRAITS = {
   who: ["Narrator", [["Man", "A middle-aged man"], ["Woman", "A middle-aged woman"], ["Either", "A mature narrator"]]],
   pitch: ["Pitch", [["Deep", "a deep"], ["Middle", "a mid-range"], ["Light", "a light"]]],
   pace: ["Pace", [["Unhurried", "an unhurried"], ["Steady", "a steady"], ["Brisk", "a brisk"]]],
-  accent: ["Accent", [["British", " and a British accent"], ["American", " and an American accent"], ["Any", ""]]],
+  accent: ["Accent", [["American", " and an American accent"], ["Any", ""]]],
 };
 const PLAY_PATH = "M8 5v14l11-7z";
 const PAUSE_PATH = "M7 5h4v14H7zM13 5h4v14h-4z";

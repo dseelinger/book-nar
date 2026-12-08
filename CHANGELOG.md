@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Removed: the British button in the Accent row of Voice on the `serve` page. The VoiceDesign model
+  read every British description in an American accent. The row offers American and Any, and
+  American is pressed when the page opens.
 - Added: a Windows installer, `book-nar-setup-<version>.exe`, attached to each GitHub release. It
   needs no administrator rights, carries its own Python and an LGPL ffmpeg, asks where to keep books,
   and adds a Start menu shortcut and, if ticked, a desktop one. The page then offers **Set up
