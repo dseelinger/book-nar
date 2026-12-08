@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Read the open book-nar GitHub issues that are ready to be implemented and report a build order — what to do next, which issues ship together as one release, the model and effort each is worth, and the few that are worth a code review. Writes the grid to .claude/triage-state.json for /issue-worker. Reports only; files, labels and starts nothing. Use when the user invokes /triage, or says "what should I work on", "triage the issues", "what's next", "plan the next release".
+description: Read the open book-nar GitHub issues that are ready to be implemented and report a build order — what to do next, the model and effort each issue is worth, and the few that are worth a code review. Writes the grid to .claude/triage-state.json for /issue-worker. Reports only; files, labels and starts nothing. Use when the user invokes /triage, or says "what should I work on", "triage the issues", "what's next".
 ---
 
 # Triage
@@ -64,8 +64,7 @@ List each correction under the table.
 
 ## Read only what you need
 
-Title and labels rank most issues. Fetch bodies only for the issues going into the first release
-group.
+Title and labels rank most issues. Fetch bodies only for the first three issues in the queue.
 
 ## Order
 
@@ -85,20 +84,8 @@ in this order:
 
 `needs-repro`, `needs-listening` and `Spike` sink to the end of their set.
 
-## Release groups
-
-The current version is the newest tag: `git tag --list 'v*' --sort=-v:refname | head -1`. With no
-tag, it is 0.0.0 and the first release is 0.1.0.
-
-A corrected behavior is a patch; a capability added or removed is a minor. A group is what ships
-under one version:
-
-- **2 to 5 issues**, sharing a subject so they fold into one changelog section.
-- **The same increment.** A group holding a fix and a new capability is split. A single issue that
-  adds a capability can be its own minor.
-
-Name each group with the version it would take and a working title of seven words or fewer
-(`0.1.1 — Resume survives a killed worker`). Both are provisional.
+The report is about finishing issues, not about releases. Say nothing about versions, release
+groups, what ships together or when to cut a release; the maintainer decides that.
 
 ## Model and effort
 
@@ -119,7 +106,7 @@ filed as a bug: flag it as a candidate for `needs-architect` instead.
 
 Never go below `medium` on a change to `booknar/`.
 
-## Review, and its budget
+## Review
 
 The default is no review; leave the cell blank.
 
@@ -134,8 +121,6 @@ Recommend `/code-review` only when the fix is likely to touch:
 Recommend `/security-review` only for: a web server bound beyond `127.0.0.1`, a file-serving or
 upload path (path traversal), an API key or a new cloud destination. Not for anything else.
 
-**At most one review recommendation per release group.**
-
 ## Output
 
 Markdown, short:
@@ -143,16 +128,16 @@ Markdown, short:
 1. One line: how many eligible, and what the filter removed.
 2. **Next up**, one table:
 
-   | Release | # | Issue | Labels | Model | Effort | Advisor | Review |
-   | --- | --- | --- | --- | --- | --- | --- | --- |
-   | 0.1.1 — Resume survives a killed worker | [12](https://github.com/dseelinger/book-nar/issues/12) | Keep clips written before a kill | bug | `opus` | `high` | | `/code-review` |
-   | | [14](https://github.com/dseelinger/book-nar/issues/14) | Show the batch in progress | enhancement | `sonnet` | `medium` | | |
+   | # | Issue | Labels | Model | Effort | Advisor | Review |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | [12](https://github.com/dseelinger/book-nar/issues/12) | Keep clips written before a kill | bug | `opus` | `high` | | `/code-review` |
+   | [14](https://github.com/dseelinger/book-nar/issues/14) | Show the batch in progress | enhancement | `sonnet` | `medium` | | |
 
-   A group's issues are consecutive rows; the version and title go in the first row only. Every
-   issue number is a link, in the table and in prose (`[#12](https://github.com/dseelinger/book-nar/issues/12)`).
-   Shorten titles to the claim. Under the table, one `Resized:` line per corrected size, if any.
-3. **Not now**: anything eligible left out of every group, and why, including waiting issues and
-   the numbers they wait on. Omit when empty.
+   Rows are in queue order. Every issue number is a link, in the table and in prose
+   (`[#12](https://github.com/dseelinger/book-nar/issues/12)`). Shorten titles to the claim. Under
+   the table, one `Resized:` line per corrected size, if any.
+3. **Not now**: anything eligible left out of the queue, and why, including waiting issues and the
+   numbers they wait on. Omit when empty.
 
 No preamble, no restating the rules.
 
@@ -169,14 +154,13 @@ reads it for the size and the review. The file is not tracked.
   "issues": {
     "12": {"title": "Keep clips written before a kill",
            "model": "opus", "effort": "high",
-           "release": "0.1.1 - Resume survives a killed worker",
            "review": "/code-review"}
   }
 }
 ```
 
 - `generated` is UTC, from `date -u`, never from memory.
-- Every issue in **Next up** gets a row. `advisor`, `release` and `review` are optional.
+- Every issue in **Next up** gets a row. `advisor` and `review` are optional.
 - Write the whole file each run.
 
 Say it was written in one line at the end, with the issue count.
