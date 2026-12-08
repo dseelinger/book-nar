@@ -49,6 +49,16 @@ class Queue(unittest.TestCase):
         self.q.remove(2)
         self.assertEqual(self.ids(jobs.Queue(self.root)), [1, 3])
 
+    def test_removing_a_book_removes_each_of_its_jobs_and_no_other(self):
+        self.q.add("moby-dick")
+        self.q.add("typee")
+        self.q.add("moby-dick", "1")
+        self.q.add_design("moby-dick", "A calm voice", "One two three four five.", "English", 1)
+        self.q.remove_book("moby-dick")
+        self.assertEqual(self.ids(), [2])
+        self.assertEqual(self.ids(jobs.Queue(self.root)), [2])
+        self.assertEqual(self.q.add("typee")["id"], 5)
+
     def test_the_queue_file_is_replaced_whole_and_leaves_no_temporary_file(self):
         self.q.add("moby-dick")
         self.assertEqual(sorted(os.listdir(self.root)), ["moby-dick", "queue.json", "typee"])

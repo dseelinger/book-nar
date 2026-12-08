@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from booknar import atomic, book, clips, engine, gpu, guard, jobs, narration, narrator, runner, settings, supervisor
 from tests.unit.test_jobs import write_book
@@ -258,6 +259,40 @@ class Runner(unittest.TestCase):
         r.remove(2)
         self.assertEqual(r.queue_view()["active"], 1)
         r.stop()
+
+    def test_a_book_is_removed_with_its_queued_jobs_unless_one_of_them_runs(self):
+        self.queue.add("typee")
+        self.queue.add("moby-dick")
+        self.queue.add("moby-dick", "1")
+        self.workers = [Worker(hold=True)]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        discarded = []
+        with self.assertRaises(runner.Busy):
+            r.remove_book("typee", lambda: discarded.append("typee"))
+        self.assertEqual((discarded, len(self.queue.jobs())), ([], 3))
+        self.assertEqual(r.remove_book("moby-dick", lambda: discarded.append("moby-dick") or "trash"), "trash")
+        self.assertEqual((discarded, [j["book"] for j in jobs.Queue(self.root).jobs()]), (["moby-dick"], ["typee"]))
+        r.stop()
+
+    def test_a_book_whose_job_was_paused_can_be_removed(self):
+        self.queue.add("typee")
+        self.workers = [Worker(hold=True)]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        r.pause()
+        wait_for(lambda: r.status()["state"] == "paused")
+        r.remove_book("typee", lambda: None)
+        self.assertEqual(self.queue.jobs(), [])
+
+    def test_the_jobs_of_a_book_that_was_not_discarded_stay_queued(self):
+        self.queue.add("typee")
+        r = self.runner()
+        with self.assertRaises(OSError):
+            r.remove_book("typee", mock.Mock(side_effect=OSError("in use")))
+        self.assertEqual(len(jobs.Queue(self.root).jobs()), 1)
 
     def test_status_shows_the_workers_figures_and_its_finish_time_formatted_as_the_console_does(self):
         self.queue.add("typee")

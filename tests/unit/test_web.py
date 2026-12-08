@@ -33,6 +33,13 @@ class FakeRunner:
             raise runner.Busy("the job is running")
         self.queue.remove(job_id)
 
+    def remove_book(self, book, discard):
+        if any(j["id"] == self.active and j["book"] == book for j in self.queue.jobs()):
+            raise runner.Busy("a job for the book is running")
+        result = discard()
+        self.queue.remove_book(book)
+        return result
+
     def status(self):
         figures = {} if self.job is None else {"job": self.job, "progress": self.progress}
         return {"state": "idle", **figures}

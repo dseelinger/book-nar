@@ -195,6 +195,16 @@ class Runner:
                 raise Busy("the job is running; pause or stop it first")
             self.queue.remove(job_id)
 
+    def remove_book(self, book, discard):
+        """Calls `discard()`, then removes the jobs of `book` from the queue, and returns what
+        `discard` returned. Refused while one of those jobs runs. No job starts in between."""
+        with self._lock:
+            if self._job is not None and self._shown["book"] == book:
+                raise Busy("a job for the book is running; pause or stop it first")
+            result = discard()
+            self.queue.remove_book(book)
+            return result
+
     def _halt_job(self, how, keep_running=False):
         with self._lock:
             if not keep_running:

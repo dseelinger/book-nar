@@ -193,6 +193,12 @@ Front matter is not counted. Books in the queue come first, in the order they ru
 **Move down** and, unless the book is being narrated, **Remove from queue**. The queue is kept in
 `queue.json` in the books folder.
 
+Every card has **Delete**, except the book being narrated. After a confirmation it removes the
+book's folder from the books folder, with its text, its voice, its samples and every clip and
+chapter narrated so far, and takes the book out of the queue. Nothing is kept, so a book added
+again is narrated from its first sentence. Delete is refused while voice samples are being made for
+the book or another process narrates it, and, on Windows, while a program has one of its files open.
+
 The books folder is the `books` setting. The Library shows the folder in use, and **Change** sets
 another for the next start: type its full path. The folder is created if needed and written to the
 settings file `serve` was started with, keeping the other settings. It is refused while a job is
@@ -260,8 +266,8 @@ confirmation before switching. The narrator cannot be changed while the book is 
 
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
 `127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and
-`--port` changes the port. The page has no login, so anyone who can reach it can add books and
-control narration, and `serve` prints a warning when `--host` is not a loopback address. One server at a time serves a books folder: a second `serve` on it, on any
+`--port` changes the port. The page has no login, so anyone who can reach it can add and delete
+books and control narration, and `serve` prints a warning when `--host` is not a loopback address. One server at a time serves a books folder: a second `serve` on it, on any
 port, exits with code 1 and names the process that is serving and when it started. `.\run.ps1 serve`
 first stops the server already serving the books folder, and its worker, so that the same command
 restarts it: the batch in progress is lost, and a queue that was running carries on. `serve` on a port

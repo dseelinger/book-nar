@@ -161,6 +161,14 @@ class Queue:
             self._jobs.pop(self._index(job_id))
             self._save()
 
+    def remove_book(self, book):
+        """Removes every job of `book`."""
+        with self._lock:
+            kept = [j for j in self._jobs if j["book"] != book]
+            if len(kept) != len(self._jobs):
+                self._jobs = kept
+                self._save()
+
     def move(self, job_id, index):
         """Moves a job to `index`, clamped to the queue."""
         if isinstance(index, bool) or not isinstance(index, int):

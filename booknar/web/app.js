@@ -303,6 +303,7 @@ function bookCard(b, queued, q) {
     }
     actions.push(voiceButton("Change voice"));
   }
+  if (!b.active) actions.push(button("Delete", () => deleteBook(b), "link-button danger"));
   const art = cover(b.title, b.author, el("div"));
   art.setAttribute("aria-hidden", "true");
   const row = el("div", null, "book-actions");
@@ -327,6 +328,36 @@ function bookCard(b, queued, q) {
     card.append(controls);
   }
   return card;
+}
+
+function deleteBook(b) {
+  const queued = b.queue ? " The book is also taken out of the queue." : "";
+  if (!confirm(`Delete “${b.title}”? Its folder, ${b.book}, is removed from the books folder with the book’s text, `
+    + `its voice and every chapter narrated so far.${queued} This cannot be undone.`)) return;
+  change(async () => {
+    await api("DELETE", `/api/books/${encodeURIComponent(b.book)}`);
+    forgetBook(b.book);
+  });
+}
+
+// Drops what the page keeps about a deleted book: its chapter picks, its place and the views open on it.
+function forgetBook(book) {
+  forgetChapters(book);
+  if (savedPosition().book === book) localStorage.removeItem(POSITION);
+  if (voice.book === book) voice.book = null;
+  if (listen.book !== book) return;
+  Object.assign(listen, {
+    book: null, contents: null, chapter: null, sentences: [], current: -1, resume: null, heard: false,
+  });
+  listen.opens++;
+  listen.loads++;
+  const audio = $("audio");
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  $("listen-text").replaceChildren();
+  showBook();
+  sync();
 }
 
 function showLibrary(q, books) {

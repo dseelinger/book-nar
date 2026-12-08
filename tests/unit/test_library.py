@@ -1,8 +1,9 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
-from booknar import atomic, jobs, manifest, narration, narrator, web
+from booknar import atomic, jobs, library, manifest, narration, narrator, web
 from tests.unit.test_jobs import write_book
 from tests.unit.test_web import FakeRunner, headers
 
@@ -137,6 +138,84 @@ class Library(unittest.TestCase):
         books = self.books()
         self.assertEqual(sorted(books), ["a", "broken"])
         self.assertEqual((books["broken"]["has_narrator"], books["broken"]["chapters"]["complete"]), (False, 0))
+
+
+class Delete(unittest.TestCase):
+    setUp = Library.setUp
+    book = Library.book
+    library = Library.library
+    books = Library.books
+
+    def delete(self, name):
+        fields = headers(Host="127.0.0.1:8470", Origin="http://127.0.0.1:8470", Content_Type="application/json")
+        status, content_type, data, _ = self.api.handle("DELETE", f"/api/books/{name}", fields, b"{}")
+        return status, web.json.loads(data) if content_type == "application/json" else data.decode()
+
+    def test_a_deleted_book_leaves_the_books_folder_the_library_and_the_queue(self):
+        self.book("omoo", "Omoo", done=["c001"], complete={"c001": 12.0})
+        self.book("typee", "Typee")
+        self.runner.queue.add_design("omoo", "a voice", "one line to read", "English")
+        self.runner.queue.add("typee")
+        self.runner.queue.add("omoo", "1")
+        self.assertEqual(sorted(self.books()), ["omoo", "typee"])
+        status, view = self.delete("omoo")
+        self.assertEqual((status, [b["book"] for b in view["books"]]), (200, ["typee"]))
+        self.assertEqual(sorted(os.listdir(self.root)), ["queue.json", "typee"])
+        self.assertEqual([j["book"] for j in jobs.Queue(self.root).jobs()], ["typee"])
+        self.assertEqual(self.delete("omoo")[0], 404)
+
+    def test_a_book_added_again_under_a_deleted_books_name_starts_with_nothing_done(self):
+        self.book("omoo", "Omoo", done=["c001"], complete={"c001": 12.0})
+        self.assertEqual(self.books()["omoo"]["sentences"]["done"], 2)
+        self.delete("omoo")
+        self.book("omoo", "Omoo")
+        b = self.books()["omoo"]
+        self.assertEqual((b["sentences"]["done"], b["chapters"]["complete"]), (0, 0))
+
+    def test_a_book_is_not_deleted_while_one_of_its_jobs_runs(self):
+        folder = self.book("omoo", "Omoo", done=["c001"])
+        for job in (self.runner.queue.add("omoo"),
+                    self.runner.queue.add_design("omoo", "a voice", "one line to read", "English")):
+            with self.subTest(job=job["id"]):
+                self.runner.active = job["id"]
+                self.assertEqual(self.delete("omoo")[0], 409)
+                self.assertTrue(os.path.isfile(os.path.join(folder, narration.WORK, "c001", narration.DONE)))
+                self.assertEqual(len(self.runner.queue.jobs()), 2)
+
+    def test_a_book_another_process_narrates_is_not_deleted(self):
+        folder = self.book("omoo", "Omoo")
+        self.runner.queue.add("omoo")
+        with narration.holding(folder):
+            status, message = self.delete("omoo")
+        self.assertEqual(status, 409)
+        self.assertIn("is being narrated by", message)
+        self.assertEqual((sorted(self.books()), len(self.runner.queue.jobs())), (["omoo"], 1))
+
+    def test_a_book_whose_folder_cannot_be_renamed_is_left_whole_and_queued(self):
+        self.book("omoo", "Omoo", done=["c001"])
+        self.runner.queue.add("omoo")
+        before = self.books()
+        with mock.patch.object(library.os, "rename", side_effect=PermissionError(13, "Access is denied")):
+            status, message = self.delete("omoo")
+        self.assertEqual((status, message), (400, "omoo was not deleted: Access is denied. "
+                                                  "Close any program that has one of its files open.\n"))
+        self.assertEqual(sorted(os.listdir(self.root)), ["omoo", "queue.json"])
+        self.assertEqual((self.books(), len(self.runner.queue.jobs())), (before, 1))
+
+    def test_only_a_book_folder_can_be_deleted(self):
+        self.book("omoo", "Omoo")
+        self.runner.queue.add("omoo")
+        atomic.write_bytes(os.path.join(self.root, "notes", "a.txt"), b"x")
+        for name in ("notes", "queue.json", "..", "%2e%2e", "typee", ".omoo", "omoo/audio"):
+            with self.subTest(name=name):
+                self.assertEqual(self.delete(name)[0], 404)
+        self.assertEqual(sorted(os.listdir(self.root)), ["notes", "omoo", "queue.json"])
+
+    def test_the_sweep_removes_only_what_a_killed_delete_left(self):
+        self.book("omoo", "Omoo")
+        atomic.write_bytes(os.path.join(self.root, library.TRASH + "x", "book", "book.json"), b"{}")
+        library.sweep(self.root)
+        self.assertEqual(os.listdir(self.root), ["omoo"])
 
 
 if __name__ == "__main__":

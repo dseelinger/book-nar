@@ -9,6 +9,9 @@ name, which blocks DNS rebinding.
 its body is a `.txt` or `.epub` file sent as `application/octet-stream`, of at most `upload.most_bytes`
 for its name, which `upload.add` imports into a new folder in the books folder. Only `name` is required.
 
+`DELETE /api/books/<book>` deletes the book's folder, with its text, narrator and audio, and removes
+its jobs from the queue. It is refused while one of its jobs runs or another process narrates it.
+
 One server at a time serves a books folder: it holds the lock file `<books>/serving.lock` (see
 `narration.locked`) from before it reads the queue until after its runner has closed. It binds its
 port exclusively.
@@ -58,6 +61,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 MAX_BODY = 64 * 1024
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
+BOOK = re.compile(r"^/api/books/([A-Za-z0-9][A-Za-z0-9._-]*)$")
 LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus))?$")
 VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines))?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
@@ -389,6 +393,9 @@ class Api:
             return self.reuse(data.get("book"), data.get("from"), data.get("confirm"))
         if method == "POST" and path == "/api/narrate":
             return self.narrate(data.get("book"), data.get("chapters"))
+        m = BOOK.match(path)
+        if m and method == "DELETE":
+            return self.delete_book(m.group(1))
         m = JOB.match(path)
         if m:
             job_id = int(m.group(1))
@@ -418,6 +425,20 @@ class Api:
         job = self.queue.add(name, str(number), REDO_BATCH)
         return js(201, {"sentence": sentence, "job": job, "queued": True})
 
+    def delete_book(self, name):
+        """Deletes the book `name` and removes its jobs from the queue. Refused, leaving both as they
+        were, while one of its jobs runs or another process narrates it."""
+        with self._narrators:
+            folder = self.book_folder(name)
+            if folder is None:
+                raise jobs.NotFound(f"no book {name}")
+            held = narration.holder(folder)
+            if held:
+                raise runner.Busy(held)
+            name = os.path.basename(folder)
+            trash = self.runner.remove_book(name, lambda: self.library.discard(name))
+        library.empty(trash)
+        return js(200, self.library.view(self.runner.queue_view()))
 
     def voice(self, m, headers):
         """The Voice page's data for a book, its sample lines, or one of its clips."""
@@ -638,6 +659,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
 
     with narration.locked(os.path.join(books, LOCK), refusal):
         upload.sweep(books)
+        library.sweep(books)
         try:
             server = server_class((host, port), Handler)
         except OSError as e:
@@ -654,7 +676,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
             if not loopback:
                 print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration, "
-                      f"add books, change the books folder, set up narration and quit book-nar",
+                      f"add and delete books, change the books folder, set up narration and quit book-nar",
                       flush=True)
             run.run()
             try:

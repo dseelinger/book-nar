@@ -2,11 +2,30 @@
 
 Chapter and sentence counts leave out front matter. A book's files are read again only when one of
 them changes size or modification time.
+
+A deleted book's folder is renamed into a trash folder in the books folder, then removed from there.
 """
 
 import os
+import shutil
+import tempfile
 
 from booknar import book, design, listen, manifest, narration, narrator
+
+TRASH = ".booknar-delete-"
+
+
+def empty(trash):
+    """Removes the trash folder `trash` and the book in it. What cannot be removed is left for `sweep`."""
+    shutil.rmtree(trash, ignore_errors=True)
+
+
+def sweep(root):
+    """Removes the trash folders a killed server left in `root`. The caller holds the lock that
+    keeps every other server off `root`."""
+    for entry in os.scandir(root):
+        if entry.name.startswith(TRASH) and entry.is_dir(follow_symlinks=False):
+            empty(entry.path)
 
 
 def _stamp(path):
@@ -46,6 +65,20 @@ class Library:
         books.sort(key=lambda b: (0, b["queue"]["position"]) if b["queue"]
                    else (1, b["title"].casefold(), b["book"]))
         return {"running": queue["running"], "active": queue["active"], "books": books}
+
+    def discard(self, name):
+        """Takes the book folder `name` out of the library and returns the trash folder that holds
+        it, for `empty`. Raises OSError, leaving the book as it was, when the folder cannot be
+        renamed; on Windows that is while a program has one of its files open."""
+        trash = tempfile.mkdtemp(prefix=TRASH, dir=self.root)
+        try:
+            os.rename(os.path.join(self.root, name), os.path.join(trash, "book"))
+        except OSError as e:
+            empty(trash)
+            raise OSError(f"{name} was not deleted: {e.strerror or e}. "
+                          f"Close any program that has one of its files open.") from None
+        self._cache.pop(name, None)
+        return trash
 
     def _facts(self, name):
         cached = self._cache.get(name)

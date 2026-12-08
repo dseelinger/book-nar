@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Added: **Delete** on each book's card in the Library of the `serve` page, except the book being
+  narrated. After a confirmation it removes the book's folder, with its text, voice and everything
+  narrated so far, and takes the book out of the queue.
 - Removed: the British button in the Accent row of Voice on the `serve` page. The VoiceDesign model
   read every British description in an American accent. The row offers American and Any, and
   American is pressed when the page opens.
