@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+- Fixed: **Set up narration** no longer shows on the `serve` page when the settings file names both
+  `base_model` and `design_model` as existing folders that setup did not install, as in a checkout
+  set up by hand. Setup now refuses settings with no `pip_wheel`, or with one that is not a file,
+  before it announces step 1, and says that it runs pip from that wheel. After a failed setup the
+  page reads "Setup failed. The log says why; fix that, then press Set up narration."
 - Added: **Delete** on each book's card in the Library of the `serve` page, except the book being
   narrated. After a confirmation it removes the book's folder, with its text, voice and everything
   narrated so far, and takes the book out of the queue.

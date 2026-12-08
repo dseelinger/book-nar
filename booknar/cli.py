@@ -222,7 +222,7 @@ def run_setup(args):
 
     config = settings.Settings(args.settings)
     try:
-        return runtime.setup(args.data, pip_wheel=lambda: config.pip_wheel)
+        return runtime.setup(args.data, pip_wheel=lambda: runtime.pip_wheel_of(config))
     except runtime.SetupError as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 1

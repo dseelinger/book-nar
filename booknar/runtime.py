@@ -114,6 +114,35 @@ def needed(data, requirements=REQUIREMENTS):
     return bool(pending(data, requirements))
 
 
+def same_folder(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def models_set_elsewhere(data, config):
+    """Whether `config` names every model as an existing folder other than the one setup installs it
+    into. Settings that cannot be read name none."""
+    for model in MODELS:
+        try:
+            folder = config.get(model.key)
+        except settings.SettingsError:
+            return False
+        if not os.path.isdir(folder) or same_folder(folder, model_folder(data, model)):
+            return False
+    return True
+
+
+def pip_wheel_of(config):
+    """The pip wheel that `config` names. Raises `SetupError` when the key is missing or names no file."""
+    try:
+        wheel = config.pip_wheel
+    except settings.SettingsError as e:
+        raise SetupError(f"{e}; setup runs pip from the wheel it names") from None
+    if not os.path.isfile(wheel):
+        raise SetupError(f"{config.path}: \"pip_wheel\" names {wheel}, which is not a file; "
+                         f"setup runs pip from that wheel")
+    return wheel
+
+
 def parse_card(output):
     """`(name, driver, compute, memory MB)` from the first line of `CARD_QUERY` output. Raises ValueError."""
     lines = [line for line in output.splitlines() if line.strip()]
@@ -252,8 +281,9 @@ def setup(data, *, python=sys.executable, pip_wheel, requirements=REQUIREMENTS, 
           disk_usage=shutil.disk_usage, version=sys.version_info[:2], environ=None, clock=time.monotonic,
           out=None):
     """Runs the steps that `pending` names, then writes the settings. `pip_wheel()` returns the pip
-    wheel's path; it is called only when the runtime is to be installed. Raises `SetupError` with the
-    reason when it refuses or a step fails, and `narration.Held` while another setup runs."""
+    wheel's path or raises `SetupError`; it is called before any step, and only when the runtime is to
+    be installed. Raises `SetupError` with the reason when it refuses or a step fails, and
+    `narration.Held` while another setup runs."""
     out = out or sys.stdout
     data = os.path.abspath(data)
     os.makedirs(data, exist_ok=True)
@@ -274,11 +304,12 @@ def setup(data, *, python=sys.executable, pip_wheel, requirements=REQUIREMENTS, 
             refusal = refusal or disk_refusal(data, steps, disk_usage)
             if refusal:
                 raise SetupError(refusal)
+            wheel = pip_wheel() if RUNTIME in steps else None
             for number, step in enumerate(steps, 1):
                 began = clock()
                 if step == RUNTIME:
                     say(f"step {number} of {len(steps)}: installing PyTorch and the narration packages")
-                    install_runtime(data, python=python, pip_wheel=pip_wheel(), requirements=requirements,
+                    install_runtime(data, python=python, pip_wheel=wheel, requirements=requirements,
                                     run=run, environ=environ)
                 else:
                     model = next(m for m in MODELS if m.name == step)
@@ -302,14 +333,16 @@ class SetupJob:
     """Runs `setup` in a child process for the server, one at a time, keeping its last output lines.
 
     `spawn(command)` returns a started `subprocess.Popen` with text output; `kill(process)` ends it and
-    its children. `on_done()` is called after a run that exits 0."""
+    its children. `on_done()` is called after a run that exits 0. With `config`, the server's
+    `settings.Settings`, setup is not needed while it names both models elsewhere."""
 
     def __init__(self, data, command, *, log, requirements=REQUIREMENTS, spawn=None, kill=kill_tree,
-                 on_done=None):
+                 on_done=None, config=None):
         self.data = data
         self.command = command
         self.log = log
         self.requirements = requirements
+        self.config = config
         self._spawn = spawn or (lambda c: subprocess.Popen(
             c, cwd=settings.REPO, env=child_env(PYTHONPATH=settings.REPO), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace"))
@@ -366,5 +399,6 @@ class SetupJob:
             steps = pending(self.data, self.requirements)
         except OSError:
             steps = []
-        return {"needed": bool(steps), "pending": steps, "state": state, "folder": self.data,
+        needed = bool(steps) and not (self.config is not None and models_set_elsewhere(self.data, self.config))
+        return {"needed": needed, "pending": steps, "state": state, "folder": self.data,
                 "log": self.log.tail()}

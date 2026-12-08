@@ -155,13 +155,16 @@ console with its log, and stops a server the shortcut started. The installer add
 shortcut, running its own Python with `%LOCALAPPDATA%\book-nar\settings.json`.
 
 **Set up narration** shows at the top of the Library while narration's packages or models are
-missing or out of date in the folder that holds the settings file `serve` was started with. It runs
+missing or out of date in the folder that holds the settings file `serve` was started with. It does
+not show when that file names both `base_model` and `design_model` as existing folders other than
+the ones setup installs, `models/<name>` in that folder: narration is then set up by hand. It runs
 `python -m booknar setup --data <folder>`, which also runs from a console. Setup first reads the card
 with `nvidia-smi` and refuses, with the reason, when there is no NVIDIA card, when its compute
 capability is below 7.5, when its driver is older than 580 (CUDA 13.0's minimum), or when it has less
 than 6,500 MB of memory. It refuses a drive with less free space than the missing steps need, about
-15 GB for all of them, and a Python other than 3.13. It then installs the packages pinned in
-`installer/requirements.txt`, each wheel checked against its SHA-256, into `runtime/site-packages`
+15 GB for all of them, and a Python other than 3.13. When the packages are to be installed, it also
+refuses settings with no `pip_wheel`, or with one that is not a file. It then installs the packages
+pinned in `installer/requirements.txt`, each wheel checked against its SHA-256, into `runtime/site-packages`
 with pip run from the `pip_wheel` setting; downloads the Qwen3-TTS 1.7B Base and VoiceDesign models,
 each at a pinned revision, into `models/`; and sets `python` (the Python that ran setup),
 `base_model`, `design_model` and `hf_home` in that folder's `settings.json`, keeping its other keys.

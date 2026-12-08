@@ -37,7 +37,8 @@ folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 
 `POST /api/setup` runs `booknar setup` on the folder holding the settings file (see `runtime`), and
 `POST /api/setup/stop` kills it. It is refused while the queue is started or a job runs, and the queue
-cannot be started while it runs. `/api/status` gives its state as `setup`.
+cannot be started while it runs. `/api/status` gives its state as `setup`; `needed` there is false
+while the settings name both models in folders setup did not install.
 """
 
 import http.server
@@ -670,7 +671,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             data = os.path.dirname(config.path)
             setup = runtime.SetupJob(data, [sys.executable, "-B", "-m", "booknar", "--settings", config.path,
                                             "setup", "--data", data], log=runner.Log(sys.stdout),
-                                     on_done=config.reload)
+                                     on_done=config.reload, config=config)
             api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup)
             server.RequestHandlerClass = handler(api)
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)

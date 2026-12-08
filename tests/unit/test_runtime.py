@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from collections import namedtuple
+from unittest import mock
 
 from booknar import cli, jobs, narration, runner, runtime, settings, web
 from tests.unit.test_web import FakeRunner, headers
@@ -70,8 +71,9 @@ class Setup(unittest.TestCase):
     def setup(self, run, **kwargs):
         kwargs.setdefault("disk_usage", lambda path: PLENTY)
         kwargs.setdefault("version", (3, 13))
-        return runtime.setup(self.data, python="C:/py/python.exe", pip_wheel=lambda: "C:/py/pip.whl",
-                             requirements=self.requirements, run=run, environ={}, out=self.out, **kwargs)
+        kwargs.setdefault("pip_wheel", lambda: "C:/py/pip.whl")
+        return runtime.setup(self.data, python="C:/py/python.exe", requirements=self.requirements, run=run,
+                             environ={}, out=self.out, **kwargs)
 
     def refusal(self, run, **kwargs):
         with self.assertRaises(runtime.SetupError) as caught:
@@ -264,6 +266,51 @@ class Setup(unittest.TestCase):
         message = self.refusal(FakeRun(), version=(3, 12))
         self.assertEqual(message, "setup needs Python 3.13; C:/py/python.exe is 3.12")
 
+    def test_a_pip_wheel_that_is_refused_stops_setup_before_any_step(self):
+        def no_wheel():
+            raise runtime.SetupError("no wheel")
+
+        self.assertEqual(self.refusal(FakeRun(), pip_wheel=no_wheel), "no wheel")
+        self.assertNotIn("step", self.out.getvalue())
+        self.assertEqual(os.listdir(self.data), ["setup.lock"])
+
+    def test_setup_with_the_runtime_installed_does_not_read_the_pip_wheel(self):
+        self.setup(FakeRun())
+        os.remove(os.path.join(self.data, "models", "Qwen3-TTS-12Hz-1.7B-Base", "installed.json"))
+        run = FakeRun()
+        self.setup(run, pip_wheel=lambda: self.fail("the pip wheel was read"))
+        self.assertEqual(run.kinds(), ["card", "download:Qwen/Qwen3-TTS-12Hz-1.7B-Base"])
+
+
+class PipWheel(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.file = os.path.join(self.tmp.name, "settings.json")
+        self.wheel = os.path.join(self.tmp.name, "pip.whl")
+
+    def refusal(self, data):
+        with self.assertRaises(runtime.SetupError) as caught:
+            runtime.pip_wheel_of(settings.Settings(self.file, data=data))
+        return str(caught.exception)
+
+    def test_a_missing_pip_wheel_setting_is_refused_naming_the_file_and_the_key(self):
+        self.assertEqual(self.refusal({"python": "python"}),
+                         f"{self.file}: no \"pip_wheel\" setting; setup runs pip from the wheel it names")
+
+    def test_a_pip_wheel_that_is_not_a_file_is_refused_naming_its_path(self):
+        self.assertEqual(self.refusal({"pip_wheel": "pip.whl"}),
+                         f"{self.file}: \"pip_wheel\" names {self.wheel}, which is not a file; "
+                         f"setup runs pip from that wheel")
+        os.makedirs(self.wheel)
+        self.assertIn("which is not a file", self.refusal({"pip_wheel": "pip.whl"}))
+
+    def test_a_pip_wheel_that_is_a_file_is_returned(self):
+        with open(self.wheel, "w"):
+            pass
+        config = settings.Settings(self.file, data={"pip_wheel": "pip.whl"})
+        self.assertEqual(runtime.pip_wheel_of(config), self.wheel)
+
 
 class Requirements(unittest.TestCase):
     def test_every_package_is_pinned_to_one_sha256_and_torch_comes_from_the_cu130_index(self):
@@ -310,10 +357,18 @@ class Job(unittest.TestCase):
         self.killed = []
         self.done = []
 
-    def job(self, process):
+    def job(self, process, config=None):
         self.process = process
         return runtime.SetupJob(self.tmp.name, ["setup"], log=runner.Log(), requirements=self.requirements,
-                                spawn=lambda command: process, kill=self.kill, on_done=lambda: self.done.append(1))
+                                spawn=lambda command: process, kill=self.kill, on_done=lambda: self.done.append(1),
+                                config=config)
+
+    def settings(self, **models):
+        """Settings in the data folder that name `models`. A folder under `elsewhere` is created."""
+        for folder in models.values():
+            if folder.startswith("elsewhere"):
+                os.makedirs(os.path.join(self.tmp.name, folder), exist_ok=True)
+        return settings.Settings(os.path.join(self.tmp.name, "settings.json"), data={"python": "python", **models})
 
     def kill(self, process):
         self.killed.append(process.pid)
@@ -340,6 +395,42 @@ class Job(unittest.TestCase):
     def test_the_panel_does_not_show_when_every_step_is_recorded(self):
         self.record_everything()
         self.assertFalse(self.job(FakeProcess([])).status()["needed"])
+
+    def test_the_panel_does_not_show_when_the_settings_name_both_models_elsewhere(self):
+        config = self.settings(base_model="elsewhere/base", design_model="elsewhere/design")
+        status = self.job(FakeProcess([]), config).status()
+        self.assertFalse(status["needed"])
+        self.assertEqual(len(status["pending"]), 3)
+
+    def test_the_panel_shows_when_only_one_model_is_named_elsewhere(self):
+        for key in ("base_model", "design_model"):
+            with self.subTest(key=key):
+                config = self.settings(**{key: "elsewhere/model"})
+                self.assertTrue(self.job(FakeProcess([]), config).status()["needed"])
+
+    def test_the_panel_shows_when_a_named_model_folder_does_not_exist(self):
+        config = self.settings(base_model="elsewhere/base", design_model="missing/design")
+        self.assertTrue(self.job(FakeProcess([]), config).status()["needed"])
+
+    def test_the_panel_shows_when_the_settings_cannot_be_read(self):
+        file = os.path.join(self.tmp.name, "settings.json")
+        with open(file, "w") as f:
+            f.write("{")
+        self.assertTrue(self.job(FakeProcess([]), settings.Settings(file)).status()["needed"])
+
+    def test_the_records_decide_when_the_settings_name_the_folders_setup_installs(self):
+        self.record_everything()
+        models = os.path.join(self.tmp.name, "models")
+        config = self.settings(base_model="models/Qwen3-TTS-12Hz-1.7B-Base",
+                               design_model=os.path.join(models, "Qwen3-TTS-12Hz-1.7B-VoiceDesign"))
+        job = self.job(FakeProcess([]), config)
+        self.assertFalse(job.status()["needed"])
+        with open(os.path.join(models, "Qwen3-TTS-12Hz-1.7B-Base", "installed.json"), "w") as f:
+            json.dump({"repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base", "revision": "0" * 40}, f)
+        self.assertEqual(job.status()["pending"], ["Qwen3-TTS-12Hz-1.7B-Base"])
+        self.assertTrue(job.status()["needed"])
+        os.remove(os.path.join(self.tmp.name, "runtime", "installed.json"))
+        self.assertTrue(job.status()["needed"])
 
     def test_its_output_is_kept_and_a_run_that_exits_0_reloads_the_settings(self):
         process = FakeProcess(["step 1 of 3: installing", "narration is set up"])
@@ -409,6 +500,19 @@ class Command(unittest.TestCase):
     def test_setup_takes_the_data_folder(self):
         args = cli.parser().parse_args(["setup", "--data", "D:/book-nar"])
         self.assertEqual(args.data, "D:/book-nar")
+
+    def test_setup_takes_the_pip_wheel_from_the_settings_and_prints_its_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = os.path.join(tmp, "settings.json")
+            with open(file, "w") as f:
+                json.dump({"python": "python"}, f)
+            args = cli.parser().parse_args(["--settings", file, "setup", "--data", tmp])
+            err = io.StringIO()
+            with mock.patch.object(runtime, "setup", lambda data, pip_wheel: pip_wheel()), \
+                    mock.patch("sys.stderr", err):
+                self.assertEqual(cli.run_setup(args), 1)
+            self.assertEqual(err.getvalue(), f"booknar: {file}: no \"pip_wheel\" setting; "
+                                             f"setup runs pip from the wheel it names\n")
         self.assertIs(args.run, cli.run_setup)
 
     def test_settings_update_writes_every_key_once_and_reload_reads_the_file_again(self):

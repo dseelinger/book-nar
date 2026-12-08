@@ -103,11 +103,11 @@ const SETUP_STATES = {
   running: "Setting up narration",
   stopping: "Stopping",
   stopped: "Stopped. Press Set up narration to carry on.",
-  failed: "Setup failed. The log says why; press Set up narration to try again.",
+  failed: "Setup failed. The log says why; fix that, then press Set up narration.",
   done: "Narration is set up.",
 };
 
-// The Set up narration panel: shown while a step is missing or out of date, or a run is going.
+// The Set up narration panel: shown while setup is needed or a run is going.
 function showSetup(setup) {
   const running = !!setup && ["running", "stopping"].includes(setup.state);
   $("setup").hidden = !setup || !(setup.needed || running);
