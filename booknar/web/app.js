@@ -195,35 +195,47 @@ function bookCard(b, queued, q) {
   const ready = `${number(b.chapters.complete)} of ${number(total)} ready`;
   const listenButton = () => button("Listen", () => openListen(b.book), "link-button");
   const voiceButton = (text) => button(text, () => showView("voice", b.book), "link-button");
+  const narrateButton = (text) => button(text, () => change(async () => {
+    await api("POST", "/api/queue", { book: b.book });
+    await api("POST", "/api/start");
+  }), "link-button");
   const rank = queued.indexOf(b);
   let status;
   let kind = "";
-  let action;
+  const actions = [];
   if (!b.has_narrator) {
     status = "Needs a voice";
     kind = "voice";
-    action = voiceButton("Choose a voice");
+    actions.push(voiceButton("Choose a voice"));
   } else if (b.active) {
     status = `Narrating · ${ready}`;
     kind = "warn";
-    action = listenButton();
-  } else if (b.queue) {
-    status = rank === queued.findIndex((x) => !x.active) ? "Up next" : `In line, ${ordinal(rank + 1)}`;
-    action = b.chapters.complete ? listenButton() : voiceButton("Change voice");
-  } else if (total && b.chapters.complete === total) {
-    status = `Ready · ${lengthText(b.chapters.duration_s)}`;
-    kind = "good";
-    action = listenButton();
+    actions.push(listenButton());
   } else {
-    status = ready;
-    action = button("Narrate the rest", () => change(async () => {
-      await api("POST", "/api/queue", { book: b.book });
-      await api("POST", "/api/start");
-    }), "link-button");
+    if (b.queue) {
+      status = rank === queued.findIndex((x) => !x.active) ? "Up next" : `In line, ${ordinal(rank + 1)}`;
+      if (b.chapters.complete) actions.push(listenButton());
+    } else if (total && b.chapters.complete === total) {
+      // Every chapter has audio; sentences.done counts only those in the current narrator's voice.
+      if (b.sentences.done < b.sentences.total) {
+        status = "New voice not recorded";
+        actions.push(listenButton(), narrateButton("Narrate in the new voice"));
+      } else {
+        status = `Ready · ${lengthText(b.chapters.duration_s)}`;
+        kind = "good";
+        actions.push(listenButton());
+      }
+    } else {
+      status = ready;
+      actions.push(narrateButton("Narrate the rest"));
+    }
+    actions.push(voiceButton("Change voice"));
   }
   const art = cover(b.title, b.author, el("div"));
   art.setAttribute("aria-hidden", "true");
-  card.append(art, el("h3", b.title), el("p", b.author, "muted"), el("p", status, `status ${kind}`), action);
+  const row = el("div", null, "book-actions");
+  row.append(...actions);
+  card.append(art, el("h3", b.title), el("p", b.author, "muted"), el("p", status, `status ${kind}`), row);
 
   if (b.queue) {
     // A book moves by putting the later book's first job where the earlier book's first job is.

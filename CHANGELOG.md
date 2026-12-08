@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Added: when every chapter of a book has audio but not every sentence is in the current voice, its
+  Library card reads "New voice not recorded" and has Narrate in the new voice. Change voice is now on
+  the card of every book with a narrator, except the one being narrated.
 - Changed: `run.ps1 serve` restarts a server that is already serving the books folder. It stops that
   server and its worker first, losing the batch in progress; a queue that was running carries on.
 - Changed: the `serve` page opens on a Library, which replaces Progress and Queue. Each book has a card

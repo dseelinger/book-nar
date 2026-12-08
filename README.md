@@ -95,15 +95,20 @@ format. A chapter is encoded again when any of its clips changes; the FLAC clips
 ```
 
 **Library**, the first view, has a card for each book in the books folder. Each card has one status
-line and one action:
+line and the actions for that status:
 
-| Status | Meaning | Action |
+| Status | Meaning | Actions |
 |---|---|---|
 | Needs a voice | the book has no narrator | **Choose a voice** opens **Voice** on it |
 | Narrating · 3 of 135 ready | its job is running; 3 chapters can be played | **Listen** |
-| Up next, or In line, 3rd | it waits in the queue | **Listen** once a chapter is ready, otherwise **Change voice** |
-| Ready · 8 h 40 min | every chapter is narrated and encoded | **Listen** |
-| 3 of 135 ready | it has a narrator and is not queued | **Narrate the rest** queues its other chapters and starts the queue |
+| Up next, or In line, 3rd | it waits in the queue | **Listen** once a chapter is ready, and **Change voice** |
+| New voice not recorded | it is not queued, every chapter has audio, and not every sentence is narrated with the current voice | **Listen** plays the existing audio, **Narrate in the new voice** queues the book and starts the queue, and **Change voice** |
+| Ready · 8 h 40 min | it is not queued and every chapter is narrated and encoded | **Listen** and **Change voice** |
+| 3 of 135 ready | it has a narrator, is not queued and not every chapter is ready | **Narrate the rest** queues its other chapters and starts the queue, and **Change voice** |
+
+Every card of a book with a narrator has **Change voice**, except the book being narrated. The
+existing audio of a book given a new voice can be played until the new narration encodes its first
+chapter; the other chapters then wait to be recorded.
 
 Front matter is not counted. Books in the queue come first, in the order they run, with **Move up**,
 **Move down** and, unless the book is being narrated, **Remove from queue**. The queue is kept in
@@ -129,8 +134,9 @@ while the queue was running starts it again when it next starts.
 **Add a book** queues an imported book by its folder inside `books/`, with chapters (as `--chapters`
 takes them) and a batch size from 1 to 8.
 
-**Voice**, opened by **Choose a voice** or **Change voice** on a book's card, designs a narrator with
-the Qwen3-TTS 1.7B VoiceDesign model; its book list selects any other book. Give a
+**Voice**, opened by **Choose a voice** on the card of a book without a narrator, or **Change voice**
+on the card of a book with one, designs a narrator with the Qwen3-TTS 1.7B VoiceDesign model; its
+book list selects any other book. Give a
 description of the voice, a reference line for it to read (one sentence of 10 to 20 words gives a
 clip of about 4 to 8 s), one of the model's ten languages and a number of candidates (default 3).
 **Design** adds a job to the queue that makes one candidate per seed, each seed one higher than any
