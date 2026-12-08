@@ -4,8 +4,12 @@ A started queue runs its first job; a job that finishes is removed and the next 
 design job runs the design worker, with the same guard and free-memory checks. The paths and the
 guarded programs come from the settings; a job that needs a setting that is missing fails. Pause
 lets the worker finish its batch, then the worker exits; Stop now kills it, losing at most that
-batch. Either leaves the job first in the queue and the queue stopped. A failed job also stops the
-queue. Whether the queue is started is kept in the queue file, so a restarted server carries on.
+batch. Either keeps the job in the queue and stops the queue. A failed job also stops the queue.
+Whether the queue is started is kept in the queue file, so a restarted server carries on.
+
+A design job added through `Runner.add_design` runs at once. A running narration job is paused as
+Pause does it, but the queue stays started and the job runs again after the design jobs. On a
+stopped queue the design jobs run and the runner stops at the first narration job.
 """
 
 import collections
@@ -93,10 +97,10 @@ class Runner:
         self._clock = clock
         self.log = Log(echo)
         self._lock = threading.RLock()
-        self._go = threading.Event()
+        self._go = threading.Event()  # set while there may be a job to run
         self._wake = threading.Event()
         self._closing = False
-        self._halt = None  # None, "pause" or "stop"
+        self._halt = None  # None, "pause", "stop", or "yield": pause narration for a design job
         self._process = None
         self._job = None
         self._shown = None  # the job the progress figures belong to
@@ -122,12 +126,30 @@ class Runner:
 
     def start(self):
         with self._lock:
-            if self._job is not None:
+            if self._job is None:
+                self._error = None
+                self._state = "idle"
+            elif self._halt in ("pause", "stop"):
                 return
-            self._error = None
-            self._state = "idle"
             self.queue.set_running(True)
             self._go.set()
+
+    def add_design(self, folder, description, ref_text, language, count=3):
+        """`Queue.add_design`, and runs the job without waiting for `start`: a running narration job
+        yields to it after its batch."""
+        process = None
+        with self._lock:
+            job = self.queue.add_design(folder, description, ref_text, language, count)
+            self._go.set()
+            if self._job is not None and self._halt is None and jobs.kind(self._shown) == jobs.NARRATE:
+                self.log.write(f"job {self._job}: pausing for voice design\n")
+                self._halt = "yield"
+                self._state = "pausing"
+                process = self._process
+                self._wake.set()
+        if process is not None:
+            process.pause()
+        return job
 
     def pause(self):
         self._halt_job("pause")
@@ -172,9 +194,12 @@ class Runner:
             with self._lock:
                 if self._closing:
                     return
+                if not self._go.is_set():  # halted since the wait returned
+                    continue
                 job = self.queue.first()
-                if job is None:
-                    self.queue.set_running(False)
+                if job is None or jobs.kind(job) == jobs.NARRATE and not self.queue.running:
+                    if job is None:
+                        self.queue.set_running(False)
                     self._go.clear()
                     self._state = "idle"
                     continue
@@ -200,12 +225,16 @@ class Runner:
                         pass
                     self._state = "idle"
                     continue
-                self._go.clear()
                 if self._closing:
                     return
+                if code == supervisor.PAUSED and halted:
+                    # `_go` is left alone: `_halt_job` cleared it, and `add_design` sets it again.
+                    self._state = {"yield": "idle", "pause": "paused", "stop": "stopped"}[halted]
+                    continue
+                self._go.clear()
                 self.queue.set_running(False)
                 if code == supervisor.PAUSED:
-                    self._state = "paused" if halted == "pause" else "stopped"
+                    self._state = "stopped"
                 else:
                     self._state = "failed"
                     self._error = self.log.tail()[-1] if self.log.tail() else f"exit code {code}"
@@ -239,7 +268,7 @@ class Runner:
             self._process = process
             how = self._halt
         try:
-            if how == "pause":
+            if how in ("pause", "yield"):
                 process.pause()
             elif how == "stop":
                 process.stop()

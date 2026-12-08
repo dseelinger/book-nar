@@ -4,11 +4,13 @@ import os
 import queue
 import re
 import tempfile
+import threading
 import time
 import unittest
 
-from booknar import gpu, guard, jobs, narration, runner, settings, supervisor
+from booknar import atomic, book, clips, engine, gpu, guard, jobs, narration, narrator, runner, settings, supervisor
 from tests.unit.test_jobs import write_book
+from tests.unit.test_narration import FRONT, chapter
 
 
 CONFIG_FILE = r"D:\booknar\settings.json"
@@ -29,10 +31,11 @@ def batch_line(n, at="2026-12-07T20:00:00Z", eta="2026-12-07T21:47:00+0000"):
 
 class Worker:
     """A fake worker process. With `hold`, it waits after its batches for `pause` (one more batch,
-    then exit 4) or `stop` (exit 1, as a killed process)."""
+    then exit 4) or `stop` (exit 1, as a killed process). With a `gate`, it waits for that event
+    after its batches, ahead of any `pause` or `stop`."""
 
-    def __init__(self, batches=1, hold=False, code=0, extra=()):
-        self.batches, self.hold, self.code, self.extra = batches, hold, code, list(extra)
+    def __init__(self, batches=1, hold=False, code=0, extra=(), gate=None):
+        self.batches, self.hold, self.code, self.extra, self.gate = batches, hold, code, list(extra), gate
         self.asked = queue.Queue()
         self.paused = self.stopped = self.killed = False
 
@@ -40,6 +43,8 @@ class Worker:
         for n in range(1, self.batches + 1):
             yield batch_line(n)
         yield from self.extra
+        if self.gate:
+            self.gate.wait(5)
         if self.hold:
             if self.asked.get(timeout=5) == "pause":
                 yield batch_line(self.batches + 1)
@@ -302,6 +307,250 @@ class Runner(unittest.TestCase):
         self.assertEqual(r.status()["error"],
                          f"booknar: 5,000 MB free on the GPU; voice design needs {gpu.DESIGN_FREE_MB:,} MB")
         self.assertEqual(self.commands, [])
+
+
+class Narrating(Worker):
+    """A fake worker process that narrates `book_dir` as `booknar.worker` does, with `eng`."""
+
+    def __init__(self, book_dir, eng, batch):
+        super().__init__()
+        self.book_dir, self.engine, self.batch = book_dir, eng, batch
+        self.pause_asked = threading.Event()
+
+    def lines(self):
+        out = []
+        try:
+            narration.narrate(self.book_dir, open_engine=lambda wav, ref_text: self.engine,
+                              writer=clips.WavWriter(), elite_running=lambda: [], batch=self.batch,
+                              pause_requested=self.pause_asked.is_set,
+                              report=lambda kind, text, record: out.append(
+                                  json.dumps({"booknar": kind, "text": text, "record": record})))
+        except narration.Paused:
+            self.code = supervisor.PAUSED
+        yield from out
+
+    def pause(self):
+        self.paused = True
+        self.pause_asked.set()
+
+
+class Held(engine.FakeEngine):
+    """Waits in its first batch until `release` is set."""
+
+    def __init__(self):
+        super().__init__(sample_rate=8000)
+        self.generating, self.release = threading.Event(), threading.Event()
+
+    def generate(self, texts, seed):
+        if not self.calls:
+            self.generating.set()
+            self.release.wait(5)
+        return super().generate(texts, seed)
+
+
+class DesignGoesFirst(unittest.TestCase):
+    runner = Runner.runner
+    books = Runner.books
+
+    def setUp(self):
+        Runner.setUp(self)
+        self.running_at_start = []
+
+    def start(self, command):
+        self.running_at_start.append(jobs.Queue(self.root).running)
+        self.commands.append(command)
+        return self.workers[len(self.commands) - 1]
+
+    def design(self, r, name="moby-dick"):
+        return r.add_design(name, "A low voice.", "A line of words.", "English", 1)
+
+    def modules(self):
+        return [c[3].removeprefix("booknar.") for c in self.commands]
+
+    def queued(self):
+        return [(jobs.kind(j), j["book"]) for j in self.queue.jobs()]
+
+    def narrating(self):
+        """A runner whose first worker is part way through narrating typee."""
+        self.queue.add("typee")
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        return r
+
+    def test_a_design_job_pauses_narration_runs_and_hands_back_with_the_queue_started_throughout(self):
+        self.workers = [Worker(hold=True), Worker(batches=0), Worker(hold=True)]
+        flags = []
+        set_running = self.queue.set_running
+        self.queue.set_running = lambda running: (flags.append(running), set_running(running))
+        r = self.narrating()
+        self.design(r)
+        wait_for(lambda: len(self.commands) == 3)
+        self.assertEqual((self.workers[0].paused, self.workers[0].stopped), (True, False))
+        self.assertEqual(self.modules(), ["worker", "design_worker", "worker"])
+        self.assertEqual(self.commands[2], self.commands[0])
+        self.assertEqual(self.running_at_start, [True, True, True])
+        self.assertNotIn(False, flags)
+        self.assertEqual(self.queued(), [(jobs.NARRATE, "typee")])
+
+    def test_no_sentence_is_narrated_twice_across_the_pause_for_a_design_job(self):
+        folder = os.path.join(self.root, "typee")
+        text = {"frontMatter": True, "chapters": [FRONT, chapter(1, "One", [3, 2]), chapter(2, "Two", [4])]}
+        b = book.from_chapters_json(text, title="Typee", author="A", source="S", source_sha256="0" * 64)
+        atomic.write_json(os.path.join(folder, book.FILE), b)
+        wav = os.path.join(self.tmp.name, "n.wav")
+        with open(wav, "wb") as f:
+            f.write(b"RIFF\x04\x00\x00\x00WAVE")
+        narrator.import_voice(folder, wav, ref_text="The words.", description="d", seed=7, model="m")
+        eng = Held()
+        self.workers = [Narrating(folder, eng, 2), Worker(batches=0), Narrating(folder, eng, 2)]
+        self.queue.add("typee", batch=2)
+        r = self.runner()
+        r.start()
+        self.assertTrue(eng.generating.wait(5))
+        self.design(r)
+        before = len(eng.calls)
+        eng.release.set()
+        wait_for(lambda: not self.queue.jobs())
+        self.assertEqual(self.modules(), ["worker", "design_worker", "worker"])
+        self.assertEqual((before, self.workers[0].code, self.workers[2].code), (0, supervisor.PAUSED, 0))
+        sentences = [s for c in b["chapters"][1:] for p in c["paragraphs"] for s in p["sentences"]]
+        made = [t for texts, _ in eng.calls for t in texts]
+        self.assertEqual(sorted(made), sorted(s["text"] for s in sentences))
+        self.assertEqual(len(made), 9)
+
+    def test_a_design_job_on_a_stopped_queue_runs_and_the_runner_stops_at_the_narration_job(self):
+        self.queue.add("typee")
+        self.workers = [Worker(batches=0)]
+        r = self.runner()
+        self.design(r)
+        wait_for(lambda: len(self.queue.jobs()) == 1 and r.status()["state"] == "idle")
+        time.sleep(0.2)
+        self.assertEqual(self.modules(), ["design_worker"])
+        self.assertEqual(self.queued(), [(jobs.NARRATE, "typee")])
+        self.assertEqual((self.running_at_start, self.queue.running), ([False], False))
+
+    def test_a_second_design_job_waits_for_the_first_and_runs_before_the_narration(self):
+        gate = threading.Event()
+        self.workers = [Worker(hold=True), Worker(batches=0, gate=gate), Worker(batches=0), Worker(hold=True)]
+        r = self.narrating()
+        self.design(r)
+        wait_for(lambda: len(self.commands) == 2)
+        self.design(r, "typee")
+        self.assertEqual(self.queued(), [(jobs.DESIGN, "moby-dick"), (jobs.DESIGN, "typee"), (jobs.NARRATE, "typee")])
+        self.assertFalse(self.workers[1].paused)
+        gate.set()
+        wait_for(lambda: len(self.commands) == 4)
+        self.assertEqual(self.modules(), ["worker", "design_worker", "design_worker", "worker"])
+        self.assertEqual(self.books(), ["typee", "moby-dick", "typee", "typee"])
+
+    def test_pause_or_stop_now_during_the_design_job_keeps_the_narration_waiting_for_resume(self):
+        for halt, state in (("pause", "paused"), ("stop", "stopped")):
+            with self.subTest(halt):
+                self.queue = jobs.Queue(os.path.join(self.tmp.name, halt))
+                self.root = self.queue.root
+                write_book(os.path.join(self.root, "moby-dick"))
+                write_book(os.path.join(self.root, "typee"), title="Typee")
+                self.commands = []
+                self.workers = [Worker(hold=True), Worker(batches=0, hold=True), Worker(batches=0), Worker()]
+                r = self.narrating()
+                self.design(r)
+                wait_for(lambda: len(self.commands) == 2)
+                getattr(r, halt)()
+                wait_for(lambda: r.status()["state"] == state)
+                time.sleep(0.2)
+                self.assertEqual(len(self.commands), 2)
+                self.assertEqual(self.queued(), [(jobs.DESIGN, "moby-dick"), (jobs.NARRATE, "typee")])
+                self.assertFalse(self.queue.running)
+                r.start()
+                wait_for(lambda: not self.queue.jobs())
+                self.assertEqual(self.modules(), ["worker", "design_worker", "design_worker", "worker"])
+                r.close(5)
+
+    def test_pause_or_stop_now_while_narration_yields_starts_neither_job(self):
+        for halt, state in (("pause", "paused"), ("stop", "stopped")):
+            with self.subTest(halt):
+                self.queue = jobs.Queue(os.path.join(self.tmp.name, halt))
+                self.root = self.queue.root
+                write_book(os.path.join(self.root, "moby-dick"))
+                write_book(os.path.join(self.root, "typee"), title="Typee")
+                self.commands = []
+                gate = threading.Event()
+                self.workers = [Worker(hold=True, gate=gate)]
+                r = self.narrating()
+                self.design(r)
+                self.assertEqual(r.status()["state"], "pausing")
+                getattr(r, halt)()
+                gate.set()
+                wait_for(lambda: r.status()["state"] == state)
+                time.sleep(0.2)
+                self.assertEqual(len(self.commands), 1)
+                self.assertEqual(self.queued(), [(jobs.DESIGN, "moby-dick"), (jobs.NARRATE, "typee")])
+                self.assertFalse(self.queue.running)
+                r.close(5)
+
+    def test_a_design_job_added_while_a_pause_is_finishing_runs_and_narration_stays_paused(self):
+        gate = threading.Event()
+        self.workers = [Worker(hold=True, gate=gate), Worker(batches=0)]
+        r = self.narrating()
+        r.pause()
+        self.design(r)
+        gate.set()
+        wait_for(lambda: len(self.queue.jobs()) == 1 and r.status()["state"] == "idle")
+        time.sleep(0.2)
+        self.assertEqual(self.modules(), ["worker", "design_worker"])
+        self.assertEqual(self.queued(), [(jobs.NARRATE, "typee")])
+        self.assertFalse(self.queue.running)
+
+    def test_start_while_a_design_job_runs_on_a_stopped_queue_runs_the_narration_after_it(self):
+        self.queue.add("typee")
+        gate = threading.Event()
+        self.workers = [Worker(batches=0, gate=gate), Worker()]
+        r = self.runner()
+        self.design(r)
+        wait_for(lambda: self.commands)
+        r.start()
+        self.assertEqual(r.status()["state"], "running")
+        gate.set()
+        wait_for(lambda: not self.queue.jobs())
+        self.assertEqual(self.modules(), ["design_worker", "worker"])
+
+    def test_a_design_job_added_as_the_narration_worker_starts_still_pauses_it(self):
+        self.queue.add("typee")
+        self.workers = [Worker(hold=True), Worker(batches=0), Worker()]
+        start, added = self.start, []
+
+        def add_then_start(command):
+            if not added:
+                added.append(self.design(r))
+            return start(command)
+
+        self.start = add_then_start
+        r = self.runner()
+        r.start()
+        wait_for(lambda: not self.queue.jobs())
+        self.assertTrue(self.workers[0].paused)
+        self.assertEqual(self.modules(), ["worker", "design_worker", "worker"])
+
+    def test_a_design_job_goes_first_while_narration_waits_for_a_guarded_program(self):
+        self.queue.add("typee")
+        self.elite = [guard.ELITE]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["state"] == "waiting")
+        job = self.design(r)
+        wait_for(lambda: r.queue_view()["active"] == job["id"] and r.status()["state"] == "waiting")
+        self.assertEqual((self.commands, self.queue.running), ([], True))
+
+    def test_closing_the_server_while_narration_yields_keeps_the_queue_started_with_the_design_first(self):
+        gate = threading.Event()
+        self.workers = [Worker(hold=True, gate=gate)]
+        r = self.narrating()
+        self.design(r)
+        threading.Timer(0.1, gate.set).start()
+        r.close(5)
+        self.assertTrue(jobs.Queue(self.root).running)
+        self.assertEqual(self.queued(), [(jobs.DESIGN, "moby-dick"), (jobs.NARRATE, "typee")])
 
 
 class Log(unittest.TestCase):

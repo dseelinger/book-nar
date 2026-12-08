@@ -249,8 +249,15 @@ class DesignJobs(unittest.TestCase):
     def test_a_job_without_a_kind_is_a_narration_job(self):
         self.q.add("typee")
         self.q.add_design("typee", DESCRIPTION, LINE, "English")
-        self.assertEqual([jobs.kind(j) for j in jobs.Queue(self.root).jobs()], [jobs.NARRATE, jobs.DESIGN])
-        self.assertNotIn("kind", self.q.jobs()[0])
+        self.assertEqual([jobs.kind(j) for j in jobs.Queue(self.root).jobs()], [jobs.DESIGN, jobs.NARRATE])
+        self.assertNotIn("kind", self.q.jobs()[1])
+
+    def test_a_design_job_goes_behind_earlier_design_jobs_and_ahead_of_every_narration_job(self):
+        self.q.add("typee")
+        self.q.add("moby-dick")
+        self.q.add_design("typee", DESCRIPTION, LINE, "English")
+        self.q.add_design("moby-dick", DESCRIPTION, LINE, "English")
+        self.assertEqual([j["id"] for j in jobs.Queue(self.root).jobs()], [3, 4, 1, 2])
 
 
 class Worker(unittest.TestCase):

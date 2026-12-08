@@ -175,7 +175,7 @@ function showNow(s, q, books) {
     kind: job.kind, title: job.title,
     entry: books.find((b) => b.book === job.book) || null,
     state: s.state === "idle" && s.running ? "running" : s.state,
-    error: s.error, guarded: (s.guarded || []).map((g) => g.program),
+    error: s.error, guarded: (s.guarded || []).map((g) => g.program), started: s.running,
     progress: p && { chapter: p.chapter, title: p.title, eta_text: p.eta_text },
   } : null;
   const key = JSON.stringify(data);
@@ -224,7 +224,7 @@ function showNow(s, q, books) {
 
   $("now-listen").hidden = design || !entry || !entry.chapters.complete;
   $("now-listen").onclick = () => openListen(entry.book);
-  $("pause").hidden = !(state === "waiting" || (state === "running" && !design));
+  $("pause").hidden = !(state === "waiting" || (state === "running" && (!design || data.started)));
   $("start").hidden = live;
 }
 
@@ -1100,7 +1100,8 @@ function showCandidates(view) {
 function showDesignJobs(view) {
   const list = $("voice-jobs");
   list.replaceChildren(...view.jobs.map((j) => {
-    const running = j.id === view.active ? ", running" : ", queued: press Resume in the Library to run it";
+    const running = j.id === view.active ? ", running"
+      : view.active !== null ? ", queued" : ", queued: press Resume in the Library to run it";
     return el("li", `Job ${j.id}: ${j.seeds.length} ${j.language} candidates, seeds ${j.seeds[0]}–${j.seeds[j.seeds.length - 1]}${running}`);
   }));
 }
@@ -1156,7 +1157,7 @@ function setupVoice() {
     (async () => {
       try {
         const r = await api("POST", "/api/voice/design", job);
-        notice(`Queued as job ${r.id}: seeds ${r.seeds[0]}–${r.seeds[r.seeds.length - 1]}. Press Resume in the Library to design them.`);
+        notice(`Queued as job ${r.id}: seeds ${r.seeds[0]}–${r.seeds[r.seeds.length - 1]}. Narration that is running pauses after its batch while they are made.`);
       } catch (e) {
         notice(e.message);
       }

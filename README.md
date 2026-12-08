@@ -162,9 +162,14 @@ description of the voice, a reference line for it to read (one sentence of 10 to
 clip of about 4 to 8 s), one of the model's ten languages and a number of candidates (default 3).
 **Design** adds a job to the queue that makes one candidate per seed, each seed one higher than any
 the book has used, as `books/moby-dick/narrator/candidates/<seed>.wav` with a JSON beside it giving
-the description, line, language, seed and model. The job runs like a narration job, with the same
-Elite guard and free-memory check (6,500 MB); it loads only the VoiceDesign model, and a stopped job
-makes only the candidates it has not made yet. The page plays each candidate and the current
+the description, line, language, seed and model. The samples are made at once: the job goes ahead of
+every narration job, behind any design job already queued. A narration job that is running pauses
+after its batch, and carries on when the samples are made. While narration is paused the samples are
+still made, and it stays paused. **Pause narration** or **Stop now** during a design job stops it and
+leaves narration paused until **Resume**; the stopped job runs again on **Resume** or with the next
+**Design**. The job has the same Elite guard and free-memory check (6,500 MB)
+as narration; it loads only the VoiceDesign model, a stopped job makes only the candidates it has not
+made yet, and a failed one stops the queue. The page plays each candidate and the current
 narrator's clip. **Use this voice** makes a candidate the book's narrator, exactly as `voice import`
 does. When sentences are already narrated with the current voice, the page says how many would be
 generated again and asks for confirmation before switching. The narrator cannot be changed while the

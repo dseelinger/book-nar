@@ -1,4 +1,5 @@
 """The narration queue, `<books>/queue.json`: jobs in the order they run, and whether the queue is started.
+A new design job goes ahead of the narration jobs.
 
 A narration job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the book's folder
 relative to the books folder, with `/` separators, and `chapters` a `--chapters` value or None. A
@@ -126,8 +127,9 @@ class Queue:
             return dict(job)
 
     def add_design(self, folder, description, ref_text, language, count=3):
-        """Appends a design job for `count` candidates and returns it. Its seeds follow every seed
-        used by the book's candidates and its queued design jobs. Raises QueueError when refused."""
+        """Adds a design job for `count` candidates, ahead of the first narration job, and returns it.
+        Its seeds follow every seed used by the book's candidates and its queued design jobs. Raises
+        QueueError when refused."""
         if not isinstance(folder, str) or not folder.strip():
             raise QueueError("give the book's folder")
         try:
@@ -146,7 +148,8 @@ class Queue:
             first = max(used, default=0) + 1
             job = {"id": self._next, "kind": DESIGN, "book": rel, "title": b["title"], "description": description,
                    "ref_text": ref_text, "language": language, "seeds": list(range(first, first + count))}
-            self._jobs.append(job)
+            at = next((i for i, j in enumerate(self._jobs) if kind(j) == NARRATE), len(self._jobs))
+            self._jobs.insert(at, job)
             self._next += 1
             self._save()
             return _copy(job)

@@ -323,8 +323,8 @@ class Api:
         if method == "POST" and path == "/api/voice/design":
             if self.book_folder(data.get("book")) is None:
                 raise jobs.NotFound(f"no book {data.get('book')}")
-            job = self.queue.add_design(data.get("book"), data.get("description"), data.get("ref_text"),
-                                        data.get("language"), data.get("count", 3))
+            job = self.runner.add_design(data.get("book"), data.get("description"), data.get("ref_text"),
+                                         data.get("language"), data.get("count", 3))
             return js(201, job)
         if method == "POST" and path == "/api/voice/choose":
             return self.choose(data.get("book"), data.get("seed"), data.get("confirm"))

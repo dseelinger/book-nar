@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Changed: voice samples are made at once instead of waiting behind the queued narration. A running
+  narration job pauses after its batch, which frees the GPU, and carries on from there when the
+  samples are made. On a paused queue the samples are made and narration stays paused. Pause or Stop
+  now while they are made keeps narration paused until Resume.
 - Added: Add a book on the `serve` page takes a `.txt` file or pasted text of at most 16 MB, or an
   `.epub` file of at most 50 MB, and imports it into a new folder named for its title. It lists
   the chapters found, front matter unchecked, and opens Voice on the book. Narrate the rest queues
