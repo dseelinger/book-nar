@@ -170,12 +170,15 @@ def current_narrator(book_dir):
     return record if isinstance(record, dict) else None
 
 
-def done_count(book_dir, narrator_sha):
-    """How many of the book's sentences are done with the narrator whose hash is `narrator_sha`."""
+def done_count(book_dir, narrator_sha, front_matter=True):
+    """How many of the book's sentences are done with the narrator whose hash is `narrator_sha`;
+    `front_matter` False leaves out the front matter chapters."""
     b = narration.load_book(book_dir)
     extension = clips.FlacWriter.extension
     count = 0
     for c in b["chapters"]:
+        if c["front_matter"] and not front_matter:
+            continue
         work = os.path.join(book_dir, narration.WORK, c["id"])
         done = narration.read_done(os.path.join(work, narration.DONE))
         for p in c["paragraphs"]:

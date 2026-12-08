@@ -2,6 +2,7 @@
 
 const POLL_MS = 2000;
 const $ = (id) => document.getElementById(id);
+const VIEWS = ["library", "listen", "voice", "add-view"];
 let books = [];
 
 function el(tag, text, cls) {
@@ -48,7 +49,7 @@ const STATES = {
 function showStatus(s) {
   let state = STATES[s.state] || s.state;
   let cls = "";
-  if (s.state === "idle" && !s.running) state = "Idle: press Start to run the queue";
+  if (s.state === "idle" && !s.running) state = "Idle: press Resume to run the queue";
   if (s.guarded && s.guarded.length) {
     const running = s.guarded.map(g => `${g.program} running${g.since ? ` since ${g.since}` : ""}`).join(", ");
     if (s.state === "waiting") state = `Paused, ${running}`;
@@ -85,53 +86,205 @@ function showStatus(s) {
   log.textContent = (s.log || []).join("\n");
   if (atEnd) log.scrollTop = log.scrollHeight;
 
-  $("start").disabled = active;
-  $("pause").disabled = !active || s.state === "pausing" || s.state === "stopping";
   $("stop").disabled = !active || s.state === "stopping";
 }
 
-function showQueue(q) {
-  const body = $("jobs");
-  body.replaceChildren();
-  q.jobs.forEach((job, i) => {
-    const tr = el("tr");
-    if (job.id === q.active) tr.className = "active";
-    tr.append(el("td", i + 1));
-    const name = el("td", job.title);
-    name.title = job.book;
-    if (job.id === q.active) name.append(el("span", "running", "tag"));
-    if (job.kind === "design") {
-      tr.append(name, el("td", `voice design, ${job.seeds.length} ${job.language}`), el("td", "–"));
-    } else {
-      tr.append(name, el("td", job.chapters || "all"), el("td", job.batch));
-    }
-    const actions = el("td", null, "actions");
-    const up = el("button", "↑");
-    up.title = "Move up";
-    up.disabled = i === 0;
-    up.onclick = () => change(() => api("POST", `/api/queue/${job.id}/move`, { index: i - 1 }));
-    const down = el("button", "↓");
-    down.title = "Move down";
-    down.disabled = i === q.jobs.length - 1;
-    down.onclick = () => change(() => api("POST", `/api/queue/${job.id}/move`, { index: i + 1 }));
-    const remove = el("button", "Remove", "danger");
-    remove.disabled = job.id === q.active;
-    remove.onclick = () => change(() => api("DELETE", `/api/queue/${job.id}`));
-    actions.append(up, down, remove);
-    tr.append(actions);
-    body.append(tr);
-  });
-  $("empty").hidden = q.jobs.length > 0;
+// Library: the narration card and one card per book.
+
+const COVERS = 6;
+// now, books: what each was last drawn from, so an unchanged poll leaves buttons and focus alone.
+const library = { now: null, books: null, refreshing: null, again: false, offline: false };
+
+function cover(title, author, box) {
+  let hash = 0;
+  for (const c of `${title}\n${author}`) hash = (hash * 31 + c.codePointAt(0)) >>> 0;
+  box.className = `cover cover-${hash % COVERS}`;
+  box.replaceChildren(el("span", title, "cover-title"), el("span", author, "cover-author"));
+  return box;
 }
 
-async function refresh() {
+function button(text, action, cls) {
+  const b = el("button", text, cls);
+  b.type = "button";
+  b.onclick = action;
+  return b;
+}
+
+function ordinal(n) {
+  const tens = n % 100;
+  const suffix = tens > 10 && tens < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th";
+  return `${n}${suffix}`;
+}
+
+function lengthText(seconds) {
+  const minutes = Math.round(seconds / 60);
+  const h = Math.floor(minutes / 60);
+  return h ? `${h} h ${minutes % 60} min` : `${minutes} min`;
+}
+
+// The job the card is about: the running one, else the failed one, else the first narration job.
+function cardJob(s, q) {
+  const find = (id) => q.jobs.find((j) => j.id === id);
+  return find(q.active) || (s.state === "failed" && s.job && find(s.job.id))
+    || q.jobs.find((j) => j.kind !== "design") || q.jobs[0];
+}
+
+function showNow(s, q, books) {
+  const job = cardJob(s, q);
+  const p = job && s.progress && s.job && s.job.id === job.id ? s.progress : null;
+  const data = job ? {
+    kind: job.kind, title: job.title,
+    entry: books.find((b) => b.book === job.book) || null,
+    state: s.state === "idle" && s.running ? "running" : s.state,
+    error: s.error, guarded: (s.guarded || []).map((g) => g.program),
+    progress: p && { chapter: p.chapter, title: p.title, eta_text: p.eta_text },
+  } : null;
+  const key = JSON.stringify(data);
+  if (key === library.now) return;
+  library.now = key;
+  $("now").hidden = !data;
+  if (!data) return;
+
+  const { entry, state, progress } = data;
+  const design = data.kind === "design";
+  const title = entry ? entry.title : data.title;
+  const live = ["running", "waiting", "pausing", "stopping"].includes(state);
+  let line = "Narration is paused";
+  if (state === "running") line = design ? `Making voice samples for ${title}` : "Being narrated now";
+  else if (state === "waiting") line = `Waiting for ${data.guarded.join(" and ") || "a guarded program"} to close`;
+  else if (state === "pausing" || state === "stopping") line = "Pausing after this batch";
+  else if (state === "failed") line = data.error || "Narration failed";
+  $("now-line").textContent = line;
+  $("now-line").className = `now-line ${state === "failed" ? "bad" : live ? "warn" : ""}`;
+  cover(title, entry ? entry.author : "", $("now-cover"));
+  $("now-title").textContent = title;
+
+  const parts = [];
+  if (design) {
+    if (!live) parts.push("Voice samples are waiting to be made.");
+  } else {
+    if (live && progress) {
+      const name = /[.!?]$/.test(progress.title) ? progress.title : `${progress.title}.`;
+      const label = /^chapter\b/i.test(name) ? "" : `chapter ${Number(progress.chapter.slice(1))}, `;
+      parts.push(`Recording ${label}“${name}”`);
+    }
+    if (entry) {
+      parts.push(`${number(entry.chapters.complete)} of ${number(entry.chapters.total)} chapters are ready to listen to.`);
+    }
+  }
+  $("now-chapters").textContent = parts.join(" ");
+  const bar = $("now-bar");
+  bar.hidden = design || !entry;
+  if (!bar.hidden) {
+    bar.max = Math.max(entry.sentences.total, 1);
+    bar.value = entry.sentences.done;
+    bar.title = `${number(entry.sentences.done)} of ${number(entry.sentences.total)} sentences`;
+  }
+  $("now-finish").textContent = !design && live && progress && progress.eta_text
+    ? `Finishes about ${progress.eta_text}.` : "";
+
+  $("now-listen").hidden = design || !entry || !entry.chapters.complete;
+  $("now-listen").onclick = () => openListen(entry.book);
+  $("pause").hidden = !(state === "waiting" || (state === "running" && !design));
+  $("start").hidden = live;
+}
+
+function bookCard(b, queued, q) {
+  const card = el("article", null, "book");
+  const total = b.chapters.total;
+  const ready = `${number(b.chapters.complete)} of ${number(total)} ready`;
+  const listenButton = () => button("Listen", () => openListen(b.book), "link-button");
+  const voiceButton = (text) => button(text, () => showView("voice", b.book), "link-button");
+  const rank = queued.indexOf(b);
+  let status;
+  let kind = "";
+  let action;
+  if (!b.has_narrator) {
+    status = "Needs a voice";
+    kind = "voice";
+    action = voiceButton("Choose a voice");
+  } else if (b.active) {
+    status = `Narrating · ${ready}`;
+    kind = "warn";
+    action = listenButton();
+  } else if (b.queue) {
+    status = rank === queued.findIndex((x) => !x.active) ? "Up next" : `In line, ${ordinal(rank + 1)}`;
+    action = b.chapters.complete ? listenButton() : voiceButton("Change voice");
+  } else if (total && b.chapters.complete === total) {
+    status = `Ready · ${lengthText(b.chapters.duration_s)}`;
+    kind = "good";
+    action = listenButton();
+  } else {
+    status = ready;
+    action = button("Narrate the rest", () => change(async () => {
+      await api("POST", "/api/queue", { book: b.book });
+      await api("POST", "/api/start");
+    }), "link-button");
+  }
+  const art = cover(b.title, b.author, el("div"));
+  art.setAttribute("aria-hidden", "true");
+  card.append(art, el("h3", b.title), el("p", b.author, "muted"), el("p", status, `status ${kind}`), action);
+
+  if (b.queue) {
+    // A book moves by putting the later book's first job where the earlier book's first job is.
+    const swap = (later, earlier) => () => change(
+      () => api("POST", `/api/queue/${later.queue.job}/move`, { index: earlier.queue.position - 1 }));
+    const up = button("Move up", rank > 0 ? swap(b, queued[rank - 1]) : null);
+    up.disabled = rank === 0;
+    const down = button("Move down", rank < queued.length - 1 ? swap(queued[rank + 1], b) : null);
+    down.disabled = rank === queued.length - 1;
+    const controls = el("div", null, "queue-controls");
+    controls.append(up, down);
+    if (!b.active) {
+      controls.append(button("Remove from queue", () => change(async () => {
+        for (const job of q.jobs.filter((j) => j.book === b.book)) await api("DELETE", `/api/queue/${job.id}`);
+      }), "danger"));
+    }
+    card.append(controls);
+  }
+  return card;
+}
+
+function showLibrary(q, books) {
+  const key = JSON.stringify([books, q.jobs.map((j) => [j.id, j.book])]);
+  if (key === library.books) return;
+  library.books = key;
+  const queued = books.filter((b) => b.queue);
+  const add = button("+ Add a book", () => showView("add-view"), "add-card");
+  $("books-grid").replaceChildren(...books.map((b) => bookCard(b, queued, q)), add);
+}
+
+// One refresh runs at a time; a call made during one makes it poll again before it resolves.
+function refresh() {
+  if (library.refreshing) {
+    library.again = true;
+    return library.refreshing;
+  }
+  library.refreshing = (async () => {
+    do {
+      library.again = false;
+      await poll();
+    } while (library.again);
+    library.refreshing = null;
+  })();
+  return library.refreshing;
+}
+
+async function poll() {
   try {
-    const [s, q] = await Promise.all([api("GET", "/api/status"), api("GET", "/api/queue")]);
+    const visible = !$("library").hidden;
+    const [s, q, view] = await Promise.all([api("GET", "/api/status"), api("GET", "/api/queue"),
+      visible ? api("GET", "/api/library") : null]);
     showStatus(s);
-    showQueue(q);
+    if (view) {
+      showNow(s, q, view.books);
+      showLibrary(q, view.books);
+    }
+    if (library.offline) notice("");
+    library.offline = false;
   } catch (e) {
-    $("state").textContent = `The server is not answering: ${e.message}`;
-    $("state").className = "state bad";
+    library.offline = true;
+    notice(`The server is not answering: ${e.message}`);
   }
 }
 
@@ -173,18 +326,27 @@ function showContents() {
   }));
 }
 
-function showView(name) {
+function showView(name, book) {
   for (const tab of document.querySelectorAll(".tab")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.view === name));
   }
   for (const view of document.querySelectorAll(".view")) view.hidden = view.id !== name;
-  history.replaceState(null, "", name === "progress" ? location.pathname : `#${name}`);
-  if (name === "queue") loadBooks();
+  history.replaceState(null, "", name === "library" ? location.pathname : `#${name}`);
+  window.scrollTo(0, 0);
+  if (name === "library") refresh();
+  if (name === "add-view") loadBooks();
   if (name === "listen" && !listen.loaded) {
     listen.loaded = true;
     loadListen();
   }
-  if (name === "voice") loadVoice();
+  if (name === "voice") loadVoice(book);
+}
+
+function openListen(book) {
+  const load = !listen.loaded || listen.book !== book || !listen.chapter;
+  listen.loaded = true;
+  showView("listen");
+  if (load) loadListen(book);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -203,12 +365,13 @@ document.addEventListener("DOMContentLoaded", () => {
     change(async () => {
       await api("POST", "/api/queue", job);
       if ($("add-chapters").value.trim() === (job.chapters || "")) $("add-chapters").value = "";
+      showView("library");
     });
   });
   setupListen();
   setupVoice();
-  showView(["#queue", "#listen", "#voice"].includes(location.hash) ? location.hash.slice(1) : "progress");
-  refresh();
+  const hash = location.hash.slice(1);
+  showView(VIEWS.includes(hash) ? hash : "library");
   setInterval(refresh, POLL_MS);
 });
 
@@ -246,7 +409,7 @@ function listenMessage(text) {
   $("listen-message").hidden = !text;
 }
 
-async function loadListen() {
+async function loadListen(wanted) {
   let list = [];
   try {
     list = (await api("GET", "/api/books")).books;
@@ -264,7 +427,8 @@ async function loadListen() {
     return;
   }
   const saved = savedPosition();
-  const name = list.some((b) => b.book === saved.book) ? saved.book : list[0].book;
+  const name = list.some((b) => b.book === wanted) ? wanted
+    : list.some((b) => b.book === saved.book) ? saved.book : list[0].book;
   select.value = name;
   await openBook(name, saved.book === name ? saved.sentence : null);
 }
@@ -454,7 +618,7 @@ async function flagCurrent() {
     const r = await api("POST", "/api/flag", { book: listen.book, sentence: s.id });
     s.el.classList.add("flagged");
     notice(r.queued
-      ? `Flagged ${s.id}. Queued as job ${r.job.id}: press Start to make it again.`
+      ? `Flagged ${s.id}. Queued as job ${r.job.id}: press Resume in the Library to make it again.`
       : `Flagged ${s.id}. Job ${r.job.id} in the queue will make it again.`);
     sync();
   } catch (e) {
@@ -544,7 +708,7 @@ function voiceMessage(text) {
   $("voice-message").hidden = !text;
 }
 
-async function loadVoice() {
+async function loadVoice(wanted) {
   let list = [];
   try {
     list = (await api("GET", "/api/books")).books;
@@ -552,7 +716,7 @@ async function loadVoice() {
     voiceMessage(e.message);
   }
   const select = $("voice-book");
-  const keep = voice.book || select.value;
+  const keep = wanted || voice.book || select.value;
   select.replaceChildren(...list.map((b) => {
     const o = el("option", `${b.title} (${b.book})`);
     o.value = b.book;
@@ -693,7 +857,7 @@ function showCandidates(view) {
 function showDesignJobs(view) {
   const list = $("voice-jobs");
   list.replaceChildren(...view.jobs.map((j) => {
-    const running = j.id === view.active ? ", running" : ", queued: press Start to run it";
+    const running = j.id === view.active ? ", running" : ", queued: press Resume in the Library to run it";
     return el("li", `Job ${j.id}: ${j.seeds.length} ${j.language} candidates, seeds ${j.seeds[0]}–${j.seeds[j.seeds.length - 1]}${running}`);
   }));
 }
@@ -749,7 +913,7 @@ function setupVoice() {
     (async () => {
       try {
         const r = await api("POST", "/api/voice/design", job);
-        notice(`Queued as job ${r.id}: seeds ${r.seeds[0]}–${r.seeds[r.seeds.length - 1]}. Press Start to design them.`);
+        notice(`Queued as job ${r.id}: seeds ${r.seeds[0]}–${r.seeds[r.seeds.length - 1]}. Press Resume in the Library to design them.`);
       } catch (e) {
         notice(e.message);
       }

@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- Changed: the `serve` page opens on a Library, which replaces Progress and Queue. Each book has a card
+  saying whether it needs a voice, is being narrated, waits in line, is partly narrated or is ready to
+  listen to, with one action for that state. A card above the library shows the running narration and
+  has Pause narration and Resume in place of the header's Start and Pause. The figures, the log and
+  Stop now are under Details. Add a book opens the queue form, and Listen is now called Now playing.
+  Voice has no header button: Choose a voice or Change voice on a book's card opens it.
 - Added: book-nar reads the Python, the model folders, `HF_HOME`, the books folder, ffmpeg and the
   programs the guard watches from `settings.json` in the repository root (`--settings` names another
   file); `settings.example.json` lists the keys. A command that needs a key the file lacks exits with

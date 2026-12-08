@@ -94,21 +94,43 @@ format. A chapter is encoded again when any of its clips changes; the FLAC clips
 .\run.ps1 serve
 ```
 
-**Progress** shows the job's book and chapter, sentences done in the chapter and in the job, the
-speed, the finish time, which guarded programs are running and since when (such as
-"EliteDangerous64.exe running since 21:04"), the card's free memory
-and the last lines of the log. The figures are the worker's own, as in `narrate`'s progress line.
+**Library**, the first view, has a card for each book in the books folder. Each card has one status
+line and one action:
 
-**Queue** adds a book by its folder inside `books/`, with chapters (as `--chapters` takes them) and
-a batch size from 1 to 8, and reorders or removes jobs. The queue is kept in `books/queue.json`.
-**Start** runs the jobs in order, each as `narrate` would, Elite guard and encoding included, and
-removes each one when it finishes. **Pause** lets the worker finish the batch in progress, then it
-exits and the GPU is released. **Stop now** kills the worker, losing at most that batch. Both leave
-the job first in the queue, and **Start** carries on from where it stopped. A job whose book is
-being narrated by another process fails with a message naming that process, and the queue stops. A server stopped while
-the queue was running starts it again when it next starts.
+| Status | Meaning | Action |
+|---|---|---|
+| Needs a voice | the book has no narrator | **Choose a voice** opens **Voice** on it |
+| Narrating · 3 of 135 ready | its job is running; 3 chapters can be played | **Listen** |
+| Up next, or In line, 3rd | it waits in the queue | **Listen** once a chapter is ready, otherwise **Change voice** |
+| Ready · 8 h 40 min | every chapter is narrated and encoded | **Listen** |
+| 3 of 135 ready | it has a narrator and is not queued | **Narrate the rest** queues its other chapters and starts the queue |
 
-**Voice** designs a narrator for a book with the Qwen3-TTS 1.7B VoiceDesign model. Give a
+Front matter is not counted. Books in the queue come first, in the order they run, with **Move up**,
+**Move down** and, unless the book is being narrated, **Remove from queue**. The queue is kept in
+`books/queue.json`.
+
+While the queue holds a job, a card above the library names the book, the chapter being recorded,
+how many chapters are ready, the sentences narrated so far and the finish time. It reads "Being
+narrated now", "Waiting for EliteDangerous64.exe to close" (the guarded program that is running),
+"Pausing after this batch", "Narration is paused", "Making voice samples for" a book, or the error of
+a job that failed. **Pause narration** lets the worker finish the batch in progress, then it exits and
+the GPU is released. **Resume** runs the jobs in order, each as `narrate` would, Elite guard and
+encoding included, and removes each one when it finishes.
+
+**Details**, collapsed under the library, shows the job's book and chapter, sentences done in the chapter
+and in the job, the speed, the finish time, which guarded programs are running and since when (such as
+"EliteDangerous64.exe running since 21:04"), the card's free memory and the last lines of the log. The
+figures are the worker's own, as in `narrate`'s progress line. **Stop now**, also there, kills the
+worker, losing at most the batch in progress. After **Pause narration** or **Stop now** the job stays
+first in the queue, and **Resume** carries on from where it stopped. A job whose book is being narrated
+by another process fails with a message naming that process, and the queue stops. A server stopped
+while the queue was running starts it again when it next starts.
+
+**Add a book** queues an imported book by its folder inside `books/`, with chapters (as `--chapters`
+takes them) and a batch size from 1 to 8.
+
+**Voice**, opened by **Choose a voice** or **Change voice** on a book's card, designs a narrator with
+the Qwen3-TTS 1.7B VoiceDesign model; its book list selects any other book. Give a
 description of the voice, a reference line for it to read (one sentence of 10 to 20 words gives a
 clip of about 4 to 8 s), one of the model's ten languages and a number of candidates (default 3).
 **Design** adds a job to the queue that makes one candidate per seed, each seed one higher than any

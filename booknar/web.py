@@ -1,4 +1,4 @@
-"""`serve`: the progress and queue page and its JSON API, on the standard library's HTTP server.
+"""`serve`: the web page and its JSON API, on the standard library's HTTP server.
 
 Only the files directly in `booknar/web/` are served, by exact path; anything else outside `/api/`
 is 404. A request that changes something must carry a JSON body, and an `Origin` header, when sent,
@@ -28,7 +28,7 @@ import socket
 import sys
 import urllib.parse
 
-from booknar import design, jobs, listen, narration, narrator, runner
+from booknar import design, jobs, library, listen, narration, narrator, runner
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -115,6 +115,7 @@ class Api:
     def __init__(self, run, *, loopback=True, files=None):
         self.runner = run
         self.queue = run.queue
+        self.library = library.Library(self.queue.root)
         self.loopback = loopback
         self.files = static_files() if files is None else files
 
@@ -193,6 +194,8 @@ class Api:
             return js(200, self.runner.status())
         if path == "/api/queue":
             return js(200, self.runner.queue_view())
+        if path == "/api/library":
+            return js(200, self.library.view(self.runner.queue_view()))
         if path == "/api/books":
             return js(200, {"books": self.queue.books()})
         return text(404, "not found")

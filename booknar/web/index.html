@@ -10,47 +10,64 @@
 <body>
 <header>
   <h1>book-nar</h1>
-  <nav>
-    <button type="button" class="tab" data-view="progress" aria-pressed="true">Progress</button>
-    <button type="button" class="tab" data-view="queue" aria-pressed="false">Queue</button>
-    <button type="button" class="tab" data-view="listen" aria-pressed="false">Listen</button>
-    <button type="button" class="tab" data-view="voice" aria-pressed="false">Voice</button>
+  <nav aria-label="Main">
+    <button type="button" class="tab" data-view="library" aria-pressed="true">Library</button>
+    <button type="button" class="tab" data-view="listen" aria-pressed="false">Now playing</button>
   </nav>
-  <div class="controls">
-    <button type="button" id="start">Start</button>
-    <button type="button" id="pause" title="Finish the batch in progress, then release the GPU">Pause</button>
-    <button type="button" id="stop" class="danger" title="Kill the worker now; at most one batch is lost">Stop now</button>
-  </div>
+  <button type="button" class="tab primary add-button" data-view="add-view" aria-pressed="false">Add a book</button>
 </header>
 
 <p id="notice" role="status" hidden></p>
 
 <main>
-  <section id="progress" class="view">
-    <p id="state" class="state"></p>
-    <h2 id="book"></h2>
-    <p id="chapter" class="chapter"></p>
-    <dl class="figures">
-      <div><dt>Chapter</dt><dd id="chapter-count"></dd></div>
-      <div><dt>This job</dt><dd id="run-count"></dd></div>
-      <div><dt>Real time</dt><dd id="realtime"></dd></div>
-      <div><dt>Words/s</dt><dd id="wps"></dd></div>
-      <div><dt>Finish</dt><dd id="eta"></dd></div>
-      <div><dt>Free GPU memory</dt><dd id="gpu"></dd></div>
-    </dl>
-    <p id="line" class="console"></p>
-    <h3>Log</h3>
-    <pre id="log" class="log"></pre>
+  <section id="library" class="view">
+    <section id="now" class="now" aria-labelledby="now-title" hidden>
+      <div id="now-cover" class="cover" aria-hidden="true"></div>
+      <div class="now-text">
+        <p id="now-line" class="now-line" role="status"></p>
+        <h2 id="now-title"></h2>
+        <p id="now-chapters"></p>
+        <progress id="now-bar" max="1" value="0" aria-label="Sentences narrated"></progress>
+        <p class="muted"><span id="now-finish"></span>
+          Narration stops by itself when a game needs the graphics card and picks up where it left off.</p>
+      </div>
+      <div class="now-actions">
+        <button type="button" id="now-listen">Listen</button>
+        <button type="button" id="pause" title="Finish the batch in progress, then release the GPU">Pause narration</button>
+        <button type="button" id="start" class="primary">Resume</button>
+      </div>
+    </section>
+
+    <div class="library-head">
+      <h2>Your library</h2>
+      <p class="muted">Books are narrated one at a time, in this order.</p>
+    </div>
+    <div id="books-grid" class="books"></div>
+
+    <details class="details">
+      <summary>Details</summary>
+      <p id="state" class="state"></p>
+      <h3 id="book"></h3>
+      <p id="chapter" class="chapter"></p>
+      <dl class="figures">
+        <div><dt>Chapter</dt><dd id="chapter-count"></dd></div>
+        <div><dt>This job</dt><dd id="run-count"></dd></div>
+        <div><dt>Real time</dt><dd id="realtime"></dd></div>
+        <div><dt>Words/s</dt><dd id="wps"></dd></div>
+        <div><dt>Finish</dt><dd id="eta"></dd></div>
+        <div><dt>Free GPU memory</dt><dd id="gpu"></dd></div>
+      </dl>
+      <p id="line" class="console"></p>
+      <h3>Log</h3>
+      <pre id="log" class="log"></pre>
+      <button type="button" id="stop" class="danger" title="Kill the worker now; at most one batch is lost">Stop now</button>
+    </details>
   </section>
 
-  <section id="queue" class="view" hidden>
-    <table>
-      <thead><tr><th>#</th><th>Book</th><th>Chapters</th><th>Batch</th><th></th></tr></thead>
-      <tbody id="jobs"></tbody>
-    </table>
-    <p id="empty" class="muted" hidden>The queue is empty.</p>
-
+  <section id="add-view" class="view" hidden>
     <h2>Add a book</h2>
+    <p class="muted">Import a new book with <code>run.ps1 import</code>. Here you can queue an imported book, whole or
+      some of its chapters.</p>
     <form id="add">
       <label>Book folder
         <input id="add-book" name="book" list="books" required placeholder="moby-dick" autocomplete="off">
@@ -62,7 +79,7 @@
       <label>Batch
         <input id="add-batch" name="batch" type="number" min="1" max="8" value="8" required>
       </label>
-      <button type="submit">Add</button>
+      <button type="submit">Add to queue</button>
     </form>
     <p class="muted">Chapters take numbers and ranges such as <code>19</code>, <code>19,21</code> or <code>1-5</code>.</p>
     <details id="contents" hidden>
@@ -121,7 +138,7 @@
       </label>
       <button type="submit">Design</button>
     </form>
-    <p class="muted">Each candidate gets its own seed. Designing is a job in the queue: press Start to run it.
+    <p class="muted">Each candidate gets its own seed. Designing is a job in the queue: press Resume in the Library to run it.
       The narrator copies the voice from its candidate and the exact words of the reference line.</p>
     <ul id="voice-jobs" class="voice-jobs"></ul>
 
