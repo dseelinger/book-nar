@@ -17,6 +17,7 @@
   as a link when ready, else "Recording" or "Not yet", under "N of M ready". The player has icon
   buttons, back and forward one sentence in place of back one paragraph, and a speed button (0.75× to
   2×) that is remembered. The text is larger. The Flag sentence button is now labeled Sounds wrong?
+  When the last book played is not in the books folder, Now playing says so and keeps your place.
 - Added: when every chapter of a book has audio but not every sentence is in the current voice, its
   Library card reads "New voice not recorded" and has Narrate in the new voice. Change voice is now on
   the card of every book with a narrator, except the one being narrated.

@@ -21,7 +21,11 @@ async function api(method, path, body) {
   const r = await fetch(path, init);
   const type = r.headers.get("Content-Type") || "";
   const data = type.startsWith("application/json") ? await r.json() : await r.text();
-  if (!r.ok) throw new Error(typeof data === "string" ? data.trim() : r.statusText);
+  if (!r.ok) {
+    const error = new Error(typeof data === "string" ? data.trim() : r.statusText);
+    error.status = r.status;
+    throw error;
+  }
   return data;
 }
 
@@ -712,7 +716,10 @@ async function refreshListen(force) {
       open ? api("GET", `${bookPath(book)}/${encodeURIComponent(open.id)}`) : null,
     ]);
   } catch (e) {
-    if (book === listen.book && !listen.contents) listenMessage(e.message);
+    if (book === listen.book && !listen.contents) {
+      const missing = e.status === 404 && e.message === `no book ${book}`;
+      listenMessage(missing ? `${book} is not in the books folder. Choose Listen on a book in the Library.` : e.message);
+    }
     return;
   }
   if (book !== listen.book) return;
