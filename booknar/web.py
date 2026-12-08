@@ -28,6 +28,9 @@ to their number, and is refused while the book is being narrated.
 
 `POST /api/books-folder` writes the `books` setting for the next start; the running server keeps its
 folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
+
+`POST /api/quit` pauses the queue and stops the server once the running worker has exited.
+`/api/status` has `quitting` true in between.
 """
 
 import http.server
@@ -39,6 +42,7 @@ import re
 import socket
 import sys
 import threading
+import time
 import urllib.parse
 
 from booknar import design, jobs, library, listen, narration, narrator, runner, upload
@@ -57,6 +61,7 @@ AUDIO = "audio/ogg"
 WAV = "audio/wav"
 REDO_BATCH = 1
 LOCK = "serving.lock"
+QUIT_REPLY_S = 0.5  # for the reply to `/api/quit` to be sent before the process ends
 
 
 def is_loopback(host):
@@ -131,10 +136,12 @@ class Api:
     """Answers requests: `handle(method, target, headers, body)` returns
     `(status, content type, bytes, extra headers)`."""
 
-    def __init__(self, run, *, loopback=True, files=None, config=None):
-        """`config` is the `Settings` that `/api/books-folder` writes; without it there is no such
-        request."""
+    def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None):
+        """`config` is the `Settings` that `/api/books-folder` writes, and `stop_server` what
+        `/api/quit` calls; without one there is no such request."""
         self.config = config
+        self.stop_server = stop_server
+        self._quit = None  # the thread that waits to stop the server
         self.runner = run
         self.queue = run.queue
         self.library = library.Library(self.queue.root)
@@ -309,7 +316,24 @@ class Api:
             return None
         return progress.get("chapter")
 
+    def quit(self):
+        """Pauses the runner and stops the server, in a thread, once the worker has exited."""
+        with self._narrators:
+            if self._quit is None:
+                self.runner.quit()
+
+                def finish():
+                    self.runner.wait()
+                    time.sleep(QUIT_REPLY_S)
+                    self.stop_server()
+
+                self._quit = threading.Thread(target=finish, name="quit", daemon=True)
+                self._quit.start()
+        return js(202, self.status())
+
     def change(self, method, path, data):
+        if method == "POST" and path == "/api/quit" and self.stop_server is not None:
+            return self.quit()
         if method == "POST" and path == "/api/books-folder" and self.config is not None:
             return self.save_books_folder(data.get("folder"))
         if method == "POST" and path == "/api/start":
@@ -594,11 +618,12 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
         try:
             run = runner_class(jobs.Queue(books), config=config, model=model)
             loopback = is_loopback(host)
-            server.RequestHandlerClass = handler(Api(run, loopback=loopback, config=config))
+            api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown())
+            server.RequestHandlerClass = handler(api)
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
             if not loopback:
                 print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration, "
-                      f"add books and change the books folder",
+                      f"add books, change the books folder and quit book-nar",
                       flush=True)
             run.run()
             try:

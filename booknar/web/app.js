@@ -134,6 +134,8 @@ function setupFolder() {
 const COVERS = 6;
 // now, books: what each was last drawn from, so an unchanged poll leaves buttons and focus alone.
 const library = { now: null, books: null, refreshing: null, again: false, offline: false };
+// quitting: the server has said it is quitting, so a failed request afterwards is expected.
+const app = { active: false, quitting: false };
 
 function cover(title, author, box) {
   let hash = 0;
@@ -336,10 +338,31 @@ async function poll() {
     }
     if (library.offline) notice("");
     library.offline = false;
+    app.active = q.active !== null;
+    showQuitting(!!s.quitting);
   } catch (e) {
     library.offline = true;
-    notice(`The server is not answering: ${e.message}`);
+    $("quit").disabled = app.quitting;
+    notice(app.quitting ? "book-nar has quit. Start it again from its shortcut."
+      : `The server is not answering: ${e.message}`);
   }
+}
+
+function showQuitting(quitting) {
+  if (quitting) notice("book-nar quits when the batch in progress is finished.");
+  else if (app.quitting) notice("");
+  app.quitting = quitting;
+  $("quit").disabled = quitting;
+}
+
+async function quit() {
+  if (app.active && !confirm("A job is running. Quit after its batch? Narration stays paused until you press Resume.")) {
+    return;
+  }
+  await change(async () => {
+    await api("POST", "/api/quit");
+    app.quitting = true;
+  });
 }
 
 async function change(action) {
@@ -404,6 +427,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("start").onclick = () => change(() => api("POST", "/api/start"));
   $("pause").onclick = () => change(() => api("POST", "/api/pause"));
   $("stop").onclick = () => change(() => api("POST", "/api/stop"));
+  $("quit").onclick = quit;
   $("add-book").addEventListener("input", showContents);
   $("add").addEventListener("submit", (event) => {
     event.preventDefault();

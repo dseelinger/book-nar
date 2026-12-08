@@ -5,6 +5,7 @@ design job runs the design worker, with the same guard and free-memory checks. T
 guarded programs come from the settings; a job that needs a setting that is missing fails. Pause
 lets the worker finish its batch, then the worker exits; Stop now kills it, losing at most that
 batch. Either keeps the job in the queue and stops the queue. A failed job also stops the queue.
+Quit pauses, and then no job starts again.
 Whether the queue is started is kept in the queue file, so a restarted server carries on. A
 narration job whose batch is None gets the largest batch that fits at each worker start.
 
@@ -101,6 +102,7 @@ class Runner:
         self._go = threading.Event()  # set while there may be a job to run
         self._wake = threading.Event()
         self._closing = False
+        self._quitting = False
         self._halt = None  # None, "pause", "stop", or "yield": pause narration for a design job
         self._process = None
         self._job = None
@@ -128,6 +130,7 @@ class Runner:
 
     def start(self):
         with self._lock:
+            self._refuse_when_quitting()
             if self._job is None:
                 self._error = None
                 self._state = "idle"
@@ -141,6 +144,7 @@ class Runner:
         yields to it after its batch."""
         process = None
         with self._lock:
+            self._refuse_when_quitting()
             job = self.queue.add_design(folder, description, ref_text, language, count)
             self._go.set()
             if self._job is not None and self._halt is None and jobs.kind(self._shown) == jobs.NARRATE:
@@ -158,6 +162,23 @@ class Runner:
 
     def stop(self):
         self._halt_job("stop")
+
+    def quit(self):
+        """Pauses, which clears the queue's started flag, and ends the thread once the running
+        worker has exited. `wait` returns then."""
+        with self._lock:
+            self._quitting = True
+        self.pause()
+        self._go.set()
+
+    def wait(self):
+        """Blocks until the thread has ended."""
+        if self._thread:
+            self._thread.join()
+
+    def _refuse_when_quitting(self):
+        if self._quitting:
+            raise Busy("book-nar is quitting")
 
     def close(self, timeout=None):
         """Kills the running worker and ends the thread, leaving the queue's started flag as it is."""
@@ -194,7 +215,7 @@ class Runner:
         while True:
             self._go.wait()
             with self._lock:
-                if self._closing:
+                if self._closing or self._quitting:
                     return
                 if not self._go.is_set():  # halted since the wait returned
                     continue
@@ -227,7 +248,7 @@ class Runner:
                         pass
                     self._state = "idle"
                     continue
-                if self._closing:
+                if self._closing or self._quitting:
                     return
                 if code == supervisor.PAUSED and halted:
                     # `_go` is left alone: `_halt_job` cleared it, and `add_design` sets it again.
@@ -356,6 +377,7 @@ class Runner:
                                 words_per_second_text=f"{b['words_per_second']:.1f}")
             return {
                 "state": self._state,
+                "quitting": self._quitting,
                 "error": self._error,
                 "running": self.queue.running,
                 "job": self._shown,

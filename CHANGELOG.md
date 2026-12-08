@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- Added: `.\run.ps1 install` puts a book-nar shortcut in the Start menu and on the desktop, and
+  `.\run.ps1 uninstall` removes them. The shortcut starts the server with no console window, unless
+  one is running, and opens the page in an Edge app window. Closing the window leaves narration
+  running.
+- Added: **Quit** on the `serve` page stops the server after the batch in progress. The queue waits
+  for **Resume** at the next start.
 - Changed: the `serve` page no longer asks for a batch size. Before each worker start, including
   each one after a pause, a job takes the largest batch that fits in the card's free memory, up to
   8, and Details shows it. Jobs already queued with a batch size keep it.

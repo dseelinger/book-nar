@@ -69,6 +69,16 @@ def parser():
     srv.add_argument("--port", type=int, default=8470, help="port to listen on (default 8470)")
     srv.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder")
     srv.set_defaults(run=run_serve)
+
+    for name, run, what in (("install", run_install, "add"), ("uninstall", run_uninstall, "remove")):
+        sh = commands.add_parser(name, help=f"{what} the book-nar shortcuts in the Start menu and on the desktop")
+        sh.add_argument("--start-menu", help="default: the user's Start menu programs folder")
+        sh.add_argument("--desktop", help="default: the user's desktop")
+        sh.set_defaults(run=run)
+
+    lch = commands.add_parser("launch", help="start serve if it is not running and open the page in a window")
+    lch.add_argument("--port", type=int, default=8470, help="port of the server (default 8470)")
+    lch.set_defaults(run=run_launch)
     return p
 
 
@@ -164,6 +174,59 @@ def run_serve(args):
     from booknar import web
     config = settings.Settings(args.settings)
     return web.serve(args.host, args.port, books=config.books, config=config, model=args.model)
+
+
+def shortcut_folders(args):
+    from booknar import desktop
+
+    if args.start_menu and args.desktop:
+        return [args.start_menu, args.desktop]
+    start_menu, on_desktop = desktop.known_folders()
+    return [args.start_menu or start_menu, args.desktop or on_desktop]
+
+
+def run_install(args):
+    from booknar import desktop
+
+    config = settings.Settings(args.settings)
+    try:
+        spec = desktop.shortcut(desktop.program(config.python), config.path)
+        for path in desktop.install(shortcut_folders(args), spec):
+            print(f"wrote {path}")
+    except desktop.DesktopError as e:
+        print(f"booknar: {e}", file=sys.stderr)
+        return 1
+
+
+def run_uninstall(args):
+    from booknar import desktop
+
+    try:
+        removed = desktop.uninstall(shortcut_folders(args))
+    except desktop.DesktopError as e:
+        print(f"booknar: {e}", file=sys.stderr)
+        return 1
+    for path in removed:
+        print(f"removed {path}")
+    if not removed:
+        print("no book-nar shortcut to remove")
+
+
+def run_launch(args):
+    from booknar import desktop
+
+    try:
+        config = settings.Settings(args.settings)
+        log = os.path.join(config.books, desktop.LOG)
+
+        def start():
+            command = desktop.server_command(desktop.program(config.python), config.path, args.port)
+            return desktop.start_server(command, log, config.hf_home)
+
+        return desktop.launch(start, port=args.port, log=log)
+    except (desktop.DesktopError, settings.SettingsError, OSError) as e:
+        desktop.report(str(e))
+        return 1
 
 
 def run_encode(args):

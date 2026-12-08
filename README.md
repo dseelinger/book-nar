@@ -101,6 +101,27 @@ format. A chapter is encoded again when any of its clips changes; the FLAC clips
 .\run.ps1 serve
 ```
 
+To start it without a console, `install` adds a **book-nar** shortcut to the Start menu and the
+desktop, and `uninstall` removes both:
+
+```powershell
+.\run.ps1 install
+```
+
+```powershell
+.\run.ps1 uninstall
+```
+
+The shortcut starts `serve` with no window, unless a book-nar server already answers on
+`127.0.0.1:8470`, and opens the page on **Now playing** in an Edge app window (in the default browser
+without Edge). The server's output is appended to `serve.log` in the books folder. Closing the window
+leaves the server running, so narration carries on; nothing starts at logon. **Quit**, at the top of
+the page, stops the server: it pauses the queue as **Pause narration** does, waits for the batch in
+progress, and the next start waits for **Resume**. It asks first while a job is running. The shortcut
+runs `pythonw.exe` beside the settings' `python`, with the settings file and repository it was
+installed from; run `install` again after moving either. `.\run.ps1 serve` still runs the server in a
+console with its log, and stops a server the shortcut started.
+
 **Library**, the first view, has a card for each book in the books folder. Each card has one status
 line and the actions for that status:
 
