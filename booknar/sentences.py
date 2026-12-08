@@ -6,7 +6,7 @@ MOST_BOOK_SENTENCES = 500_000
 MOST_BOOK_CHARACTERS = 20_000_000
 MOST_TITLE_CHARACTERS = 1000  # of a title, an author or a chapter title
 # Every control character (Cc) but tab, line feed and carriage return.
-CONTROLS = dict.fromkeys(c for c in (*range(0x20), *range(0x7F, 0xA0)) if chr(c) not in "\t\n\r")
+CONTROLS = dict.fromkeys((c for c in (*range(0x20), *range(0x7F, 0xA0)) if chr(c) not in "\t\n\r"), " ")
 
 ABBREVIATIONS = frozenset((
     "mr", "mrs", "ms", "messrs", "dr", "st", "jr", "sr", "prof", "rev", "hon", "gen", "col", "capt", "lt",
@@ -23,7 +23,7 @@ class TooLong(ValueError):
 
 
 def plain(text):
-    """`text` without the characters in `CONTROLS`."""
+    """`text` with each character in `CONTROLS` replaced by a space."""
     return text.translate(CONTROLS)
 
 

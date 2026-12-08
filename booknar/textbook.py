@@ -3,8 +3,8 @@
 Paragraphs are separated by blank lines. A block whose first line is a chapter heading starts a
 chapter, unless another heading follows it with no paragraph between: a run of headings is a contents
 list and starts none. A Project Gutenberg license header and footer are dropped, and the header's
-`Title:` and `Author:` lines are kept. `read` removes the characters in `sentences.CONTROLS`. A book
-that passes a limit of `sentences.Tally` raises `sentences.TooLong`.
+`Title:` and `Author:` lines are kept. `read` replaces each character in `sentences.CONTROLS` with a
+space. A book that passes a limit of `sentences.Tally` raises `sentences.TooLong`.
 """
 
 import itertools

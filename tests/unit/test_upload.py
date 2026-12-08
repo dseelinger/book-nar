@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 import urllib.parse
+import zipfile
 from unittest import mock
 
 from booknar import atomic, jobs, upload, web
@@ -94,8 +95,23 @@ class AddBook(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(self.root, "the-night-watch-2")), [])
 
     def test_a_body_above_the_limit_is_refused_before_it_is_read(self):
-        self.assertEqual(self.add(length=upload.MAX_BYTES + 1)[0], 413)
+        for name, query, most in (("watch.txt", {}, 16), ("pasted.txt", {"source": "pasted text"}, 16),
+                                  ("watch.epub", {}, 50)):
+            status, message = self.add(name=name, length=most * 1024 * 1024 + 1, **query)
+            self.assertEqual((status, message), (413, f"a book file may be at most {most} MB\n"), name)
         self.assertEqual(os.listdir(self.root), [])
+
+    def test_an_epub_over_the_text_limit_is_accepted(self):
+        size = 16 * 1024 * 1024 + 1
+
+        def padded(length):
+            return test_epub.make({
+                "OEBPS/content.opf": test_epub.package(test_epub.item("one", "one.xhtml"), '<itemref idref="one"/>'),
+                "OEBPS/one.xhtml": test_epub.page("<p>Word.</p>"), "OEBPS/picture": "x" * length}, zipfile.ZIP_STORED)
+
+        body = padded(size - len(padded(0)))
+        self.assertEqual(len(body), size)
+        self.assertEqual(self.add(body, name="watch.epub")[0], 201)
 
     def test_a_request_from_elsewhere_is_refused_and_writes_nothing(self):
         for status, change in ((403, {"host": "evil.example:8470"}), (403, {"origin": "http://evil.example"}),

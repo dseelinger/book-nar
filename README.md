@@ -146,7 +146,8 @@ by another process fails with a message naming that process, and the queue stops
 while the queue was running starts it again when it next starts.
 
 Books are added with **Add a book**. **Upload a file** takes a `.txt` or `.epub` file and **Paste
-text** takes pasted text, each of at most 50 MB, imported as `import` does. **Title** and **Author**
+text** takes pasted text, imported as `import` does. A `.txt` file or pasted text may be at most
+16 MB, an `.epub` file at most 50 MB. **Title** and **Author**
 may be left blank when the text names them. The book goes into a new folder in the books folder,
 named for its title (`the-night-watch`, then `the-night-watch-2`); an existing book is never
 replaced. The page then lists the chapters it found, front matter unchecked, and **Next: give it a

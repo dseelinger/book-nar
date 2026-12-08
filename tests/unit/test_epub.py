@@ -162,9 +162,15 @@ class Characters(unittest.TestCase):
 
     def test_raw_and_referenced_control_characters_start_no_heading_or_paragraph(self):
         read = epub.read(spine(["<p>One\x01two\x02three&#12;&#x81;&#1;.\tFour.</p>"]))[2]
-        self.assertEqual(read["chapters"], [{"title": "Chapter 1", "paragraphs": [["Onetwothree.", "Four."]]}])
+        self.assertEqual(read["chapters"], [{"title": "Chapter 1", "paragraphs": [["One two three .", "Four."]]}])
 
-    def test_control_characters_in_the_package_title_are_removed(self):
+    def test_words_with_only_a_control_character_between_them_stay_apart(self):
+        for control in ("\x0c", "\x0b", "\x85"):
+            with self.subTest(repr(control)):
+                read = epub.read(spine([f"<p>word{control}word</p>"]))[2]
+                self.assertEqual(read["chapters"][0]["paragraphs"], [["word word"]])
+
+    def test_control_characters_in_the_package_title_become_spaces(self):
         text = package(item("one", "one.xhtml"), '<itemref idref="one"/>').replace("Night", "Night\x85&#x9f;")
         self.assertEqual(epub.read(one_page({"OEBPS/content.opf": text}))[0], "The Night Watch")
 

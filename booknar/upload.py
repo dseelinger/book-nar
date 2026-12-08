@@ -14,10 +14,9 @@ import unicodedata
 
 from booknar import importer
 
-MAX_BYTES = 50 * 1024 * 1024
+MAX_BYTES = {".txt": 16 * 1024 * 1024, ".epub": 50 * 1024 * 1024}
 CHUNK = 1 << 20
 STAGING = ".booknar-upload-"
-EXTENSIONS = (".txt", ".epub")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DEVICES = {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(10))}
 SLUG_LENGTH = 60
@@ -43,6 +42,12 @@ def slug(title):
     return f"{words}-book" if words in DEVICES else words
 
 
+def most_bytes(name):
+    """The largest upload accepted for a file called `name`. A name `add` refuses gets the largest
+    limit of any type."""
+    return MAX_BYTES.get(_extension(_file_name(name)), max(MAX_BYTES.values()))
+
+
 def add(root, stream, length, name, *, title=None, author=None, source=None, folder=None):
     """Imports the `length` bytes of `stream`, a file called `name`, into a new folder directly
     inside `root`, and returns `(folder, book)`.
@@ -50,9 +55,9 @@ def add(root, stream, length, name, *, title=None, author=None, source=None, fol
     The folder is `folder`, or a slug of the book's title, with `-2`, `-3` added while it is taken.
     A refusal or failure raises ValueError or OSError and leaves nothing in `root`.
     """
-    name = _line(name.replace("\\", "/").rsplit("/", 1)[-1]) or ""
-    extension = os.path.splitext(name)[1].lower()
-    if extension not in EXTENSIONS:
+    name = _file_name(name)
+    extension = _extension(name)
+    if extension not in MAX_BYTES:
         raise UploadError("a book is added from a .txt or .epub file")
     folder = _line(folder)
     if folder and not folder_name(folder):
@@ -87,6 +92,15 @@ def _line(value):
     """`value` as one line without control characters, or None when nothing is left."""
     kept = "".join(c for c in " ".join((value or "").split()) if unicodedata.category(c) not in ("Cc", "Cs"))
     return kept or None
+
+
+def _file_name(name):
+    """The last part of the path the sender gave, as one line."""
+    return _line(name.replace("\\", "/").rsplit("/", 1)[-1]) or ""
+
+
+def _extension(name):
+    return os.path.splitext(name)[1].lower()
 
 
 def _receive(stream, length, path):

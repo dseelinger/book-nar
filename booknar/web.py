@@ -6,8 +6,8 @@ must name the same host and port as `Host`. When listening on a loopback address
 name, which blocks DNS rebinding.
 
 `POST /api/books?name=<file name>&title=&author=&source=&folder=` is the exception to the JSON rule:
-its body is a `.txt` or `.epub` file sent as `application/octet-stream`, of at most `upload.MAX_BYTES`,
-which `upload.add` imports into a new folder in the books folder. Only `name` is required.
+its body is a `.txt` or `.epub` file sent as `application/octet-stream`, of at most `upload.most_bytes`
+for its name, which `upload.add` imports into a new folder in the books folder. Only `name` is required.
 
 One server at a time serves a books folder: it holds the lock file `<books>/serving.lock` (see
 `narration.locked`) from before it reads the queue until after its runner has closed. It binds its
@@ -193,12 +193,14 @@ class Api:
             return text(411, "send Content-Length")
         if not (length.isascii() and length.isdigit() and len(length) < 20):
             return text(400, "bad Content-Length")
-        if int(length) > upload.MAX_BYTES:
-            return text(413, f"a book file may be at most {upload.MAX_BYTES // (1024 * 1024)} MB")
+        name = query.get("name", [""])[0]
+        most = upload.most_bytes(name)
+        if int(length) > most:
+            return text(413, f"a book file may be at most {most // (1024 * 1024)} MB")
         given = {key: query.get(key, [None])[0] for key in ("title", "author", "source", "folder")}
         try:
             folder, b = upload.add(self.queue.root, io.BytesIO(body) if isinstance(body, bytes) else body,
-                                   int(length), query.get("name", [""])[0], **given)
+                                   int(length), name, **given)
         except (ValueError, OSError) as e:
             return text(400, str(e))
         chapters = [{"number": n, "id": c["id"], "title": c["title"], "front_matter": c["front_matter"],

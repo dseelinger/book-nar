@@ -220,10 +220,20 @@ class Characters(unittest.TestCase):
                 with self.assertRaisesRegex(book.BookError, f"{what} more than 20 characters"):
                     parse(text, **options)
 
-    def test_control_characters_are_removed_and_tabs_and_line_ends_read_as_before(self):
+    def test_control_characters_become_spaces_and_tabs_and_line_ends_read_as_before(self):
         title, _, data = read("Title: A\x03B\n\n*** START OF X ***\n\nOne\ttwo\x01\x7f\x85\r\nthree.\rFour.\n")
-        self.assertEqual(title, "AB")
+        self.assertEqual(title, "A B")
         self.assertEqual(data["chapters"][0]["paragraphs"], [["One two three.", "Four."]])
+
+    def test_words_with_only_a_control_character_between_them_stay_apart(self):
+        for control in ("\x0c", "\x0b", "\x85"):
+            with self.subTest(repr(control)):
+                data = read(f"word{control}word\n")[2]
+                self.assertEqual(data["chapters"][0]["paragraphs"], [["word word"]])
+
+    def test_a_line_holding_only_a_form_feed_separates_two_paragraphs(self):
+        data = read("One.\n\x0c\nTwo.\n")[2]
+        self.assertEqual(data["chapters"][0]["paragraphs"], [["One."], ["Two."]])
 
     def test_a_refused_import_leaves_no_book_json(self):
         with tempfile.TemporaryDirectory() as folder:

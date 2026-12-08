@@ -8,16 +8,16 @@
 
 ## Unreleased
 
-- Added: Add a book on the `serve` page takes a `.txt` or `.epub` file, or pasted text, of at most
-  50 MB and imports it into a new folder named for its title. It lists the chapters found, front
-  matter unchecked, and opens Voice on the book. Narrate the rest queues the checked chapters the
-  first time. The form that queues a book you already have is under it.
+- Added: Add a book on the `serve` page takes a `.txt` file or pasted text of at most 16 MB, or an
+  `.epub` file of at most 50 MB, and imports it into a new folder named for its title. It lists
+  the chapters found, front matter unchecked, and opens Voice on the book. Narrate the rest queues
+  the checked chapters the first time. The form that queues a book you already have is under it.
 - Added: `import` reads a `.txt` or `.epub` book, taking the title and author from the file when it
   names them. An EPUB is refused when it has more than 128 MB of markup or 1,000 chapters, or is
   compressed by a method EPUB does not allow. Either kind of book is refused when a chapter has more
   than 999 paragraphs, a paragraph more than 999 sentences or the book more than 500,000, and an EPUB
   also when one of its XML files is over 2 MB, declares an entity or an attribute list, or has a
-  namespace name over 256 characters. Control characters other than tab and line breaks are removed,
+  namespace name over 256 characters. Control characters other than tab and line breaks become spaces,
   and a book is refused when it has more than 20,000,000 characters or a title, author or chapter
   title of more than 1,000.
 - Changed: `import` refuses a folder that already has a `book.json`. With `--replace` it imports over

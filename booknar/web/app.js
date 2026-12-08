@@ -427,7 +427,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 // Add a book: upload a file or pasted text, then choose its chapters.
 
-const MAX_UPLOAD = 50 * 1024 * 1024;
+const MAX_UPLOAD = { txt: 16, epub: 50 }; // MB
 const PICKS = "booknar.chapters";
 const upload = { paste: false, found: null };
 
@@ -487,12 +487,14 @@ async function addBook() {
     return;
   }
   const body = upload.paste ? new Blob([text]) : file;
-  if (body.size > MAX_UPLOAD) {
-    uploadMessage("A book may be at most 50 MB.");
+  const name = upload.paste ? "pasted.txt" : file.name;
+  const most = MAX_UPLOAD[name.split(".").pop().toLowerCase()];
+  if (body.size > most * 1024 * 1024) {
+    uploadMessage(`A book may be at most ${most} MB.`);
     return;
   }
   const query = new URLSearchParams({
-    name: upload.paste ? "pasted.txt" : file.name,
+    name,
     title: $("upload-title").value.trim(),
     author: $("upload-author").value.trim(),
   });
