@@ -137,9 +137,10 @@ the GPU is released. **Resume** runs the jobs in order, each as `narrate` would,
 encoding included, and removes each one when it finishes.
 
 **Details**, collapsed under the library, shows the job's book and chapter, sentences done in the chapter
-and in the job, the speed, the finish time, which guarded programs are running and since when (such as
-"EliteDangerous64.exe running since 21:04"), the card's free memory and the last lines of the log. The
-figures are the worker's own, as in `narrate`'s progress line. **Stop now**, also there, kills the
+and in the job, the speed, the finish time, the batch size the worker is using, which guarded
+programs are running and since when (such as "EliteDangerous64.exe running since 21:04"), the card's
+free memory and the last lines of the log. The figures are the worker's own, as in `narrate`'s
+progress line. **Stop now**, also there, kills the
 worker, losing at most the batch in progress. After **Pause narration** or **Stop now** the job stays
 first in the queue, and **Resume** carries on from where it stopped. A job whose book is being narrated
 by another process fails with a message naming that process, and the queue stops. A server stopped
@@ -153,7 +154,8 @@ named for its title (`the-night-watch`, then `the-night-watch-2`); an existing b
 replaced. The page then lists the chapters it found, front matter unchecked, and **Next: give it a
 voice** opens **Voice** on the book. The checked chapters are what **Narrate the rest** queues the
 first time, in the same browser. Under **Queue chapters of a book you have**, a book is queued by its
-folder, with chapters (as `--chapters` takes them) and a batch size from 1 to 8.
+folder and chapters (as `--chapters` takes them). The page asks for no batch size: before each worker
+start it picks the largest batch that fits in the card's free memory.
 
 **Voice**, opened by **Choose a voice** on the card of a book without a narrator, by **Change voice**
 on the card of a book with one, or after **Add a book**, designs the book's narrator with the

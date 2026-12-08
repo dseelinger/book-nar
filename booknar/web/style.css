@@ -228,7 +228,6 @@ input {
 .found-chapters label.front { color: var(--muted); }
 #add-book { width: 14rem; }
 #add-chapters { width: 12rem; }
-#add-batch { width: 5rem; }
 
 .muted { color: var(--muted); font-size: 0.85rem; }
 details { margin-top: 1rem; }

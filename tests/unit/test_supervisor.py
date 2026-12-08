@@ -155,6 +155,37 @@ class Supervisor(unittest.TestCase):
         self.processes = [FakeProcess([], 0)]
         self.assertEqual(self.supervise(batch=8, min_free_mb=7000), 0)
 
+    def automatic(self):
+        """Runs `supervise` with an automatic batch and returns the batch size of each worker start."""
+        self.tasklist = self.tasklist or [ELITE_DOWN]
+        sizes = []
+        self.code = supervisor.supervise(
+            lambda size: sizes.append(size) or COMMAND, batch=None, elite_running=self.elite_running,
+            gpu_memory=lambda: gpu.memory(run=ran(self.smi)), start=self.start, sleep=self.sleeps.append,
+            out=self.out, err=self.err)
+        return sizes
+
+    def test_an_automatic_batch_is_the_largest_that_fits_in_free_memory(self):
+        for free, size in ((12000, 8), (8000, 4)):
+            with self.subTest(free=free):
+                self.smi = smi(16000, 16000 - free)
+                self.started = []
+                self.processes = [FakeProcess([batch_line(1)], 0)]
+                self.assertEqual((self.automatic(), self.code), ([size], 0))
+
+    def test_an_automatic_batch_that_does_not_fit_is_refused_with_the_free_and_needed_memory(self):
+        self.smi = smi(16000, 10000)
+        self.assertEqual((self.automatic(), self.code), ([], 1))
+        self.assertIn("6,000 MB free on the GPU; batch 2 needs 6,500 MB; no batch fits", self.err.getvalue())
+
+    def test_an_automatic_batch_is_chosen_again_after_a_wait_for_a_guarded_program(self):
+        self.smi = smi(16000, 4000)
+        self.tasklist = [ELITE_DOWN, ELITE_UP, ELITE_UP, ELITE_DOWN]
+        first = FakeProcess([batch_line(1)], 3, on_line=lambda i: setattr(self, "smi", smi(16000, 6500)))
+        self.processes = [first, FakeProcess([batch_line(2)], 0)]
+        self.assertEqual((self.automatic(), self.code), ([8, 6], 0))
+        self.assertEqual(self.sleeps, [30])
+
     def test_a_batch_between_listed_sizes_needs_the_next_listed_figure(self):
         self.assertEqual([gpu.required_mb(b) for b in (1, 2, 3, 5, 7, 8, 9)],
                          [6500, 6500, 7800, 9200, 10500, 10500, None])

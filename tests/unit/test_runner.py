@@ -179,6 +179,31 @@ class Runner(unittest.TestCase):
         self.assertEqual(command[command.index("--model") + 1], CONFIG["base_model"])
         self.assertEqual(command[command.index("--guarded") + 1], '["a.exe"]')
 
+    def test_a_job_with_a_batch_size_keeps_it_when_a_larger_one_fits(self):
+        self.queue.add("typee", batch=3)
+        self.workers = [Worker(hold=True)]
+        r = runner.Runner(self.queue, config=config(), start=self.start, elite_running=lambda: [],
+                          gpu_memory=lambda: (16000, 4000), finisher=lambda *a, **kw: (lambda chapter: True),
+                          echo=None)
+        self.addCleanup(r.close, 5)
+        r.run()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        [command] = self.commands
+        self.assertEqual(command[command.index("--batch") + 1], "3")
+        self.assertEqual(r.status()["batch_size"], 3)
+        r.stop()
+
+    def test_status_shows_the_batch_size_chosen_for_an_automatic_job(self):
+        self.queue.add("typee")
+        self.workers = [Worker(hold=True)]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        self.assertEqual(r.status()["batch_size"], 8)
+        self.assertIn("using batch 8: 13,900 MB free on the GPU", r.status()["log"])
+        r.stop()
+
     def test_a_design_job_without_a_design_model_setting_fails_naming_the_file_and_the_key(self):
         self.queue.add_design("typee", "A low voice.", "A line of words.", "English", 1)
         self.queue.add("moby-dick")
@@ -310,9 +335,10 @@ class Runner(unittest.TestCase):
 
 
 class Narrating(Worker):
-    """A fake worker process that narrates `book_dir` as `booknar.worker` does, with `eng`."""
+    """A fake worker process that narrates `book_dir` as `booknar.worker` does, with `eng`. A `batch`
+    of None must be set before `lines` is read."""
 
-    def __init__(self, book_dir, eng, batch):
+    def __init__(self, book_dir, eng, batch=None):
         super().__init__()
         self.book_dir, self.engine, self.batch = book_dir, eng, batch
         self.pause_asked = threading.Event()
@@ -393,7 +419,8 @@ class DesignGoesFirst(unittest.TestCase):
         self.assertNotIn(False, flags)
         self.assertEqual(self.queued(), [(jobs.NARRATE, "typee")])
 
-    def test_no_sentence_is_narrated_twice_across_the_pause_for_a_design_job(self):
+    def typee_with_a_voice(self):
+        """Gives typee 9 sentences and a narrator. Returns its folder and the sentences."""
         folder = os.path.join(self.root, "typee")
         text = {"frontMatter": True, "chapters": [FRONT, chapter(1, "One", [3, 2]), chapter(2, "Two", [4])]}
         b = book.from_chapters_json(text, title="Typee", author="A", source="S", source_sha256="0" * 64)
@@ -402,6 +429,10 @@ class DesignGoesFirst(unittest.TestCase):
         with open(wav, "wb") as f:
             f.write(b"RIFF\x04\x00\x00\x00WAVE")
         narrator.import_voice(folder, wav, ref_text="The words.", description="d", seed=7, model="m")
+        return folder, [s for c in b["chapters"][1:] for p in c["paragraphs"] for s in p["sentences"]]
+
+    def test_no_sentence_is_narrated_twice_across_the_pause_for_a_design_job(self):
+        folder, sentences = self.typee_with_a_voice()
         eng = Held()
         self.workers = [Narrating(folder, eng, 2), Worker(batches=0), Narrating(folder, eng, 2)]
         self.queue.add("typee", batch=2)
@@ -414,10 +445,38 @@ class DesignGoesFirst(unittest.TestCase):
         wait_for(lambda: not self.queue.jobs())
         self.assertEqual(self.modules(), ["worker", "design_worker", "worker"])
         self.assertEqual((before, self.workers[0].code, self.workers[2].code), (0, supervisor.PAUSED, 0))
-        sentences = [s for c in b["chapters"][1:] for p in c["paragraphs"] for s in p["sentences"]]
         made = [t for texts, _ in eng.calls for t in texts]
         self.assertEqual(sorted(made), sorted(s["text"] for s in sentences))
         self.assertEqual(len(made), 9)
+
+    def test_narration_resumed_with_less_memory_takes_a_smaller_batch_and_repeats_no_sentence(self):
+        folder, sentences = self.typee_with_a_voice()
+        eng = Held()
+        self.workers = [Narrating(folder, eng), Worker(batches=0), Narrating(folder, eng)]
+        self.queue.add("typee")
+        free = [12000]
+
+        def start(command):
+            process = self.start(command)
+            if "--batch" in command:
+                process.batch = int(command[command.index("--batch") + 1])
+            return process
+
+        r = runner.Runner(self.queue, config=config(), start=start, elite_running=lambda: [],
+                          gpu_memory=lambda: (16000, 16000 - free[0]),
+                          finisher=lambda *a, **kw: (lambda chapter: True), echo=None)
+        self.addCleanup(r.close, 5)
+        r.run()
+        r.start()
+        self.assertTrue(eng.generating.wait(5))
+        free[0] = 8000
+        self.design(r)
+        eng.release.set()
+        wait_for(lambda: not self.queue.jobs())
+        self.assertEqual(self.modules(), ["worker", "design_worker", "worker"])
+        self.assertEqual([self.workers[0].batch, self.workers[2].batch], [8, 4])
+        made = [t for texts, _ in eng.calls for t in texts]
+        self.assertEqual(sorted(made), sorted(s["text"] for s in sentences))
 
     def test_a_design_job_on_a_stopped_queue_runs_and_the_runner_stops_at_the_narration_job(self):
         self.queue.add("typee")

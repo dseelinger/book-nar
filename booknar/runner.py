@@ -5,7 +5,8 @@ design job runs the design worker, with the same guard and free-memory checks. T
 guarded programs come from the settings; a job that needs a setting that is missing fails. Pause
 lets the worker finish its batch, then the worker exits; Stop now kills it, losing at most that
 batch. Either keeps the job in the queue and stops the queue. A failed job also stops the queue.
-Whether the queue is started is kept in the queue file, so a restarted server carries on.
+Whether the queue is started is kept in the queue file, so a restarted server carries on. A
+narration job whose batch is None gets the largest batch that fits at each worker start.
 
 A design job added through `Runner.add_design` runs at once. A running narration job is paused as
 Pause does it, but the queue stays started and the job runs again after the design jobs. On a
@@ -75,7 +76,7 @@ def describe(job):
     if jobs.kind(job) == jobs.DESIGN:
         seeds = job["seeds"]
         return f"{head}, design {len(seeds)} {job['language']} voices, seeds {seeds[0]}-{seeds[-1]}"
-    return f"{head}, chapters {job['chapters'] or 'all'}, batch {job['batch']}"
+    return f"{head}, chapters {job['chapters'] or 'all'}, batch {job['batch'] or 'automatic'}"
 
 
 class Runner:
@@ -109,6 +110,7 @@ class Runner:
         self._plan = None
         self._batch = None
         self._batch_text = None
+        self._batch_size = None  # the `--batch` of the job's latest worker
         self._guarded = None  # program name to when it was first seen running; None before a reading
         self._probe_lock = threading.Lock()
         self._probed_at = None
@@ -204,7 +206,7 @@ class Runner:
                     self._state = "idle"
                     continue
                 self._job, self._shown, self._halt, self._process = job["id"], job, None, None
-                self._plan = self._batch = self._batch_text = None
+                self._plan = self._batch = self._batch_text = self._batch_size = None
                 self._state = "running"
                 self._wake.clear()
             self.log.write(describe(job) + "\n")
@@ -253,8 +255,13 @@ class Runner:
                                    halt=self._halted, on_message=self._message, unit="candidates",
                                    verb="designed")
         model = self.model or config.base_model
-        command = supervisor.worker_command(folder, batch=job["batch"], chapters=job["chapters"], model=model,
-                                            python=config.python, guarded=config.guarded_programs)
+
+        def command(batch):
+            with self._lock:
+                self._batch_size = batch
+            return supervisor.worker_command(folder, batch=batch, chapters=job["chapters"], model=model,
+                                             python=config.python, guarded=config.guarded_programs)
+
         finish = self._finisher(folder, job["chapters"], cli.model_name(model), out=self.log, err=self.log,
                                 ffmpeg=config.ffmpeg)
         return self._supervise(command, batch=job["batch"], elite_running=self._check_elite,
@@ -290,6 +297,8 @@ class Runner:
             self._note_guarded(found)
             if self._job is not None and self._halt is None:
                 self._state = "waiting" if found else "running"
+                if found:
+                    self._batch_size = None
         return found
 
     def _note_guarded(self, found):
@@ -352,6 +361,7 @@ class Runner:
                 "job": self._shown,
                 "plan": self._plan,
                 "progress": progress,
+                "batch_size": self._batch_size,
                 "guarded": None if self._guarded is None else
                 [{"program": name, "since": clock_text(t)} for name, t in self._guarded.items()],
                 "gpu": self._gpu,

@@ -1,7 +1,8 @@
 """`narrate`: runs the narration worker as a child process under the settings' Python and watches it.
 
 Before each start it refuses a book another process is narrating, waits out the guarded programs (or
-stops, with `on_elite="stop"`) and checks that the card has the free memory the batch size needs.
+stops, with `on_elite="stop"`) and checks that the card has the free memory the batch size needs. An
+automatic batch size is chosen from the free memory at that check.
 When the worker exits 3 because a guarded program started, the model's GPU memory is released with
 the process and a new worker is started once none is running.
 `finish` is called with a chapter ID when the worker reports that chapter's last sentence done, and
@@ -180,6 +181,10 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
     `elite_running()` returns the guarded programs that are running (see `guard.running`); any true
     value counts as running.
 
+    `batch` None is automatic: before each start it is the largest listed batch that fits in the
+    card's free memory, and `min_free_mb` is not read. `command` is the worker's command, or a
+    function of that start's batch size that returns it; an automatic batch needs the function.
+
     `held()` returns why the book is being narrated elsewhere, or None. It is checked before each
     start, ahead of the guard and memory; a message refuses the start with 1.
 
@@ -194,7 +199,7 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
     sleep = sleep or time.sleep
     out = out or sys.stdout
     err = err or sys.stderr
-    if batch < 1:
+    if batch is not None and batch < 1:
         print("booknar: --batch must be at least 1", file=err)
         return 1
     made = 0
@@ -238,11 +243,21 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
                 return stopped()
             if refused():
                 return 1
-        refusal = memory_refusal(batch, min_free_mb, gpu_memory, need_for)
+        size, refusal = batch, None
+        if batch is None:
+            total, used = gpu_memory()
+            size = gpu.largest_batch(total - used)
+            if size is None:
+                refusal = memory_refusal(min(gpu.REQUIRED_FREE_MB), None, lambda: (total, used))
+            else:
+                print(f"using batch {size}: {total - used:,} MB free on the GPU", file=out, flush=True)
+        else:
+            refusal = memory_refusal(batch, min_free_mb, gpu_memory, need_for)
         if refusal:
             print(f"booknar: {refusal}", file=err)
             return 1
-        code, tail, worker_made = run_worker(start(command), out, on_chapter, on_message)
+        process = start(command(size) if callable(command) else command)
+        code, tail, worker_made = run_worker(process, out, on_chapter, on_message)
         made += worker_made
         on_chapter(None)
         if code == 0:

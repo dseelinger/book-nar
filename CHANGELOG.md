@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Changed: the `serve` page no longer asks for a batch size. Before each worker start, including
+  each one after a pause, a job takes the largest batch that fits in the card's free memory, up to
+  8, and Details shows it. Jobs already queued with a batch size keep it.
 - Changed: Voice on the `serve` page asks for a mood and a voice's narrator, pitch, pace and accent
   with buttons, which write the description. The samples read a sentence taken from the book, three
   at a time and in English, and **Narrate with sample N** makes the kept one the narrator, queues the

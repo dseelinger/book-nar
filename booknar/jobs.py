@@ -2,7 +2,8 @@
 A new design job goes ahead of the narration jobs.
 
 A narration job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the book's folder
-relative to the books folder, with `/` separators, and `chapters` a `--chapters` value or None. A
+relative to the books folder, with `/` separators, `chapters` a `--chapters` value or None, and
+`batch` a batch size, or None for one chosen from the card's free memory at each worker start. A
 design job is `{"id", "kind": "design", "book", "title", "description", "ref_text", "language",
 "seeds"}`. A job without `kind` is a narration job. Every change is written through a temporary file
 and a rename.
@@ -104,11 +105,12 @@ class Queue:
         except ValueError:  # another drive
             return False
 
-    def add(self, folder, chapters=None, batch=8):
+    def add(self, folder, chapters=None, batch=None):
         """Appends a job and returns it. Raises QueueError when the book, chapters or batch is refused."""
         if not isinstance(folder, str) or not folder.strip():
             raise QueueError("give the book's folder")
-        if isinstance(batch, bool) or not isinstance(batch, int) or not 1 <= batch <= MAX_BATCH:
+        if batch is not None and (isinstance(batch, bool) or not isinstance(batch, int)
+                                  or not 1 <= batch <= MAX_BATCH):
             raise QueueError(f"the batch size must be 1 to {MAX_BATCH}")
         if chapters is not None and not isinstance(chapters, str):
             raise QueueError("chapters must be text such as 19, 19,21 or 1-5")

@@ -35,7 +35,7 @@ class Queue(unittest.TestCase):
         again = jobs.Queue(self.root)
         self.assertEqual(again.jobs(), [
             {"id": 1, "book": "moby-dick", "title": "Moby-Dick", "chapters": "1-2", "batch": 4},
-            {"id": 2, "book": "typee", "title": "Typee", "chapters": None, "batch": 8}])
+            {"id": 2, "book": "typee", "title": "Typee", "chapters": None, "batch": None}])
         self.assertTrue(again.running)
         self.assertEqual(again.add("typee")["id"], 3)
 
@@ -80,6 +80,20 @@ class Queue(unittest.TestCase):
             for folder in (r"\\attacker\share\book", "//attacker/share/book"):
                 with self.subTest(folder=folder), self.assertRaises(jobs.QueueError):
                     self.q.add(folder)
+
+    def test_a_job_added_without_a_batch_size_is_saved_as_automatic(self):
+        self.q.add("moby-dick")
+        with open(self.q.path, encoding="utf-8") as f:
+            [job] = json.load(f)["jobs"]
+        self.assertIsNone(job["batch"])
+
+    def test_a_queue_file_with_batch_sizes_loads_them_unchanged(self):
+        saved = [{"id": 1, "book": "moby-dick", "title": "Moby-Dick", "chapters": None, "batch": 8},
+                 {"id": 2, "book": "typee", "title": "Typee", "chapters": "1", "batch": 1}]
+        with open(self.q.path, "w", encoding="utf-8") as f:
+            json.dump({"format": jobs.FORMAT, "version": jobs.VERSION, "running": False, "next_id": 3,
+                       "jobs": saved}, f)
+        self.assertEqual(jobs.Queue(self.root).jobs(), saved)
 
     def test_bad_chapters_or_batch_sizes_are_refused_and_nothing_is_saved(self):
         for chapters, batch in (("7", 8), ("x", 8), ("1", 0), ("1", 9), ("1", "8"), ("1", True), (19, 8)):

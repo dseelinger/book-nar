@@ -83,6 +83,7 @@ function showStatus(s) {
   $("realtime").textContent = p ? `${p.x_realtime_text}×` : "–";
   $("wps").textContent = p ? p.words_per_second_text : "–";
   $("eta").textContent = p && p.eta_text ? p.eta_text : "–";
+  $("batch-size").textContent = s.batch_size || "–";
   const g = s.gpu;
   $("gpu").textContent = !g ? "–" : g.error ? "unknown" : `${number(g.free_mb)} MB`;
   $("gpu").title = g && g.error ? g.error : g ? `${number(g.used_mb)} of ${number(g.total_mb)} MB in use` : "";
@@ -409,7 +410,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const job = {
       book: $("add-book").value.trim(),
       chapters: $("add-chapters").value.trim() || null,
-      batch: Number($("add-batch").value),
     };
     change(async () => {
       await api("POST", "/api/queue", job);

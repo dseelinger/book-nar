@@ -67,6 +67,7 @@
         <div><dt>Real time</dt><dd id="realtime"></dd></div>
         <div><dt>Words/s</dt><dd id="wps"></dd></div>
         <div><dt>Finish</dt><dd id="eta"></dd></div>
+        <div><dt>Batch size</dt><dd id="batch-size"></dd></div>
         <div><dt>Free GPU memory</dt><dd id="gpu"></dd></div>
       </dl>
       <p id="line" class="console"></p>
@@ -123,9 +124,6 @@
         </label>
         <label>Chapters
           <input id="add-chapters" name="chapters" placeholder="all but front matter" autocomplete="off">
-        </label>
-        <label>Batch
-          <input id="add-batch" name="batch" type="number" min="1" max="8" value="8" required>
         </label>
         <button type="submit">Add to queue</button>
       </form>

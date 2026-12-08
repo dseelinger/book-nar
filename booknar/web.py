@@ -322,7 +322,7 @@ class Api:
             self.runner.stop()
             return js(200, self.runner.status())
         if method == "POST" and path == "/api/queue":
-            job = self.queue.add(data.get("book"), data.get("chapters"), data.get("batch", 8))
+            job = self.queue.add(data.get("book"), data.get("chapters"), data.get("batch"))
             return js(201, job)
         if method == "POST" and path == "/api/flag":
             return self.flag(data.get("book"), data.get("sentence"))
