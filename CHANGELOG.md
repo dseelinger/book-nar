@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Added: the Library shows the books folder, and Change sets another one for the next start. It is
+  written to `settings.json` as `books`, and a missing folder is created. Books in the old folder are
+  not moved.
 - Changed: the Listen view opens on the book chosen in the Library, or with Now playing on the last
   book played, and has no book selector. A partly narrated book that is not queued now has Listen on
   its Library card. The view's chapter list shows every chapter except front matter,

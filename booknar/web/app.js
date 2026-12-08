@@ -87,6 +87,37 @@ function showStatus(s) {
   if (atEnd) log.scrollTop = log.scrollHeight;
 
   $("stop").disabled = !active || s.state === "stopping";
+  showFolder(s);
+}
+
+// The books folder in use, and what the page says when another is saved for the next start.
+function showFolder(s) {
+  const folder = s.books_folder;
+  const saved = s.saved_books_folder;
+  $("folder").hidden = !folder;
+  library.savedFolder = saved || folder;
+  setText($("folder-path"), folder || "");
+  const pending = !!saved && saved !== folder;
+  setText($("folder-restart"), pending ? `book-nar uses ${saved} after it restarts. The books in ${folder} stay `
+    + "there; to keep using them, move them while book-nar is stopped." : "");
+  $("folder-restart").hidden = !pending;
+}
+
+function setupFolder() {
+  const close = () => { $("folder-form").hidden = true; };
+  $("folder-change").onclick = () => {
+    $("folder-form").hidden = false;
+    $("folder-input").value = library.savedFolder || "";
+    $("folder-input").select();
+  };
+  $("folder-cancel").onclick = close;
+  $("folder-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    change(async () => {
+      await api("POST", "/api/books-folder", { folder: $("folder-input").value });
+      close();
+    });
+  });
 }
 
 // Library: the narration card and one card per book.
@@ -375,6 +406,7 @@ document.addEventListener("DOMContentLoaded", () => {
       showView("library");
     });
   });
+  setupFolder();
   setupListen();
   setupVoice();
   const hash = location.hash.slice(1);

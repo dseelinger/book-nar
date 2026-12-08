@@ -12,7 +12,7 @@ The machine's paths are in `settings.json` in the repository root, which git ign
 | `base_model` | The Qwen3-TTS 1.7B Base model folder | required to narrate |
 | `design_model` | The Qwen3-TTS 1.7B VoiceDesign model folder | required to design a voice |
 | `hf_home` | `HF_HOME` for the worker | `.hf-home` |
-| `books` | The books folder `serve` uses | `books` |
+| `books` | The books folder `serve` uses; the page can change it | `books` |
 | `ffmpeg` | ffmpeg, with libopus | `ffmpeg`, on PATH |
 | `guarded_programs` | Programs that must not share the GPU with Qwen | `["EliteDangerous64.exe"]` |
 
@@ -112,7 +112,14 @@ chapter; the other chapters then wait to be recorded.
 
 Front matter is not counted. Books in the queue come first, in the order they run, with **Move up**,
 **Move down** and, unless the book is being narrated, **Remove from queue**. The queue is kept in
-`books/queue.json`.
+`queue.json` in the books folder.
+
+The books folder is the `books` setting. The Library shows the folder in use, and **Change** sets
+another for the next start: type its full path. The folder is created if needed and written to the
+settings file `serve` was started with, keeping the other settings. It is refused while a job is
+running or the queue is started, and for a folder another server is serving. With `--host` on a
+non-loopback address a network path (`\\server\share`) is refused too. Books are not moved: to keep
+using them, move them while book-nar is stopped.
 
 While the queue holds a job, a card above the library names the book, the chapter being recorded,
 how many chapters are ready, the sentences narrated so far and the finish time. It reads "Being
@@ -131,8 +138,8 @@ first in the queue, and **Resume** carries on from where it stopped. A job whose
 by another process fails with a message naming that process, and the queue stops. A server stopped
 while the queue was running starts it again when it next starts.
 
-**Add a book** queues an imported book by its folder inside `books/`, with chapters (as `--chapters`
-takes them) and a batch size from 1 to 8.
+**Add a book** queues an imported book by its folder inside the books folder, with chapters (as
+`--chapters` takes them) and a batch size from 1 to 8.
 
 **Voice**, opened by **Choose a voice** on the card of a book without a narrator, or **Change voice**
 on the card of a book with one, designs a narrator with the Qwen3-TTS 1.7B VoiceDesign model; its

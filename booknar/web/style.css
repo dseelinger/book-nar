@@ -143,6 +143,9 @@ progress { width: 100%; height: 0.6rem; accent-color: var(--accent); }
 
 .library-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
 .library-head p { margin: 0; }
+.folder p { margin: 0.25rem 0; overflow-wrap: anywhere; }
+.folder .link-button { margin-left: 0.5rem; }
+.folder form label { flex: 1 1 18rem; max-width: 36rem; }
 .books {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));

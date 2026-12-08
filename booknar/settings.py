@@ -4,12 +4,13 @@ The default file is `settings.json` in the repository root; `settings.example.js
 A relative path is relative to the file's folder; a program named without a folder (`ffmpeg`) is
 looked up on PATH. A missing file has no keys: a key with a default takes it, and a required key
 raises `SettingsError` naming the file and the key. The file is read once, on first use; a missing
-file is looked for again on each use.
+file is looked for again on each use. `stored` and `save` read the file as it is now.
 """
 
 import json
 import os
 
+from booknar import atomic
 from booknar.guard import ELITE
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -72,6 +73,17 @@ class Settings:
         if not isinstance(value, str) or not value.strip():
             raise SettingsError(f"{self.path}: \"{key}\" must be a path")
         return self.resolve(key, value)
+
+    def stored(self, key):
+        """`get` from the file as it is now."""
+        return Settings(self.path).get(key)
+
+    def save(self, key, value):
+        """Sets `key` in the file, keeping every other key and its value, and creates a missing file.
+        Raises `SettingsError`, writing nothing, for a file that is not a JSON object."""
+        data = dict(Settings(self.path)._read(key))
+        data[key] = value
+        atomic.write_json(os.path.realpath(self.path), data)
 
     def resolve(self, key, value):
         if key in PROGRAMS and not os.path.dirname(value):

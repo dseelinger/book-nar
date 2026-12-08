@@ -42,6 +42,18 @@
       <h2>Your library</h2>
       <p class="muted">Books are narrated one at a time, in this order.</p>
     </div>
+    <div id="folder" class="folder" hidden>
+      <p class="muted">Books folder: <code id="folder-path"></code>
+        <button type="button" id="folder-change" class="link-button">Change</button></p>
+      <form id="folder-form" hidden>
+        <label>Full path of the new books folder
+          <input id="folder-input" required autocomplete="off" spellcheck="false">
+        </label>
+        <button type="submit">Save</button>
+        <button type="button" id="folder-cancel">Cancel</button>
+      </form>
+      <p id="folder-restart" role="status" hidden></p>
+    </div>
     <div id="books-grid" class="books"></div>
 
     <details class="details">

@@ -1,11 +1,13 @@
 """Runs `run.ps1 serve` twice on a temporary books folder; loads no model. Needs the repository's
 `settings.json`."""
 
+import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.request
 
 from tests.integration.test_serve_socket import REPO, free_port
 
@@ -41,6 +43,23 @@ class Restart(unittest.TestCase):
         self.assertNotIn("stopping", self.started(first, port))
         second = self.serve(port)
         self.assertIn("stopping the server already running", self.started(second, port))
+        first.wait(30)
+        self.assertIsNone(second.poll())
+
+    def test_a_run_after_the_page_changed_the_books_folder_replaces_the_server(self):
+        port = free_port()
+        first = self.serve(port)
+        self.started(first, port)
+        shelf = os.path.join(os.path.dirname(self.settings), "shelf")
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/api/books-folder",
+                                         data=json.dumps({"folder": shelf}).encode(),
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            self.assertEqual(reply.status, 200)
+        second = self.serve(port)
+        printed = self.started(second, port)
+        self.assertIn("stopping the server already running", printed)
+        self.assertIn(os.path.join("shelf", "queue.json"), printed)
         first.wait(30)
         self.assertIsNone(second.poll())
 

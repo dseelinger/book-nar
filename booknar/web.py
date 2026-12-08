@@ -17,6 +17,9 @@ two encodings of one file.
 A book's voice candidates are served as WAV under `/api/voice/<book>/candidates/`, and its narrator
 clip as `/api/voice/<book>/narrator.wav`. Choosing a candidate that would make done sentences be
 generated again needs `confirm` set to their number; it is refused while the book is being narrated.
+
+`POST /api/books-folder` writes the `books` setting for the next start; the running server keeps its
+folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 """
 
 import http.server
@@ -29,6 +32,7 @@ import sys
 import urllib.parse
 
 from booknar import design, jobs, library, listen, narration, narrator, runner
+from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -60,6 +64,11 @@ def host_name(value):
     if value.startswith("["):
         return value[:value.find("]") + 1]
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
+def fully_qualified(path):
+    """Whether `path` names the same place whatever the current folder and drive are."""
+    return os.path.isabs(path) and (os.name != "nt" or bool(os.path.splitdrive(path)[0]))
 
 
 def static_files(folder=WEB):
@@ -112,7 +121,10 @@ class Api:
     """Answers requests: `handle(method, target, headers, body)` returns
     `(status, content type, bytes, extra headers)`."""
 
-    def __init__(self, run, *, loopback=True, files=None):
+    def __init__(self, run, *, loopback=True, files=None, config=None):
+        """`config` is the `Settings` that `/api/books-folder` writes; without it there is no such
+        request."""
+        self.config = config
         self.runner = run
         self.queue = run.queue
         self.library = library.Library(self.queue.root)
@@ -158,7 +170,8 @@ class Api:
             return text(409, str(e))
         except jobs.QueueError as e:
             return text(400, str(e))
-        except (design.DesignError, narration.NarrationError, narrator.NarratorError, OSError) as e:
+        except (design.DesignError, narration.NarrationError, narrator.NarratorError, SettingsError,
+                OSError) as e:
             return text(400, str(e))
 
     def book_folder(self, name):
@@ -191,7 +204,7 @@ class Api:
                 return js(200, listen.chapter(folder, m.group(2)))
             return js(200, dict(listen.contents(folder), book=m.group(1), recording=self.recording(m.group(1))))
         if path == "/api/status":
-            return js(200, self.runner.status())
+            return js(200, self.status())
         if path == "/api/queue":
             return js(200, self.runner.queue_view())
         if path == "/api/library":
@@ -199,6 +212,50 @@ class Api:
         if path == "/api/books":
             return js(200, {"books": self.queue.books()})
         return text(404, "not found")
+
+    def status(self):
+        """The runner's status, with the books folder in use and the one the settings file names,
+        which is None when the file cannot be read."""
+        status = self.runner.status()
+        if self.config is None:
+            return status
+        try:
+            saved = self.config.stored("books")
+            if os.path.normcase(os.path.realpath(saved)) == os.path.normcase(self.queue.root):
+                saved = self.queue.root
+        except (SettingsError, OSError, ValueError):
+            saved = None
+        return dict(status, books_folder=self.queue.root, saved_books_folder=saved)
+
+    def save_books_folder(self, folder):
+        """Creates `folder` and writes it to the settings as `books`. A refused request leaves the
+        settings file as it is."""
+        folder = folder.strip().strip('"').strip() if isinstance(folder, str) else ""
+        if any(c < " " or "\ud800" <= c <= "\udfff" for c in folder) or not fully_qualified(folder):
+            raise jobs.QueueError("give the folder's full path, such as C:\\Books")
+        if not self.loopback and folder.replace("/", "\\").startswith("\\\\"):
+            # A page with no login must not make this machine sign in to a share a visitor names.
+            raise jobs.QueueError("a network folder can be set only from this machine; "
+                                  "edit \"books\" in the settings file")
+        if self.runner.queue_view()["active"] is not None:
+            raise runner.Busy("a job is running; pause or stop it before changing the books folder")
+        if self.queue.running:
+            raise runner.Busy("the queue is started; pause it before changing the books folder")
+        folder = os.path.normpath(folder)
+        if os.path.exists(folder) and not os.path.isdir(folder):
+            raise jobs.QueueError(f"{folder}: is a file, not a folder")
+        os.makedirs(folder, exist_ok=True)
+        # Fails now if `serve` could not write there. The lock file is left naming this process, which
+        # is how `run.ps1 serve` finds the server to stop once the settings name this folder.
+        # The folder in use is locked by this server already.
+        if os.path.normcase(os.path.realpath(folder)) != os.path.normcase(self.queue.root):
+            try:
+                with narration.locked(os.path.join(folder, LOCK), lambda who: f"{folder} is being served by {who}"):
+                    pass
+            except narration.Held as e:
+                raise runner.Busy(str(e)) from None
+        self.config.save("books", folder)
+        return js(200, self.status())
 
     def recording(self, name):
         """The ID of the chapter in the latest batch of the active job, when that job narrates the book
@@ -213,6 +270,8 @@ class Api:
         return progress.get("chapter")
 
     def change(self, method, path, data):
+        if method == "POST" and path == "/api/books-folder" and self.config is not None:
+            return self.save_books_folder(data.get("folder"))
         if method == "POST" and path == "/api/start":
             self.runner.start()
             return js(200, self.runner.status())
@@ -395,7 +454,9 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 def serve(host, port, *, books, config=None, model=None, server_class=Server, runner_class=runner.Runner):
-    """Serves the books folder `books`; `config` and `model` are handed to the runner."""
+    """Serves the books folder `books`; `config` and `model` are handed to the runner. The page
+    writes the books folder to `config`'s file, the default one when `config` is None."""
+    config = config or Settings()
     os.makedirs(books, exist_ok=True)
     shown = f"[{host}]" if ":" in host else host
 
@@ -410,10 +471,11 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
         try:
             run = runner_class(jobs.Queue(books), config=config, model=model)
             loopback = is_loopback(host)
-            server.RequestHandlerClass = handler(Api(run, loopback=loopback))
+            server.RequestHandlerClass = handler(Api(run, loopback=loopback, config=config))
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
             if not loopback:
-                print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration",
+                print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration and "
+                      f"change the books folder",
                       flush=True)
             run.run()
             try:
