@@ -22,6 +22,19 @@
 
 <main>
   <section id="library" class="view">
+    <section id="setup" class="card setup" aria-labelledby="setup-title" hidden>
+      <h3 id="setup-title">Set up narration</h3>
+      <p>Narration needs PyTorch and two Qwen3-TTS models: about 11 GB to download and 15 GB of disk,
+        in <code id="setup-folder"></code>. Stopping keeps every finished step and the partial downloads,
+        so a later run carries on.</p>
+      <p id="setup-state" class="state" role="status"></p>
+      <pre id="setup-log" class="log" hidden></pre>
+      <div class="setup-actions">
+        <button type="button" id="setup-start" class="primary">Set up narration</button>
+        <button type="button" id="setup-stop" class="danger" hidden>Stop</button>
+      </div>
+    </section>
+
     <section id="now" class="now" aria-labelledby="now-title" hidden>
       <div id="now-cover" class="cover" aria-hidden="true"></div>
       <div class="now-text">

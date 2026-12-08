@@ -15,6 +15,7 @@ The machine's paths are in `settings.json` in the repository root, which git ign
 | `books` | The books folder `serve` uses; the page can change it | `books` |
 | `ffmpeg` | ffmpeg, with libopus | `ffmpeg`, on PATH |
 | `guarded_programs` | Programs that must not share the GPU with Qwen | `["EliteDangerous64.exe"]` |
+| `pip_wheel` | A pip wheel, which **Set up narration** runs pip from | required to set up narration |
 
 A relative path is relative to the folder of `settings.json`; a program named without a folder is
 looked up on PATH. A command that needs a key the file lacks exits with code 1, naming the file and
@@ -121,6 +122,24 @@ progress, and the next start waits for **Resume**. It asks first while a job is 
 runs `pythonw.exe` beside the settings' `python`, with the settings file and repository it was
 installed from; run `install` again after moving either. `.\run.ps1 serve` still runs the server in a
 console with its log, and stops a server the shortcut started.
+
+**Set up narration** shows at the top of the Library while narration's packages or models are
+missing or out of date in the folder that holds the settings file `serve` was started with. It runs
+`python -m booknar setup --data <folder>`, which also runs from a console. Setup first reads the card
+with `nvidia-smi` and refuses, with the reason, when there is no NVIDIA card, when its compute
+capability is below 7.5, when its driver is older than 580 (CUDA 13.0's minimum), or when it has less
+than 6,500 MB of memory. It refuses a drive with less free space than the missing steps need, about
+15 GB for all of them, and a Python other than 3.13. It then installs the packages pinned in
+`installer/requirements.txt`, each wheel checked against its SHA-256, into `runtime/site-packages`
+with pip run from the `pip_wheel` setting; downloads the Qwen3-TTS 1.7B Base and VoiceDesign models,
+each at a pinned revision, into `models/`; and sets `python` (the Python that ran setup),
+`base_model`, `design_model` and `hf_home` in that folder's `settings.json`, keeping its other keys.
+About 11 GB is downloaded. Each step is recorded (`runtime/installed.json`,
+`models/<name>/installed.json`) and skipped on the next run; after an upgrade, only a step whose
+requirements or revision changed runs again. **Stop** kills setup and pip or the download with it;
+pip's cache and the partial downloads stay in the folder, so the next run carries on. Setup is refused
+while the queue is started, and the queue cannot start while setup runs. Narration imports from
+`runtime/site-packages`, so the Python that ran setup must have it on its path.
 
 **Library**, the first view, has a card for each book in the books folder. Each card has one status
 line and the actions for that status:

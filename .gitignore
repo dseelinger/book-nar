@@ -237,6 +237,16 @@ books/
 *.bin
 *.pt
 
+# book-nar: what `booknar setup` installs when the repository folder is its data folder
+/runtime/
+/runtime.tmp/
+/runtime.old/
+/models/
+/pip-cache/
+/hf-home/
+/tmp/
+/setup.lock
+
 # book-nar: Claude Code session state
 .claude/triage-state.json
 .claude/settings.local.json

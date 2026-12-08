@@ -1,0 +1,430 @@
+import io
+import json
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import unittest
+from collections import namedtuple
+
+from booknar import cli, jobs, narration, runner, runtime, settings, web
+from tests.unit.test_web import FakeRunner, headers
+
+CARD = "NVIDIA GeForce RTX 4070, 581.57, 8.9, 12282\n"
+Usage = namedtuple("Usage", "total used free")
+PLENTY = Usage(0, 0, 100_000 * 1024 * 1024)
+
+
+class FakeRun:
+    """Stands in for `subprocess.run`: answers `nvidia-smi`, and plays pip and the model download by
+    writing files where they would."""
+
+    def __init__(self, card=CARD, pip_code=0, download_code=0):
+        self.card = card
+        self.pip_code = pip_code
+        self.download_code = download_code
+        self.commands = []
+        self.envs = []
+
+    def __call__(self, command, **kwargs):
+        self.commands.append(command)
+        self.envs.append(kwargs.get("env"))
+        if command[0] == "nvidia-smi":
+            if isinstance(self.card, Exception):
+                raise self.card
+            if isinstance(self.card, tuple):
+                return subprocess.CompletedProcess(command, self.card[0], "", self.card[1])
+            return subprocess.CompletedProcess(command, 0, self.card, "")
+        if "install" in command:
+            target = command[command.index("--target") + 1]
+            os.makedirs(os.path.join(target, "torch"))
+            with open(os.path.join(target, "torch", "__init__.py"), "w"):
+                pass
+            return subprocess.CompletedProcess(command, self.pip_code)
+        if "-c" in command:
+            folder = command[-1]
+            with open(os.path.join(folder, "model.safetensors"), "w") as f:
+                f.write(command[-2])
+            return subprocess.CompletedProcess(command, self.download_code)
+        raise AssertionError(f"unexpected command {command}")
+
+    def kinds(self):
+        return ["card" if c[0] == "nvidia-smi" else "pip" if "install" in c else "download:" + c[-3]
+                for c in self.commands]
+
+
+class Setup(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = os.path.join(self.tmp.name, "data")
+        self.requirements = os.path.join(self.tmp.name, "requirements.txt")
+        self.write_requirements("torch==1 --hash=sha256:" + "a" * 64)
+        self.out = io.StringIO()
+
+    def write_requirements(self, text):
+        with open(self.requirements, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+    def setup(self, run, **kwargs):
+        kwargs.setdefault("disk_usage", lambda path: PLENTY)
+        kwargs.setdefault("version", (3, 13))
+        return runtime.setup(self.data, python="C:/py/python.exe", pip_wheel=lambda: "C:/py/pip.whl",
+                             requirements=self.requirements, run=run, environ={}, out=self.out, **kwargs)
+
+    def refusal(self, run, **kwargs):
+        with self.assertRaises(runtime.SetupError) as caught:
+            self.setup(run, **kwargs)
+        self.assertEqual([k for k in run.kinds() if k != "card"], [])
+        return str(caught.exception)
+
+    def test_a_first_run_installs_the_runtime_downloads_both_models_and_writes_the_settings(self):
+        run = FakeRun()
+        self.assertEqual(self.setup(run), 0)
+        self.assertEqual(run.kinds(), ["card", "pip", "download:Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+                                       "download:Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"])
+        self.assertTrue(os.path.isfile(os.path.join(self.data, "runtime", "site-packages", "torch", "__init__.py")))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "runtime.tmp")))
+        self.assertEqual(runtime.read_record(os.path.join(self.data, "runtime", "installed.json")),
+                         {"requirements_sha256": runtime.requirements_sha256(self.requirements)})
+        for model in runtime.MODELS:
+            self.assertEqual(runtime.read_record(os.path.join(self.data, "models", model.name, "installed.json")),
+                             {"repo": model.repo, "revision": model.revision})
+        config = settings.Settings(os.path.join(self.data, "settings.json"))
+        self.assertEqual(config.python, os.path.normpath("C:/py/python.exe"))
+        self.assertEqual(config.base_model, os.path.join(self.data, "models", "Qwen3-TTS-12Hz-1.7B-Base"))
+        self.assertEqual(config.design_model, os.path.join(self.data, "models", "Qwen3-TTS-12Hz-1.7B-VoiceDesign"))
+        self.assertEqual(config.hf_home, os.path.join(self.data, "hf-home"))
+        self.assertFalse(runtime.needed(self.data, self.requirements))
+
+    def test_pip_installs_only_hashed_wheels_without_their_dependencies_into_the_data_folder(self):
+        run = FakeRun()
+        self.setup(run)
+        pip = next(c for c in run.commands if "install" in c)
+        self.assertEqual(pip[:4], ["C:/py/python.exe", "-B", "-s", os.path.join("C:/py/pip.whl", "pip")])
+        for flag in ("--isolated", "--require-hashes", "--no-deps"):
+            self.assertIn(flag, pip)
+        self.assertEqual(pip[pip.index("--only-binary") + 1], ":all:")
+        self.assertEqual(pip[pip.index("--target") + 1], os.path.join(self.data, "runtime.tmp", "site-packages"))
+        self.assertEqual(pip[pip.index("--cache-dir") + 1], os.path.join(self.data, "pip-cache"))
+        self.assertEqual(pip[pip.index("-r") + 1], self.requirements)
+
+    def test_the_download_runs_online_with_the_new_runtime_and_the_pinned_revision(self):
+        run = FakeRun()
+        offline = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_ENDPOINT": "http://elsewhere",
+                   "PYTHONPATH": "C:/other", "PATH": "C:/bin"}
+        runtime.setup(self.data, python="C:/py/python.exe", pip_wheel=lambda: "C:/py/pip.whl",
+                      requirements=self.requirements, run=run, environ=offline, out=self.out,
+                      disk_usage=lambda path: PLENTY, version=(3, 13))
+        i = run.kinds().index("download:Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+        command, env = run.commands[i], run.envs[i]
+        self.assertEqual(command[:4], ["C:/py/python.exe", "-B", "-s", "-c"])
+        self.assertEqual(command[-4:], [os.path.join(self.data, "runtime", "site-packages"),
+                                        "Qwen/Qwen3-TTS-12Hz-1.7B-Base", "fd4b254389122332181a7c3db7f27e918eec64e3",
+                                        os.path.join(self.data, "models", "Qwen3-TTS-12Hz-1.7B-Base")])
+        for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_ENDPOINT", "PYTHONPATH"):
+            self.assertNotIn(name, env)
+        self.assertEqual(env["HF_HOME"], os.path.join(self.data, "hf-home"))
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertEqual(env["PATH"], "C:/bin")
+        self.assertNotIn("HF_HUB_OFFLINE", run.envs[run.kinds().index("pip")])
+
+    def test_a_rerun_with_every_step_recorded_runs_nothing(self):
+        self.setup(FakeRun())
+        settings_file = os.path.join(self.data, "settings.json")
+        written = os.path.getmtime(settings_file)
+        run = FakeRun()
+        self.assertEqual(self.setup(run), 0)
+        self.assertEqual(run.commands, [])
+        self.assertEqual(os.path.getmtime(settings_file), written)
+        self.assertIn("nothing to install", self.out.getvalue())
+
+    def test_a_changed_requirements_hash_reinstalls_the_runtime_and_leaves_the_models_alone(self):
+        self.setup(FakeRun())
+        model = os.path.join(self.data, "models", "Qwen3-TTS-12Hz-1.7B-Base", "model.safetensors")
+        before = os.path.getmtime(model)
+        self.write_requirements("torch==2 --hash=sha256:" + "b" * 64)
+        self.assertTrue(runtime.needed(self.data, self.requirements))
+        run = FakeRun()
+        self.setup(run)
+        self.assertEqual(run.kinds(), ["card", "pip"])
+        self.assertEqual(runtime.read_record(os.path.join(self.data, "runtime", "installed.json")),
+                         {"requirements_sha256": runtime.requirements_sha256(self.requirements)})
+        self.assertEqual(os.path.getmtime(model), before)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "runtime.old")))
+
+    def test_the_requirements_with_crlf_line_endings_need_no_reinstall(self):
+        text = b"--only-binary :all:\ntorch==1 --hash=sha256:" + b"a" * 64 + b"\n"
+        with open(self.requirements, "wb") as f:
+            f.write(text)
+        self.setup(FakeRun())
+        with open(self.requirements, "wb") as f:
+            f.write(text.replace(b"\n", b"\r\n"))
+        run = FakeRun()
+        self.setup(run)
+        self.assertEqual(run.commands, [])
+
+    def test_a_changed_model_revision_downloads_that_model_alone(self):
+        self.setup(FakeRun())
+        record = os.path.join(self.data, "models", "Qwen3-TTS-12Hz-1.7B-VoiceDesign", "installed.json")
+        with open(record, "w") as f:
+            json.dump({"repo": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "revision": "0" * 40}, f)
+        run = FakeRun()
+        self.setup(run)
+        self.assertEqual(run.kinds(), ["card", "download:Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"])
+
+    def test_a_failed_install_leaves_no_runtime_folder_and_no_record(self):
+        with self.assertRaises(runtime.SetupError):
+            self.setup(FakeRun(pip_code=1))
+        for name in ("runtime", "runtime.tmp", "tmp"):
+            self.assertFalse(os.path.exists(os.path.join(self.data, name)), name)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "settings.json")))
+
+    def test_a_failed_reinstall_keeps_the_installed_runtime_and_its_record(self):
+        self.setup(FakeRun())
+        record = os.path.join(self.data, "runtime", "installed.json")
+        old = runtime.read_record(record)
+        self.write_requirements("torch==2 --hash=sha256:" + "b" * 64)
+        with self.assertRaises(runtime.SetupError):
+            self.setup(FakeRun(pip_code=1))
+        self.assertEqual(runtime.read_record(record), old)
+        self.assertTrue(os.path.isfile(os.path.join(self.data, "runtime", "site-packages", "torch", "__init__.py")))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "runtime.tmp")))
+
+    def test_a_failed_download_records_nothing_and_the_rerun_downloads_only_that_model(self):
+        run = FakeRun(download_code=1)
+        with self.assertRaises(runtime.SetupError):
+            self.setup(run)
+        self.assertEqual(runtime.pending(self.data, self.requirements),
+                         ["Qwen3-TTS-12Hz-1.7B-Base", "Qwen3-TTS-12Hz-1.7B-VoiceDesign"])
+        run = FakeRun()
+        self.setup(run)
+        self.assertEqual(run.kinds(), ["card", "download:Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+                                       "download:Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"])
+
+    def test_a_run_killed_between_the_renames_gets_its_runtime_back(self):
+        self.setup(FakeRun())
+        runtime_dir = os.path.join(self.data, "runtime")
+        os.replace(runtime_dir, runtime_dir + ".old")
+        os.makedirs(os.path.join(runtime_dir + ".tmp", "site-packages"))
+        run = FakeRun()
+        self.setup(run)
+        self.assertEqual(run.commands, [])
+        self.assertFalse(os.path.exists(runtime_dir + ".old"))
+        self.assertFalse(os.path.exists(runtime_dir + ".tmp"))
+
+    def test_the_settings_keep_their_other_keys(self):
+        os.makedirs(self.data)
+        with open(os.path.join(self.data, "settings.json"), "w") as f:
+            json.dump({"books": "D:/Books", "guarded_programs": [], "python": "old"}, f)
+        self.setup(FakeRun())
+        with open(os.path.join(self.data, "settings.json")) as f:
+            data = json.load(f)
+        self.assertEqual(data["books"], "D:/Books")
+        self.assertEqual(data["guarded_programs"], [])
+        self.assertEqual(data["python"], "C:/py/python.exe")
+
+    def test_a_second_setup_on_the_same_folder_is_refused(self):
+        os.makedirs(self.data)
+        with narration.locked(os.path.join(self.data, "setup.lock"), lambda who: who):
+            with self.assertRaises(narration.Held):
+                self.setup(FakeRun())
+
+    def test_no_nvidia_smi_is_refused(self):
+        self.assertIn("no NVIDIA card found", self.refusal(FakeRun(card=FileNotFoundError("nvidia-smi"))))
+
+    def test_nvidia_smi_failing_is_refused_with_its_message(self):
+        message = self.refusal(FakeRun(card=(9, "NVIDIA-SMI has failed")))
+        self.assertIn("no NVIDIA card found", message)
+        self.assertIn("NVIDIA-SMI has failed", message)
+
+    def test_a_card_below_compute_capability_7_5_is_refused(self):
+        message = self.refusal(FakeRun(card="Tesla V100, 581.57, 7.0, 16384\n"))
+        self.assertEqual(message, "Tesla V100 has compute capability 7.0; narration needs 7.5 or later")
+
+    def test_a_driver_older_than_580_is_refused(self):
+        message = self.refusal(FakeRun(card="NVIDIA GeForce RTX 4070, 576.88, 8.9, 12282\n"))
+        self.assertEqual(message, "NVIDIA GeForce RTX 4070 has driver 576.88; narration needs driver 580 or "
+                                  "later for CUDA 13.0. Update the NVIDIA driver")
+
+    def test_a_card_with_less_than_6500_mb_is_refused(self):
+        message = self.refusal(FakeRun(card="NVIDIA GeForce RTX 3050, 581.57, 8.6, 6144\n"))
+        self.assertEqual(message, "NVIDIA GeForce RTX 3050 has 6,144 MB of memory; narration needs 6,500 MB")
+
+    def test_unreadable_nvidia_smi_output_is_refused(self):
+        self.assertIn("cannot read nvidia-smi output", self.refusal(FakeRun(card="N/A\n")))
+
+    def test_too_little_disk_is_refused_before_anything_is_fetched(self):
+        message = self.refusal(FakeRun(), disk_usage=lambda path: Usage(0, 0, 10_000 * 1024 * 1024))
+        self.assertEqual(message, f"10,000 MB free on the drive of {self.data}; setting up narration needs "
+                                  f"{runtime.RUNTIME_MB + sum(runtime.MODEL_MB.values()):,} MB")
+
+    def test_a_python_other_than_3_13_is_refused(self):
+        message = self.refusal(FakeRun(), version=(3, 12))
+        self.assertEqual(message, "setup needs Python 3.13; C:/py/python.exe is 3.12")
+
+
+class Requirements(unittest.TestCase):
+    def test_every_package_is_pinned_to_one_sha256_and_torch_comes_from_the_cu130_index(self):
+        with open(runtime.REQUIREMENTS, encoding="utf-8") as f:
+            lines = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        options = [line for line in lines if line.startswith("--")]
+        self.assertEqual(options, ["--index-url https://pypi.org/simple", "--only-binary :all:"])
+        pins = [line for line in lines if not line.startswith("--")]
+        names = set()
+        for line in pins:
+            with self.subTest(line=line):
+                m = re.fullmatch(r"([a-z0-9-]+)(==\S+| @ https://download\.pytorch\.org/whl/cu130/\S+\.whl)"
+                                 r" --hash=sha256:[0-9a-f]{64}", line)
+                self.assertIsNotNone(m)
+                names.add(m.group(1))
+                self.assertEqual(" @ " in line, m.group(1) in ("torch", "torchaudio"))
+        self.assertEqual(len(names), len(pins))
+        self.assertTrue({"qwen-tts", "torch", "torchaudio", "soundfile", "librosa", "huggingface-hub"} <= names)
+        self.assertFalse({"gradio", "onnxruntime", "sox"} & names)
+
+
+class FakeProcess:
+    def __init__(self, lines, code=0):
+        self.stdout = io.StringIO("".join(line + "\n" for line in lines))
+        self.code = code
+        self.pid = 4242
+        self.released = threading.Event()
+
+    def wait(self):
+        self.released.wait(5)
+        return self.code
+
+    def poll(self):
+        return self.code if self.released.is_set() else None
+
+
+class Job(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.requirements = os.path.join(self.tmp.name, "requirements.txt")
+        with open(self.requirements, "w") as f:
+            f.write("x==1 --hash=sha256:" + "a" * 64 + "\n")
+        self.killed = []
+        self.done = []
+
+    def job(self, process):
+        self.process = process
+        return runtime.SetupJob(self.tmp.name, ["setup"], log=runner.Log(), requirements=self.requirements,
+                                spawn=lambda command: process, kill=self.kill, on_done=lambda: self.done.append(1))
+
+    def kill(self, process):
+        self.killed.append(process.pid)
+        process.code = 1
+        process.released.set()
+
+    def record_everything(self):
+        os.makedirs(os.path.join(self.tmp.name, "runtime"))
+        with open(os.path.join(self.tmp.name, "runtime", "installed.json"), "w") as f:
+            json.dump({"requirements_sha256": runtime.requirements_sha256(self.requirements)}, f)
+        for model in runtime.MODELS:
+            folder = os.path.join(self.tmp.name, "models", model.name)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "installed.json"), "w") as f:
+                json.dump({"repo": model.repo, "revision": model.revision}, f)
+
+    def test_the_panel_shows_while_a_record_is_missing(self):
+        job = self.job(FakeProcess([]))
+        self.assertTrue(job.status()["needed"])
+        self.record_everything()
+        os.remove(os.path.join(self.tmp.name, "models", "Qwen3-TTS-12Hz-1.7B-Base", "installed.json"))
+        self.assertEqual(job.status()["pending"], ["Qwen3-TTS-12Hz-1.7B-Base"])
+
+    def test_the_panel_does_not_show_when_every_step_is_recorded(self):
+        self.record_everything()
+        self.assertFalse(self.job(FakeProcess([])).status()["needed"])
+
+    def test_its_output_is_kept_and_a_run_that_exits_0_reloads_the_settings(self):
+        process = FakeProcess(["step 1 of 3: installing", "narration is set up"])
+        job = self.job(process)
+        job.start()
+        process.released.set()
+        job.wait(5)
+        self.assertEqual(job.status()["state"], "done")
+        self.assertEqual(job.status()["log"], ["step 1 of 3: installing", "narration is set up"])
+        self.assertEqual(self.done, [1])
+
+    def test_stop_kills_the_process_tree_and_a_second_start_is_refused_meanwhile(self):
+        process = FakeProcess(["step 1 of 3: installing"])
+        job = self.job(process)
+        job.start()
+        with self.assertRaises(runtime.SetupError):
+            job.start()
+        job.stop()
+        job.wait(5)
+        self.assertEqual(self.killed, [4242])
+        self.assertEqual(job.status()["state"], "stopped")
+        self.assertFalse(job.running)
+        self.assertEqual(self.done, [])
+
+
+class Page(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.runner = FakeRunner(jobs.Queue(os.path.join(self.tmp.name, "books")))
+        self.process = FakeProcess(["working"])
+        self.addCleanup(self.process.released.set)
+        self.setup = runtime.SetupJob(self.tmp.name, ["setup"], log=runner.Log(), spawn=lambda c: self.process,
+                                      kill=lambda p: p.released.set())
+        self.api = web.Api(self.runner, setup=self.setup)
+
+    def post(self, path, body=None):
+        h = headers(Host="127.0.0.1:8470", Content_Type="application/json")
+        status, _, reply, _ = self.api.handle("POST", path, h, json.dumps(body or {}).encode())
+        return status, reply.decode()
+
+    def test_the_status_says_whether_setup_is_needed(self):
+        h = headers(Host="127.0.0.1:8470")
+        status, _, reply, _ = self.api.handle("GET", "/api/status", h)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(reply)["setup"]["needed"])
+
+    def test_setup_is_refused_while_the_queue_is_started(self):
+        self.runner.queue.set_running(True)
+        status, reply = self.post("/api/setup")
+        self.assertEqual(status, 409)
+        self.assertFalse(self.setup.running)
+
+    def test_the_queue_cannot_start_while_setup_runs(self):
+        self.assertEqual(self.post("/api/setup")[0], 202)
+        for path in ("/api/start", "/api/narrate", "/api/voice/design"):
+            with self.subTest(path=path):
+                self.assertEqual(self.post(path, {"book": "moby-dick"})[0], 409)
+        self.assertEqual(self.runner.calls, [])
+        self.assertEqual(self.post("/api/setup")[0], 409)
+        self.assertEqual(self.post("/api/setup/stop")[0], 200)
+        self.setup.wait(5)
+        self.assertFalse(self.setup.running)
+
+
+class Command(unittest.TestCase):
+    def test_setup_takes_the_data_folder(self):
+        args = cli.parser().parse_args(["setup", "--data", "D:/book-nar"])
+        self.assertEqual(args.data, "D:/book-nar")
+        self.assertIs(args.run, cli.run_setup)
+
+    def test_settings_update_writes_every_key_once_and_reload_reads_the_file_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "settings.json")
+            with open(path, "w") as f:
+                json.dump({"books": "B", "python": "venv/old"}, f)
+            config = settings.Settings(path)
+            self.assertEqual(config.python, os.path.join(tmp, "venv", "old"))
+            config.update({"python": "venv/new", "pip_wheel": "pip.whl"})
+            self.assertEqual(config.python, os.path.join(tmp, "venv", "old"))
+            config.reload()
+            self.assertEqual(config.python, os.path.join(tmp, "venv", "new"))
+            self.assertEqual(config.pip_wheel, os.path.join(tmp, "pip.whl"))
+            self.assertEqual(config.books, os.path.join(tmp, "B"))
+
+
+if __name__ == "__main__":
+    unittest.main()

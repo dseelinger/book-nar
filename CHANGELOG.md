@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- Added: **Set up narration** on the `serve` page, and `python -m booknar setup --data <folder>`,
+  install PyTorch, the narration packages and the Qwen3-TTS Base and VoiceDesign models into the data
+  folder and point its settings at them. Setup refuses a card, driver, drive or Python that cannot
+  narrate, checks every package against a pinned SHA-256, and downloads pinned model revisions. A
+  stopped run carries on from its last finished step. The new `pip_wheel` setting names the pip
+  wheel it runs.
 - Added: `.\run.ps1 install` puts a book-nar shortcut in the Start menu and on the desktop, and
   `.\run.ps1 uninstall` removes them. The shortcut starts the server with no console window, unless
   one is running, and opens the page in an Edge app window. Closing the window leaves narration

@@ -215,6 +215,9 @@ input {
   background: var(--panel);
 }
 .card h3 { margin-top: 0; font-size: 1.1rem; color: var(--fg); }
+.setup .state { margin: 0 0 0.75rem; }
+.setup .log { margin-bottom: 0.75rem; max-height: 14rem; }
+.setup-actions { display: flex; gap: 0.5rem; }
 #upload .wide { flex: 1 1 100%; min-width: 0; }
 #upload input, #upload textarea { width: 100%; }
 #upload-message { margin: 0; color: var(--danger); overflow-wrap: anywhere; }

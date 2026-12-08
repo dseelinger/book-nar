@@ -31,6 +31,10 @@ folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 
 `POST /api/quit` pauses the queue and stops the server once the running worker has exited.
 `/api/status` has `quitting` true in between.
+
+`POST /api/setup` runs `booknar setup` on the folder holding the settings file (see `runtime`), and
+`POST /api/setup/stop` kills it. It is refused while the queue is started or a job runs, and the queue
+cannot be started while it runs. `/api/status` gives its state as `setup`.
 """
 
 import http.server
@@ -45,7 +49,7 @@ import threading
 import time
 import urllib.parse
 
-from booknar import design, jobs, library, listen, narration, narrator, runner, upload
+from booknar import design, jobs, library, listen, narration, narrator, runner, runtime, upload
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -136,10 +140,12 @@ class Api:
     """Answers requests: `handle(method, target, headers, body)` returns
     `(status, content type, bytes, extra headers)`."""
 
-    def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None):
-        """`config` is the `Settings` that `/api/books-folder` writes, and `stop_server` what
-        `/api/quit` calls; without one there is no such request."""
+    def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None):
+        """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
+        calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
+        request."""
         self.config = config
+        self.setup = setup
         self.stop_server = stop_server
         self._quit = None  # the thread that waits to stop the server
         self.runner = run
@@ -190,7 +196,7 @@ class Api:
             return self.change(method, path, data)
         except jobs.NotFound as e:
             return text(404, str(e))
-        except runner.Busy as e:
+        except (runner.Busy, runtime.SetupError) as e:
             return text(409, str(e))
         except jobs.QueueError as e:
             return text(400, str(e))
@@ -264,6 +270,8 @@ class Api:
         """The runner's status, with the books folder in use and the one the settings file names,
         which is None when the file cannot be read."""
         status = self.runner.status()
+        if self.setup is not None:
+            status = dict(status, setup=self.setup.status())
         if self.config is None:
             return status
         try:
@@ -331,9 +339,28 @@ class Api:
                 self._quit.start()
         return js(202, self.status())
 
+    def refuse_during_setup(self):
+        if self.setup is not None and self.setup.running:
+            raise runner.Busy("narration is being set up; wait for it to finish or stop it")
+
+    def start_setup(self):
+        """Starts the setup run, refused while the queue is started or a job runs."""
+        with self._narrators:
+            if self.runner.queue_view()["active"] is not None or self.queue.running:
+                raise runner.Busy("the queue is started; pause it before setting up narration")
+            self.setup.start()
+        return js(202, self.status())
+
     def change(self, method, path, data):
         if method == "POST" and path == "/api/quit" and self.stop_server is not None:
             return self.quit()
+        if method == "POST" and path == "/api/setup" and self.setup is not None:
+            return self.start_setup()
+        if method == "POST" and path == "/api/setup/stop" and self.setup is not None:
+            self.setup.stop()
+            return js(200, self.status())
+        if method == "POST" and path in ("/api/start", "/api/narrate", "/api/voice/design"):
+            self.refuse_during_setup()
         if method == "POST" and path == "/api/books-folder" and self.config is not None:
             return self.save_books_folder(data.get("folder"))
         if method == "POST" and path == "/api/start":
@@ -618,12 +645,16 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
         try:
             run = runner_class(jobs.Queue(books), config=config, model=model)
             loopback = is_loopback(host)
-            api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown())
+            data = os.path.dirname(config.path)
+            setup = runtime.SetupJob(data, [sys.executable, "-B", "-m", "booknar", "--settings", config.path,
+                                            "setup", "--data", data], log=runner.Log(sys.stdout),
+                                     on_done=config.reload)
+            api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup)
             server.RequestHandlerClass = handler(api)
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
             if not loopback:
                 print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration, "
-                      f"add books, change the books folder and quit book-nar",
+                      f"add books, change the books folder, set up narration and quit book-nar",
                       flush=True)
             run.run()
             try:
@@ -631,6 +662,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             except KeyboardInterrupt:
                 pass
             finally:
+                setup.stop()
                 run.close(timeout=30)
         finally:
             server.server_close()

@@ -76,6 +76,11 @@ def parser():
         sh.add_argument("--desktop", help="default: the user's desktop")
         sh.set_defaults(run=run)
 
+    stp = commands.add_parser("setup", help="install narration's packages and models into a data folder")
+    stp.add_argument("--data", required=True, help="the data folder; its settings.json is pointed at what is "
+                                                   "installed")
+    stp.set_defaults(run=run_setup)
+
     lch = commands.add_parser("launch", help="start serve if it is not running and open the page in a window")
     lch.add_argument("--port", type=int, default=8470, help="port of the server (default 8470)")
     lch.set_defaults(run=run_launch)
@@ -210,6 +215,17 @@ def run_uninstall(args):
         print(f"removed {path}")
     if not removed:
         print("no book-nar shortcut to remove")
+
+
+def run_setup(args):
+    from booknar import runtime
+
+    config = settings.Settings(args.settings)
+    try:
+        return runtime.setup(args.data, pip_wheel=lambda: config.pip_wheel)
+    except runtime.SetupError as e:
+        print(f"booknar: {e}", file=sys.stderr)
+        return 1
 
 
 def run_launch(args):

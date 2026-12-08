@@ -3,8 +3,9 @@
 The default file is `settings.json` in the repository root; `settings.example.json` lists every key.
 A relative path is relative to the file's folder; a program named without a folder (`ffmpeg`) is
 looked up on PATH. A missing file has no keys: a key with a default takes it, and a required key
-raises `SettingsError` naming the file and the key. The file is read once, on first use; a missing
-file is looked for again on each use. `stored` and `save` read the file as it is now.
+raises `SettingsError` naming the file and the key. The file is read once, on first use, and again
+after `reload`; a missing file is looked for again on each use. `stored`, `save` and `update` read the
+file as it is now.
 """
 
 import json
@@ -17,6 +18,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILE = os.path.join(REPO, "settings.json")
 PROGRAMS = ("python", "ffmpeg")
 FOLDERS = ("base_model", "design_model", "hf_home", "books")
+FILES = ("pip_wheel",)
 DEFAULTS = {"hf_home": ".hf-home", "books": "books", "ffmpeg": "ffmpeg", "guarded_programs": [ELITE]}
 
 
@@ -29,6 +31,7 @@ class Settings:
         """`data`, when given, stands in for the file's contents."""
         self.path = os.path.abspath(path)
         self._data = data
+        self._given = data is not None
 
     def _read(self, key):
         if self._data is not None:
@@ -81,14 +84,23 @@ class Settings:
     def save(self, key, value):
         """Sets `key` in the file, keeping every other key and its value, and creates a missing file.
         Raises `SettingsError`, writing nothing, for a file that is not a JSON object."""
-        data = dict(Settings(self.path)._read(key))
-        data[key] = value
+        self.update({key: value})
+
+    def update(self, values):
+        """Sets every key of the dict `values` in one write, as `save` sets one."""
+        data = dict(Settings(self.path)._read(next(iter(values), "")))
+        data.update(values)
         atomic.write_json(os.path.realpath(self.path), data)
+
+    def reload(self):
+        """Reads the file again on the next use. Does nothing when `data` was given."""
+        if not self._given:
+            self._data = None
 
     def resolve(self, key, value):
         if key in PROGRAMS and not os.path.dirname(value):
             return value
-        if key in PROGRAMS or key in FOLDERS:
+        if key in PROGRAMS or key in FOLDERS or key in FILES:
             return os.path.normpath(os.path.join(os.path.dirname(self.path), value))
         return value
 
@@ -115,6 +127,10 @@ class Settings:
     @property
     def ffmpeg(self):
         return self.get("ffmpeg")
+
+    @property
+    def pip_wheel(self):
+        return self.get("pip_wheel")
 
     @property
     def guarded_programs(self):

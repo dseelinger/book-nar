@@ -84,7 +84,7 @@ class Settings(unittest.TestCase):
     def test_the_example_file_names_every_key(self):
         with open(os.path.join(settings.REPO, "settings.example.json"), encoding="utf-8") as f:
             example = json.load(f)
-        self.assertEqual(set(example), {"python", "base_model", "design_model", *settings.DEFAULTS})
+        self.assertEqual(set(example), {"python", "base_model", "design_model", "pip_wheel", *settings.DEFAULTS})
         self.assertEqual(example["guarded_programs"], ["EliteDangerous64.exe"])
 
     def test_no_module_names_a_path_on_the_maintainers_machine(self):

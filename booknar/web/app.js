@@ -96,6 +96,34 @@ function showStatus(s) {
 
   $("stop").disabled = !active || s.state === "stopping";
   showFolder(s);
+  showSetup(s.setup);
+}
+
+const SETUP_STATES = {
+  running: "Setting up narration",
+  stopping: "Stopping",
+  stopped: "Stopped. Press Set up narration to carry on.",
+  failed: "Setup failed. The log says why; press Set up narration to try again.",
+  done: "Narration is set up.",
+};
+
+// The Set up narration panel: shown while a step is missing or out of date, or a run is going.
+function showSetup(setup) {
+  const running = !!setup && ["running", "stopping"].includes(setup.state);
+  $("setup").hidden = !setup || !(setup.needed || running);
+  if (!setup) return;
+  setText($("setup-folder"), setup.folder);
+  const state = $("setup-state");
+  state.textContent = SETUP_STATES[setup.state] || "";
+  state.className = "state " + (setup.state === "failed" ? "bad" : "");
+  const log = $("setup-log");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  setText(log, (setup.log || []).join("\n"));
+  log.hidden = !(setup.log || []).length;
+  if (atEnd) log.scrollTop = log.scrollHeight;
+  $("setup-start").hidden = running;
+  $("setup-stop").hidden = !running;
+  $("setup-stop").disabled = setup.state === "stopping";
 }
 
 // The books folder in use, and what the page says when another is saved for the next start.
@@ -428,6 +456,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("pause").onclick = () => change(() => api("POST", "/api/pause"));
   $("stop").onclick = () => change(() => api("POST", "/api/stop"));
   $("quit").onclick = quit;
+  $("setup-start").onclick = () => {
+    if (!confirm(`Download about 11 GB of PyTorch and Qwen3-TTS into ${$("setup-folder").textContent}? `
+      + "Its settings.json will then name the Python and the models that setup installs.")) return;
+    change(() => api("POST", "/api/setup"));
+  };
+  $("setup-stop").onclick = () => change(() => api("POST", "/api/setup/stop"));
   $("add-book").addEventListener("input", showContents);
   $("add").addEventListener("submit", (event) => {
     event.preventDefault();
