@@ -145,8 +145,14 @@ first in the queue, and **Resume** carries on from where it stopped. A job whose
 by another process fails with a message naming that process, and the queue stops. A server stopped
 while the queue was running starts it again when it next starts.
 
-**Add a book** queues an imported book by its folder inside the books folder, with chapters (as
-`--chapters` takes them) and a batch size from 1 to 8.
+Books are added with **Add a book**. **Upload a file** takes a `.txt` or `.epub` file and **Paste
+text** takes pasted text, each of at most 50 MB, imported as `import` does. **Title** and **Author**
+may be left blank when the text names them. The book goes into a new folder in the books folder,
+named for its title (`the-night-watch`, then `the-night-watch-2`); an existing book is never
+replaced. The page then lists the chapters it found, front matter unchecked, and **Next: give it a
+voice** opens **Voice** on the book. The checked chapters are what **Narrate the rest** queues the
+first time, in the same browser. Under **Queue chapters of a book you have**, a book is queued by its
+folder, with chapters (as `--chapters` takes them) and a batch size from 1 to 8.
 
 **Voice**, opened by **Choose a voice** on the card of a book without a narrator, or **Change voice**
 on the card of a book with one, designs a narrator with the Qwen3-TTS 1.7B VoiceDesign model; its
@@ -165,8 +171,8 @@ book is being narrated.
 
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
 `127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and
-`--port` changes the port. The page has no login, so `serve` prints a warning when `--host` is not
-a loopback address. One server at a time serves a books folder: a second `serve` on it, on any
+`--port` changes the port. The page has no login, so anyone who can reach it can add books and
+control narration, and `serve` prints a warning when `--host` is not a loopback address. One server at a time serves a books folder: a second `serve` on it, on any
 port, exits with code 1 and names the process that is serving and when it started. `.\run.ps1 serve`
 first stops the server already serving the books folder, and its worker, so that the same command
 restarts it: the batch in progress is lost, and a queue that was running carries on. `serve` on a port

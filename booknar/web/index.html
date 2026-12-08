@@ -78,25 +78,62 @@
 
   <section id="add-view" class="view" hidden>
     <h2>Add a book</h2>
-    <p class="muted">Import a new book with <code>run.ps1 import</code>. Here you can queue an imported book, whole or
-      some of its chapters.</p>
-    <form id="add">
-      <label>Book folder
-        <input id="add-book" name="book" list="books" required placeholder="moby-dick" autocomplete="off">
-        <datalist id="books"></datalist>
+    <p class="muted">book-nar finds the title and the chapters in a <code>.txt</code> or <code>.epub</code> file, or in
+      text you paste.</p>
+    <form id="upload" class="card">
+      <label class="wide">Title
+        <input id="upload-title" autocomplete="off" placeholder="Optional when the file names it">
       </label>
-      <label>Chapters
-        <input id="add-chapters" name="chapters" placeholder="all but front matter" autocomplete="off">
+      <label class="wide">Author
+        <input id="upload-author" autocomplete="off" placeholder="Optional when the file names it">
       </label>
-      <label>Batch
-        <input id="add-batch" name="batch" type="number" min="1" max="8" value="8" required>
+      <div class="source-tabs" role="group" aria-label="Where the text comes from">
+        <button type="button" id="source-file" aria-pressed="true">Upload a file</button>
+        <button type="button" id="source-paste" aria-pressed="false">Paste text</button>
+      </div>
+      <label id="upload-file-label" class="wide">A .txt or .epub file
+        <input id="upload-file" type="file" accept=".txt,.epub">
       </label>
-      <button type="submit">Add to queue</button>
+      <label id="upload-text-label" class="wide" hidden>Paste the text
+        <textarea id="upload-text" rows="10"
+                  placeholder="A story or a whole book. Lines like “Chapter 1” start a new chapter."></textarea>
+      </label>
+      <button type="submit" id="upload-submit" class="primary">Add book</button>
+      <p id="upload-message" class="wide" role="alert" hidden></p>
     </form>
-    <p class="muted">Chapters take numbers and ranges such as <code>19</code>, <code>19,21</code> or <code>1-5</code>.</p>
-    <details id="contents" hidden>
-      <summary>Chapters of <span id="contents-title"></span></summary>
-      <ol id="contents-list" start="0"></ol>
+
+    <section id="found" class="card" aria-labelledby="found-heading" hidden>
+      <h3 id="found-heading" tabindex="-1">What book-nar found</h3>
+      <p id="found-book"></p>
+      <p id="found-figures" class="muted"></p>
+      <fieldset>
+        <legend>Chapters to narrate</legend>
+        <div id="found-chapters" class="found-chapters"></div>
+      </fieldset>
+      <p id="found-none" class="muted" role="status" hidden>Check at least one chapter.</p>
+      <button type="button" id="found-next" class="primary">Next: give it a voice</button>
+    </section>
+
+    <details>
+      <summary>Queue chapters of a book you have</summary>
+      <form id="add">
+        <label>Book folder
+          <input id="add-book" name="book" list="books" required placeholder="moby-dick" autocomplete="off">
+          <datalist id="books"></datalist>
+        </label>
+        <label>Chapters
+          <input id="add-chapters" name="chapters" placeholder="all but front matter" autocomplete="off">
+        </label>
+        <label>Batch
+          <input id="add-batch" name="batch" type="number" min="1" max="8" value="8" required>
+        </label>
+        <button type="submit">Add to queue</button>
+      </form>
+      <p class="muted">Chapters take numbers and ranges such as <code>19</code>, <code>19,21</code> or <code>1-5</code>.</p>
+      <details id="contents" hidden>
+        <summary>Chapters of <span id="contents-title"></span></summary>
+        <ol id="contents-list" start="0"></ol>
+      </details>
     </details>
   </section>
 

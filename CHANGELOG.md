@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Added: Add a book on the `serve` page takes a `.txt` or `.epub` file, or pasted text, of at most
+  50 MB and imports it into a new folder named for its title. It lists the chapters found, front
+  matter unchecked, and opens Voice on the book. Narrate the rest queues the checked chapters the
+  first time. The form that queues a book you already have is under it.
 - Added: `import` reads a `.txt` or `.epub` book, taking the title and author from the file when it
   names them.
 - Changed: `import` refuses a folder that already has a `book.json`. With `--replace` it imports over

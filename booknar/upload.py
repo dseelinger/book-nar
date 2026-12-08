@@ -1,0 +1,113 @@
+"""A book sent by the page, imported into a new folder in the books folder.
+
+The upload is written and imported inside a staging folder in the books folder, and the finished
+book folder is renamed into place. No name the sender gives is used in a path, except a `folder`
+that `folder_name` accepts.
+"""
+
+import os
+import re
+import shutil
+import tempfile
+import threading
+import unicodedata
+
+from booknar import importer
+
+MAX_BYTES = 50 * 1024 * 1024
+CHUNK = 1 << 20
+STAGING = ".booknar-upload-"
+EXTENSIONS = (".txt", ".epub")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
+DEVICES = {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(10))}
+SLUG_LENGTH = 60
+
+# One import at a time: each holds its whole file in memory, and two must not take one folder name.
+_importing = threading.Lock()
+
+
+class UploadError(ValueError):
+    pass
+
+
+def folder_name(name):
+    """Whether `name` may be a new book's folder. No dot is allowed, so it cannot be `..` or the name
+    of a file in the books folder, such as `queue.json`."""
+    return bool(NAME.fullmatch(name)) and name.lower() not in DEVICES
+
+
+def slug(title):
+    """A folder name for `title`: lowercase ASCII letters, digits and hyphens."""
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii").lower()
+    words = re.sub(r"[^a-z0-9]+", "-", plain.replace("'", "")).strip("-")[:SLUG_LENGTH].rstrip("-") or "book"
+    return f"{words}-book" if words in DEVICES else words
+
+
+def add(root, stream, length, name, *, title=None, author=None, source=None, folder=None):
+    """Imports the `length` bytes of `stream`, a file called `name`, into a new folder directly
+    inside `root`, and returns `(folder, book)`.
+
+    The folder is `folder`, or a slug of the book's title, with `-2`, `-3` added while it is taken.
+    A refusal or failure raises ValueError or OSError and leaves nothing in `root`.
+    """
+    name = _line(name.replace("\\", "/").rsplit("/", 1)[-1]) or ""
+    extension = os.path.splitext(name)[1].lower()
+    if extension not in EXTENSIONS:
+        raise UploadError("a book is added from a .txt or .epub file")
+    folder = _line(folder)
+    if folder and not folder_name(folder):
+        raise UploadError(f"{folder}: not a folder name")
+    staging = tempfile.mkdtemp(prefix=STAGING, dir=root)
+    try:
+        path = os.path.join(staging, "upload" + extension)
+        _receive(stream, length, path)
+        made = os.path.join(staging, "book")
+        with _importing:
+            try:
+                b, _ = importer.import_file(path, made, title=_line(title), author=_line(author),
+                                            source=_line(source) or name)
+            except ValueError as e:
+                message = str(e).replace(path, name)
+                raise UploadError(re.sub(r"give --(title|author)", lambda m: f"fill in {m[1].title()}",
+                                         message)) from None
+            return _place(made, root, folder or slug(b["title"])), b
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def sweep(root):
+    """Removes the staging folders a killed server left in `root`. The caller holds the lock that
+    keeps every other server off `root`."""
+    for entry in os.scandir(root):
+        if entry.name.startswith(STAGING) and entry.is_dir(follow_symlinks=False):
+            shutil.rmtree(entry.path, ignore_errors=True)
+
+
+def _line(value):
+    """`value` as one line without control characters, or None when nothing is left."""
+    kept = "".join(c for c in " ".join((value or "").split()) if unicodedata.category(c) not in ("Cc", "Cs"))
+    return kept or None
+
+
+def _receive(stream, length, path):
+    with open(path, "wb") as f:
+        while length:
+            chunk = stream.read(min(length, CHUNK))
+            if not chunk:
+                raise UploadError("the upload stopped before the whole file arrived")
+            f.write(chunk)
+            length -= len(chunk)
+
+
+def _place(made, root, wanted):
+    """Renames the folder `made` to `wanted` in `root`, numbered while taken; returns the name."""
+    number = 1
+    while True:
+        name = wanted if number == 1 else f"{wanted}-{number}"
+        target = os.path.join(root, name)
+        if not os.path.lexists(target):
+            if os.path.dirname(os.path.realpath(target)) != root:
+                raise UploadError(f"{name}: not a folder name")
+            os.rename(made, target)
+            return name
+        number += 1

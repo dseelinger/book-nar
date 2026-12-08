@@ -18,7 +18,10 @@ async function api(method, path, body) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body || {});
   }
-  const r = await fetch(path, init);
+  return answer(await fetch(path, init));
+}
+
+async function answer(r) {
   const type = r.headers.get("Content-Type") || "";
   const data = type.startsWith("application/json") ? await r.json() : await r.text();
   if (!r.ok) {
@@ -100,6 +103,7 @@ function showFolder(s) {
   const saved = s.saved_books_folder;
   $("folder").hidden = !folder;
   library.savedFolder = saved || folder;
+  library.folder = folder;
   setText($("folder-path"), folder || "");
   const pending = !!saved && saved !== folder;
   setText($("folder-restart"), pending ? `book-nar uses ${saved} after it restarts. The books in ${folder} stay `
@@ -231,7 +235,8 @@ function bookCard(b, queued, q) {
   const listenButton = () => button("Listen", () => openListen(b.book), "link-button");
   const voiceButton = (text) => button(text, () => showView("voice", b.book), "link-button");
   const narrateButton = (text) => button(text, () => change(async () => {
-    await api("POST", "/api/queue", { book: b.book });
+    await api("POST", "/api/queue", { book: b.book, chapters: pickedChapters(b.book) });
+    forgetChapters(b.book);
     await api("POST", "/api/start");
   }), "link-button");
   const rank = queued.indexOf(b);
@@ -406,17 +411,150 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     change(async () => {
       await api("POST", "/api/queue", job);
+      forgetChapters(job.book);
       if ($("add-chapters").value.trim() === (job.chapters || "")) $("add-chapters").value = "";
       showView("library");
     });
   });
   setupFolder();
+  setupUpload();
   setupListen();
   setupVoice();
   const hash = location.hash.slice(1);
   showView(VIEWS.includes(hash) ? hash : "library");
   setInterval(refresh, POLL_MS);
 });
+
+// Add a book: upload a file or pasted text, then choose its chapters.
+
+const MAX_UPLOAD = 50 * 1024 * 1024;
+const PICKS = "booknar.chapters";
+const upload = { paste: false, found: null };
+
+// The chapters checked when a book was added, kept until it is first queued.
+function savedPicks() {
+  try {
+    return JSON.parse(localStorage.getItem(PICKS)) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function pickKey(book) {
+  return `${library.folder || ""}\n${book}`;
+}
+
+// A `chapters` value for `/api/queue`, or null for every chapter but front matter.
+function pickedChapters(book) {
+  return savedPicks()[pickKey(book)] || null;
+}
+
+function keepChapters(book, chapters) {
+  const picks = savedPicks();
+  if (chapters) picks[pickKey(book)] = chapters;
+  else delete picks[pickKey(book)];
+  localStorage.setItem(PICKS, JSON.stringify(picks));
+}
+
+function forgetChapters(book) {
+  keepChapters(book, null);
+}
+
+function uploadMessage(text) {
+  $("upload-message").textContent = text || "";
+  $("upload-message").hidden = !text;
+}
+
+function chooseSource(paste) {
+  upload.paste = paste;
+  $("source-file").setAttribute("aria-pressed", String(!paste));
+  $("source-paste").setAttribute("aria-pressed", String(paste));
+  $("upload-file-label").hidden = paste;
+  $("upload-text-label").hidden = !paste;
+  uploadMessage("");
+}
+
+async function addBook() {
+  const file = $("upload-file").files[0];
+  const text = $("upload-text").value;
+  if (upload.paste ? !text.trim() : !file) {
+    uploadMessage(upload.paste ? "Paste the book's text first." : "Choose a file first.");
+    return;
+  }
+  // The server refuses these before reading the body, which the browser may report as a failed fetch.
+  if (!upload.paste && !/\.(txt|epub)$/i.test(file.name)) {
+    uploadMessage("A book is added from a .txt or .epub file.");
+    return;
+  }
+  const body = upload.paste ? new Blob([text]) : file;
+  if (body.size > MAX_UPLOAD) {
+    uploadMessage("A book may be at most 50 MB.");
+    return;
+  }
+  const query = new URLSearchParams({
+    name: upload.paste ? "pasted.txt" : file.name,
+    title: $("upload-title").value.trim(),
+    author: $("upload-author").value.trim(),
+  });
+  if (upload.paste) query.set("source", "pasted text");
+  const submit = $("upload-submit");
+  submit.disabled = true;
+  submit.textContent = "Adding…";
+  uploadMessage("");
+  $("found").hidden = true;
+  try {
+    const found = await answer(await fetch(`/api/books?${query}`, {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body,
+    }));
+    $("upload").reset();
+    showFound(found);
+  } catch (e) {
+    uploadMessage(e.message);
+  }
+  submit.disabled = false;
+  submit.textContent = "Add book";
+}
+
+function showFound(found) {
+  upload.found = found;
+  const count = found.chapters.length;
+  $("found-book").textContent = `${found.title}, ${found.author}. Added to the folder ${found.book}.`;
+  $("found-figures").textContent = `${number(count)} ${count === 1 ? "chapter" : "chapters"}, `
+    + `${number(found.words)} words.`;
+  $("found-chapters").replaceChildren(...found.chapters.map((c) => {
+    const label = el("label", null, c.front_matter ? "front" : "");
+    const box = el("input");
+    box.type = "checkbox";
+    box.value = c.number;
+    box.checked = !c.front_matter;
+    box.onchange = pickChapters;
+    label.append(box, el("span", c.number, "chapter-number"), el("span", c.title, "chapter-name"),
+      el("span", c.front_matter ? "front matter" : `${number(c.words)} words`, "muted"));
+    return label;
+  }));
+  pickChapters();
+  $("found").hidden = false;
+  $("found-heading").focus();
+}
+
+// Saves the checked chapters; the usual choice, all but front matter, is saved as nothing.
+function pickChapters() {
+  const checked = [...$("found-chapters").querySelectorAll("input:checked")].map((box) => Number(box.value));
+  const usual = upload.found.chapters.filter((c) => !c.front_matter).map((c) => c.number);
+  $("found-none").hidden = checked.length > 0;
+  $("found-next").disabled = !checked.length;
+  keepChapters(upload.found.book, checked.join() === usual.join() ? null : checked.join());
+}
+
+function setupUpload() {
+  $("source-file").onclick = () => chooseSource(false);
+  $("source-paste").onclick = () => chooseSource(true);
+  $("upload").addEventListener("submit", (event) => {
+    event.preventDefault();
+    addBook();
+  });
+  $("found-next").onclick = () => showView("voice", upload.found.book);
+}
 
 // Listen: play a book's narrated chapters with the current sentence highlighted.
 
@@ -826,7 +964,7 @@ async function loadVoice(wanted) {
     return o;
   }));
   if (!list.length) {
-    voiceMessage("No books yet. Import one with run.ps1 import.");
+    voiceMessage("No books yet. Add one with Add a book.");
     return;
   }
   const name = list.some((b) => b.book === keep) ? keep

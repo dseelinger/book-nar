@@ -207,6 +207,25 @@ input {
   border-radius: 6px;
   padding: 0.35rem 0.5rem;
 }
+.card {
+  margin-top: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.card h3 { margin-top: 0; font-size: 1.1rem; color: var(--fg); }
+#upload .wide { flex: 1 1 100%; min-width: 0; }
+#upload input, #upload textarea { width: 100%; }
+#upload-message { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.source-tabs { display: flex; flex-wrap: wrap; flex: 1 1 100%; gap: 0.4rem; }
+.source-tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+#found p { overflow-wrap: anywhere; }
+#found fieldset { margin: 0 0 0.75rem; padding: 0; border: none; min-width: 0; }
+#found legend { padding: 0; font-weight: 600; }
+.found-chapters { max-height: 20rem; overflow: auto; }
+.found-chapters label { flex-direction: row; align-items: baseline; gap: 0.5rem; padding: 0.2rem 0; color: var(--fg); font-size: 0.9rem; }
+.found-chapters label.front { color: var(--muted); }
 #add-book { width: 14rem; }
 #add-chapters { width: 12rem; }
 #add-batch { width: 5rem; }

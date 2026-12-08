@@ -5,6 +5,10 @@ is 404. A request that changes something must carry a JSON body, and an `Origin`
 must name the same host and port as `Host`. When listening on a loopback address, `Host` must be a loopback
 name, which blocks DNS rebinding.
 
+`POST /api/books?name=<file name>&title=&author=&source=&folder=` is the exception to the JSON rule:
+its body is a `.txt` or `.epub` file sent as `application/octet-stream`, of at most `upload.MAX_BYTES`,
+which `upload.add` imports into a new folder in the books folder. Only `name` is required.
+
 One server at a time serves a books folder: it holds the lock file `<books>/serving.lock` (see
 `narration.locked`) from before it reads the queue until after its runner has closed. It binds its
 port exclusively.
@@ -23,6 +27,7 @@ folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 """
 
 import http.server
+import io
 import ipaddress
 import json
 import os
@@ -31,7 +36,7 @@ import socket
 import sys
 import urllib.parse
 
-from booknar import design, jobs, library, listen, narration, narrator, runner
+from booknar import design, jobs, library, listen, narration, narrator, runner, upload
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -154,7 +159,13 @@ class Api:
         if origin is not None and \
                 urllib.parse.urlsplit(origin).netloc.lower() != (headers.get("Host") or "").strip().lower():
             return text(403, "cross-origin request refused")
-        if (headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+        sent = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if method == "POST" and path == "/api/books":
+            # Neither accepted type can be sent cross-origin without a preflight, which gets no answer.
+            if sent != "application/octet-stream":
+                return text(415, "send application/octet-stream")
+            return self.add_book(urllib.parse.parse_qs(target.partition("?")[2]), headers, body)
+        if sent != "application/json":
             return text(415, "send application/json")
         try:
             data = json.loads(body or b"{}")
@@ -173,6 +184,27 @@ class Api:
         except (design.DesignError, narration.NarrationError, narrator.NarratorError, SettingsError,
                 OSError) as e:
             return text(400, str(e))
+
+    def add_book(self, query, headers, body):
+        """Imports the uploaded file. `body` is its bytes or a stream of them, read only after the
+        `Content-Length` header is accepted."""
+        length = (headers.get("Content-Length") or "").strip()
+        if not length:
+            return text(411, "send Content-Length")
+        if not (length.isascii() and length.isdigit() and len(length) < 20):
+            return text(400, "bad Content-Length")
+        if int(length) > upload.MAX_BYTES:
+            return text(413, f"a book file may be at most {upload.MAX_BYTES // (1024 * 1024)} MB")
+        given = {key: query.get(key, [None])[0] for key in ("title", "author", "source", "folder")}
+        try:
+            folder, b = upload.add(self.queue.root, io.BytesIO(body) if isinstance(body, bytes) else body,
+                                   int(length), query.get("name", [""])[0], **given)
+        except (ValueError, OSError) as e:
+            return text(400, str(e))
+        chapters = [{"number": n, "id": c["id"], "title": c["title"], "front_matter": c["front_matter"],
+                     "words": c["words"]} for n, c in enumerate(b["chapters"])]
+        return js(201, {"book": folder, "title": b["title"], "author": b["author"],
+                        "words": sum(c["words"] for c in chapters), "chapters": chapters})
 
     def book_folder(self, name):
         """The folder of the book `name` directly inside the books folder, or None."""
@@ -406,9 +438,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if not 0 <= length <= MAX_BODY:
+        if method == "POST" and self.path.split("?", 1)[0] == "/api/books":
+            body = self.rfile  # `Api.add_book` checks the length and reads it in pieces
+        elif not 0 <= length <= MAX_BODY:
             return self.reply(*text(400 if length < 0 else 413, "bad or oversized body"))
-        body = self.rfile.read(length) if length else b""
+        else:
+            body = self.rfile.read(length) if length else b""
         try:
             self.reply(*self.api.handle(method, self.path, self.headers, body))
         except Exception as e:
@@ -464,6 +499,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
         return f"{os.path.realpath(books)} is being served by {who}; nothing started"
 
     with narration.locked(os.path.join(books, LOCK), refusal):
+        upload.sweep(books)
         try:
             server = server_class((host, port), Handler)
         except OSError as e:
@@ -474,8 +510,8 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             server.RequestHandlerClass = handler(Api(run, loopback=loopback, config=config))
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
             if not loopback:
-                print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration and "
-                      f"change the books folder",
+                print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration, "
+                      f"add books and change the books folder",
                       flush=True)
             run.run()
             try:
