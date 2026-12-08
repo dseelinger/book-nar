@@ -7,8 +7,17 @@ import tempfile
 import time
 import unittest
 
-from booknar import engine, gpu, jobs, narration, runner, supervisor
+from booknar import gpu, guard, jobs, narration, runner, settings, supervisor
 from tests.unit.test_jobs import write_book
+
+
+CONFIG_FILE = r"D:\booknar\settings.json"
+CONFIG = {"python": r"D:\venv\python.exe", "base_model": r"D:\models\Qwen3-TTS-12Hz-1.7B-Base",
+          "design_model": r"D:\models\Qwen3-TTS-12Hz-1.7B-VoiceDesign", "guarded_programs": ["a.exe"]}
+
+
+def config(data=None):
+    return settings.Settings(CONFIG_FILE, data=dict(CONFIG) if data is None else data)
 
 
 def batch_line(n, at="2026-12-07T20:00:00Z", eta="2026-12-07T21:47:00+0000"):
@@ -71,14 +80,14 @@ class Runner(unittest.TestCase):
         self.queue = jobs.Queue(self.root)
         self.workers = []
         self.commands = []
-        self.elite = False
+        self.elite = []
 
     def start(self, command):
         self.commands.append(command)
         return self.workers[len(self.commands) - 1]
 
     def runner(self, q=None):
-        r = runner.Runner(q or self.queue, start=self.start, elite_running=lambda: self.elite,
+        r = runner.Runner(q or self.queue, config=config(), start=self.start, elite_running=lambda: self.elite,
                           gpu_memory=lambda: (16303, 2403), finisher=lambda *a, **kw: (lambda chapter: True),
                           echo=None)
         self.addCleanup(r.close, 5)
@@ -154,6 +163,32 @@ class Runner(unittest.TestCase):
         self.assertEqual(len(self.queue.jobs()), 2)
         self.assertFalse(self.queue.running)
 
+    def test_a_narration_job_runs_the_worker_with_the_settings_python_model_and_guarded_programs(self):
+        self.queue.add("typee")
+        self.workers = [Worker()]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: not self.queue.jobs() and r.status()["state"] == "idle")
+        [command] = self.commands
+        self.assertEqual(command[:4], [CONFIG["python"], "-B", "-m", "booknar.worker"])
+        self.assertEqual(command[command.index("--model") + 1], CONFIG["base_model"])
+        self.assertEqual(command[command.index("--guarded") + 1], '["a.exe"]')
+
+    def test_a_design_job_without_a_design_model_setting_fails_naming_the_file_and_the_key(self):
+        self.queue.add_design("typee", "A low voice.", "A line of words.", "English", 1)
+        self.queue.add("moby-dick")
+        r = runner.Runner(self.queue, config=config({"python": "py"}), start=self.start, elite_running=lambda: [],
+                          gpu_memory=lambda: (16303, 2403), echo=None)
+        self.addCleanup(r.close, 5)
+        r.run()
+        r.start()
+        wait_for(lambda: r.status()["state"] == "failed")
+        self.assertEqual(r.status()["error"], f'booknar: {os.path.abspath(CONFIG_FILE)}: '
+                                              f'no "design_model" setting')
+        self.assertEqual(self.commands, [])
+        self.assertEqual(len(self.queue.jobs()), 2)
+        self.assertFalse(self.queue.running)
+
     def test_a_job_whose_book_is_being_narrated_elsewhere_fails_with_that_message_and_stops_the_queue(self):
         self.queue.add("typee")
         self.queue.add("moby-dick")
@@ -170,11 +205,13 @@ class Runner(unittest.TestCase):
 
     def test_pause_while_waiting_for_elite_returns_without_starting_a_worker(self):
         self.queue.add("typee")
-        self.elite = True
+        self.elite = [guard.ELITE]
         r = self.runner()
         r.start()
         wait_for(lambda: r.status()["state"] == "waiting")
-        self.assertRegex(r.status()["elite"]["since"], r"^\d\d:\d\d$")
+        [running] = r.status()["guarded"]
+        self.assertEqual(running["program"], guard.ELITE)
+        self.assertRegex(running["since"], r"^\d\d:\d\d$")
         r.pause()
         wait_for(lambda: r.status()["state"] == "paused", timeout=2)
         self.assertEqual(self.commands, [])
@@ -237,7 +274,9 @@ class Runner(unittest.TestCase):
         self.assertIn("--description=-A low voice.", design)
         self.assertIn("--language=German", design)
         self.assertEqual(design[design.index("--seeds") + 1], "1,2")
-        self.assertEqual(design[design.index("--model") + 1], engine.DESIGN_MODEL)
+        self.assertEqual(design[:2], [CONFIG["python"], "-B"])
+        self.assertEqual(design[design.index("--model") + 1], CONFIG["design_model"])
+        self.assertEqual(design[design.index("--guarded") + 1], '["a.exe"]')
         self.assertEqual(self.commands[1][2:4], ["-m", "booknar.worker"])
         log = r.status()["log"]
         self.assertIn("job 1: Typee (typee), design 2 German voices, seeds 1-2", log)
@@ -254,7 +293,7 @@ class Runner(unittest.TestCase):
 
     def test_a_design_job_needs_the_design_figure_free_on_the_card(self):
         self.queue.add_design("typee", "A low voice.", "A line of words.", "English", 1)
-        r = runner.Runner(self.queue, start=self.start, elite_running=lambda: False,
+        r = runner.Runner(self.queue, config=config(), start=self.start, elite_running=lambda: [],
                           gpu_memory=lambda: (8000, 3000), echo=None)
         self.addCleanup(r.close, 5)
         r.run()

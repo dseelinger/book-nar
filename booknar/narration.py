@@ -28,7 +28,7 @@ import sys
 import time
 
 from booknar import atomic, book, clips, narrator
-from booknar.guard import ELITE, EliteRunning
+from booknar.guard import EliteRunning, is_running
 
 if os.name == "nt":
     import msvcrt
@@ -458,7 +458,8 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
 
 
 def guard(elite_running, pause_requested=None):
-    if elite_running():
-        raise EliteRunning(f"{ELITE} is running; nothing new started")
+    found = elite_running()
+    if found:
+        raise EliteRunning(f"{is_running(found)}; nothing new started")
     if pause_requested and pause_requested():
         raise Paused("paused; nothing new started")

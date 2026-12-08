@@ -7,7 +7,8 @@ place only when it decodes to within 0.1 s of the clips plus the gaps.
 
 After the rename, `work/<chapter id>/encoded.json` records the input hash: the SHA-256 of the
 settings and of each sentence's ID and done record, in order. A chapter's file is current when that
-hash matches the hash of its done records now. Imports no audio library; ffmpeg must be on PATH.
+hash matches the hash of its done records now. Imports no audio library; ffmpeg is the program the
+caller names, `ffmpeg` on PATH by default.
 """
 
 import hashlib
@@ -116,10 +117,11 @@ def is_current(book_dir, chapter, records):
             and os.path.isfile(os.path.join(book_dir, AUDIO, file_name(chapter))))
 
 
-def run_ffmpeg(args):
-    """Runs ffmpeg with `args`. Returns `(exit code, number of bytes written to stdout, stderr text)`."""
+def run_ffmpeg(args, program="ffmpeg"):
+    """Runs ffmpeg, `program`, with `args`. Returns `(exit code, number of bytes written to stdout,
+    stderr text)`."""
     with tempfile.TemporaryFile() as err:
-        p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *args],
+        p = subprocess.Popen([program, "-hide_banner", "-nostdin", "-v", "error", *args],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
         size = 0
         try:

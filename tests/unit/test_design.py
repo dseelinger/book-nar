@@ -7,11 +7,12 @@ import unittest
 import wave
 from unittest import mock
 
-from booknar import book, clips, design, design_worker, engine, jobs, narration, narrator, supervisor
+from booknar import book, clips, design, design_worker, engine, guard, jobs, narration, narrator, supervisor
 from booknar.guard import EliteRunning
 from tests.unit.test_jobs import write_book
 
 DESCRIPTION = "A warm, mature male narrator in his fifties, reading an old sea story aloud."
+SNAPSHOT = r"D:\hf\hub\models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign\snapshots\5ecdb67327fd37bb2e042aab12ff7391903235d3"
 LINE = "The stars were bright tonight, and the long road home ran on beneath them, quiet and cold."
 
 
@@ -141,7 +142,7 @@ class Candidates(unittest.TestCase):
         self.assertEqual(design.check(f" {DESCRIPTION} ", f"{LINE}\n", "French", 8), (DESCRIPTION, LINE))
 
     def test_the_model_name_of_a_hugging_face_snapshot_is_the_repository_name(self):
-        self.assertEqual(design.model_name(engine.DESIGN_MODEL), engine.DESIGN_MODEL_NAME)
+        self.assertEqual(design.model_name(SNAPSHOT), engine.DESIGN_MODEL_NAME)
         self.assertEqual(design.model_name(r"C:\models\Qwen3-TTS-12Hz-1.7B-VoiceDesign"), engine.DESIGN_MODEL_NAME)
 
 
@@ -264,17 +265,17 @@ class Worker(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         fake = fake or engine.FakeDesigner()
         loaded = []
-        with mock.patch("booknar.guard.elite_running", lambda: next(checks)), \
+        with mock.patch("booknar.guard.running", lambda programs: [guard.ELITE] if next(checks) else []), \
                 mock.patch.object(engine.QwenDesigner, "load", lambda path: loaded.append(path) or fake), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = design_worker.main(["--book", self.book_dir, f"--description=-{DESCRIPTION}", "--ref-text", LINE,
-                                       "--language", "English", "--seeds", "3,4", "--model", engine.DESIGN_MODEL,
+                                       "--language", "English", "--seeds", "3,4", "--model", SNAPSHOT,
                                        *extra])
         return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue(), loaded
 
     def test_the_design_worker_prints_the_plan_each_candidate_and_done_as_json_lines(self):
         code, messages, err, loaded = self.run_worker([False] * 3)
-        self.assertEqual((code, err, loaded), (0, "", [engine.DESIGN_MODEL]))
+        self.assertEqual((code, err, loaded), (0, "", [SNAPSHOT]))
         self.assertEqual([m["booknar"] for m in messages], ["plan", "candidate", "candidate", "done"])
         self.assertEqual([m["record"]["seed"] for m in messages[1:3]], [3, 4])
         self.assertEqual(messages[1]["record"]["description"], f"-{DESCRIPTION}")

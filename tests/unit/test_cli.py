@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import cli
+from booknar import cli, guard
 
 
 class Imports(unittest.TestCase):
@@ -47,11 +47,17 @@ class Commands(unittest.TestCase):
         with open(self.wav, "wb") as f:
             f.write(b"RIFF\x04\x00\x00\x00WAVE")
         self.book_dir = os.path.join(self.tmp.name, "book")
+        self.settings = os.path.join(self.tmp.name, "settings.json")
+        self.write_settings(python="python.exe", base_model="Qwen3-TTS-12Hz-1.7B-Base", design_model="VoiceDesign")
+
+    def write_settings(self, **values):
+        with open(self.settings, "w", encoding="utf-8") as f:
+            json.dump(values, f)
 
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(list(argv))
+            code = cli.main(["--settings", self.settings, *argv])
         return code, out.getvalue(), err.getvalue()
 
     def test_import_then_voice_import_write_both_files(self):
@@ -78,15 +84,16 @@ class Commands(unittest.TestCase):
                      "--source", "S")
         self.run_cli("voice", "import", "--book", self.book_dir, "--wav", self.wav, "--ref-text", "Hi.",
                      "--description", "d", "--seed", "1", "--model", "m")
-        with mock.patch("booknar.guard.elite_running", return_value=True):
+        with mock.patch("booknar.guard.running", return_value=[guard.ELITE]) as running:
             code, _, err = self.run_cli("narrate", "--book", self.book_dir, "--chapters", "0",
                                         "--on-elite", "stop")
         self.assertEqual(code, 3)
         self.assertIn("EliteDangerous64.exe is running", err)
+        running.assert_called_with([guard.ELITE])
         self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work")))
 
     def test_narrate_refuses_a_bad_chapter_list_before_starting_anything(self):
-        with mock.patch("booknar.guard.elite_running") as elite:
+        with mock.patch("booknar.guard.running") as elite:
             code, _, err = self.run_cli("narrate", "--book", self.book_dir, "--chapters", "x")
         self.assertEqual(code, 1)
         self.assertIn("not a chapter number", err)
@@ -115,6 +122,43 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 0)
         ffmpeg.assert_not_called()
         self.assertTrue(os.path.isfile(os.path.join(self.book_dir, "manifest.json")))
+
+    def test_narrate_without_a_settings_file_exits_one_naming_the_file_and_the_key(self):
+        self.import_book()
+        os.remove(self.settings)
+        with mock.patch("booknar.guard.running") as running:
+            code, _, err = self.run_cli("narrate", "--book", self.book_dir)
+        self.assertEqual(code, 1)
+        self.assertIn(f'{self.settings}: not found; it must name "', err)
+        running.assert_not_called()
+
+    def test_narrate_without_a_python_setting_exits_one_naming_the_file_and_the_key(self):
+        self.import_book()
+        self.write_settings(base_model="m", design_model="d")
+        with mock.patch("booknar.guard.running") as running:
+            code, _, err = self.run_cli("narrate", "--book", self.book_dir)
+        self.assertEqual(code, 1)
+        self.assertIn(f'booknar: {self.settings}: no "python" setting', err)
+        running.assert_not_called()
+
+    def test_manifest_and_encode_need_no_settings_file(self):
+        self.import_book()
+        os.remove(self.settings)
+        code, _, err = self.run_cli("manifest", "--book", self.book_dir)
+        self.assertEqual((code, err), (0, ""))
+        with open(os.path.join(self.book_dir, "manifest.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["narrator"]["model"], "Qwen3-TTS-12Hz-1.7B-Base")
+        with mock.patch("booknar.encode.run_ffmpeg") as ffmpeg:
+            code, _, err = self.run_cli("encode", "--book", self.book_dir)
+        self.assertEqual((code, err), (0, ""))
+        ffmpeg.assert_not_called()
+
+    def test_the_manifest_names_the_settings_base_model_folder(self):
+        self.import_book()
+        self.write_settings(base_model=os.path.join("models", "Qwen3-TTS-Other"))
+        self.run_cli("manifest", "--book", self.book_dir)
+        with open(os.path.join(self.book_dir, "manifest.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["narrator"]["model"], "Qwen3-TTS-Other")
 
     def test_encode_without_a_book_exits_one(self):
         code, _, err = self.run_cli("encode", "--book", self.book_dir)

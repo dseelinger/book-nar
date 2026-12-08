@@ -63,23 +63,24 @@ class SecondServe(unittest.TestCase):
         self.folder = tmp.name
         self.env = dict(os.environ, PYTHONPATH=REPO, PYTHONDONTWRITEBYTECODE="1")
 
-    def command(self, port):
-        return [sys.executable, "-B", "-m", "booknar", "serve", "--port", str(port)]
+    def command(self, port, folder):
+        return [sys.executable, "-B", "-m", "booknar", "--settings", os.path.join(folder, "settings.json"),
+                "serve", "--port", str(port)]
 
     def run_in(self, folder, port):
-        return subprocess.run(self.command(port), cwd=folder, env=self.env, capture_output=True, text=True,
+        return subprocess.run(self.command(port, folder), cwd=folder, env=self.env, capture_output=True, text=True,
                               timeout=30)
 
     def test_a_second_serve_exits_with_code_1_while_the_first_keeps_running(self):
         port = free_port()
-        first = subprocess.Popen(self.command(port), cwd=self.folder, env=self.env, stdout=subprocess.PIPE,
+        first = subprocess.Popen(self.command(port, self.folder), cwd=self.folder, env=self.env, stdout=subprocess.PIPE,
                                  text=True)
         self.addCleanup(first.stdout.close)
         self.addCleanup(first.wait)
         self.addCleanup(first.kill)
         self.assertIn(f"serving http://127.0.0.1:{port}/", first.stdout.readline())
         # Not `first.pid`: a venv's python.exe runs the interpreter as a child process.
-        with open(os.path.join(self.folder, web.BOOKS, web.LOCK), encoding="utf-8") as f:
+        with open(os.path.join(self.folder, "books", web.LOCK), encoding="utf-8") as f:
             holder = json.load(f)["pid"]
         for other in (port, free_port()):
             second = self.run_in(self.folder, other)

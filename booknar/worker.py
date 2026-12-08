@@ -2,7 +2,7 @@
 
 It narrates in-process and prints one JSON line per message, each with a `booknar` key: `"plan"` and
 `"batch"` (with `text` and `record`), then `"done"` (with `made`). Exit codes: 0 done, 1 refused or
-failed, 3 Elite Dangerous is running, 4 paused.
+failed, 3 a guarded program is running, 4 paused.
 
 With `--pause-file`, the worker exits with 4 before its next batch once that file exists.
 """
@@ -25,8 +25,21 @@ def parser():
     p.add_argument("--chapters")
     p.add_argument("--batch", type=int, required=True)
     p.add_argument("--model", required=True)
+    p.add_argument("--guarded", type=program_list,
+                   help="the programs to wait out, as a JSON list (default: Elite Dangerous)")
     p.add_argument("--pause-file", help="pause before the next batch once this file exists")
     return p
+
+
+def program_list(text):
+    """`--guarded`: a JSON list of program names."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = None
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a JSON list of program names")
+    return value
 
 
 def emit(kind, **fields):
@@ -37,11 +50,12 @@ def main(argv=None):
     args = parser().parse_args(argv)
     from booknar import clips, engine, guard
     pause_file = args.pause_file
+    programs = list(guard.DEFAULT) if args.guarded is None else args.guarded
     try:
         numbers = narration.parse_chapters(args.chapters) if args.chapters else None
         made = narration.narrate(
             args.book, numbers=numbers, batch=args.batch, writer=clips.FlacWriter(),
-            elite_running=guard.elite_running,
+            elite_running=lambda: guard.running(programs),
             report=lambda kind, text, record: emit(kind, text=text, record=record),
             pause_requested=(lambda: os.path.exists(pause_file)) if pause_file else None,
             open_engine=lambda wav, ref_text: engine.QwenEngine.load(wav, ref_text, model_path=args.model))

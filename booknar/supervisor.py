@@ -1,9 +1,9 @@
-"""`narrate`: runs the narration worker as a child process under the voices venv and watches it.
+"""`narrate`: runs the narration worker as a child process under the settings' Python and watches it.
 
-Before each start it refuses a book another process is narrating, waits out Elite Dangerous (or
+Before each start it refuses a book another process is narrating, waits out the guarded programs (or
 stops, with `on_elite="stop"`) and checks that the card has the free memory the batch size needs.
-When the worker exits 3 because Elite started, the model's GPU memory is released with the process
-and a new worker is started once Elite has exited.
+When the worker exits 3 because a guarded program started, the model's GPU memory is released with
+the process and a new worker is started once none is running.
 `finish` is called with a chapter ID when the worker reports that chapter's last sentence done, and
 with None after each worker exits. `halt` ends the run without a new start: `Process.pause` lets the
 worker finish its batch first, `Process.stop` does not. Imports no audio or model library.
@@ -18,34 +18,45 @@ import tempfile
 import time
 import uuid
 
-from booknar import gpu, worker
-from booknar.guard import ELITE
+from booknar import gpu, settings, worker
+from booknar.guard import has_exited, is_running
 
-PYTHON = r"C:\dev\the-heavens-declare\data\spikes\voices\venv\Scripts\python.exe"
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = settings.REPO
 POLL_S = 30
 TAIL = 20
 PAUSED = worker.PAUSED
 
 
-def worker_command(book, *, batch, model, chapters=None, python=PYTHON):
+def guarded_args(guarded):
+    return ["--guarded", json.dumps(list(guarded))]
+
+
+def worker_command(book, *, batch, model, chapters=None, python=None, guarded=None):
+    """`python` and `guarded` default to the default settings file's `python` and `guarded_programs`."""
+    python = python or settings.Settings().python
+    guarded = settings.Settings().guarded_programs if guarded is None else guarded
     command = [python, "-B", "-m", "booknar.worker", "--book", book, "--batch", str(batch), "--model", model]
     if chapters:
         command += ["--chapters", chapters]
-    return command
+    return command + guarded_args(guarded)
 
 
-def design_command(book, *, description, ref_text, language, seeds, model, python=PYTHON):
+def design_command(book, *, description, ref_text, language, seeds, model, python=None, guarded=None):
+    """`python` and `guarded` default as in `worker_command`."""
+    python = python or settings.Settings().python
+    guarded = settings.Settings().guarded_programs if guarded is None else guarded
     return [python, "-B", "-m", "booknar.design_worker", "--book", book, f"--description={description}",
             f"--ref-text={ref_text}", f"--language={language}", "--seeds", ",".join(map(str, seeds)),
-            "--model", model]
+            "--model", model, *guarded_args(guarded)]
 
 
-def worker_env(environ=None):
-    """The worker's environment: offline, no bytecode written, `HF_HOME` inside the repository unless
-    set, and the repository on `PYTHONPATH`."""
+def worker_env(environ=None, hf_home=None):
+    """The worker's environment: offline, no bytecode written, `HF_HOME` set to `hf_home` (when None,
+    the environment's, else `.hf-home` in the repository), and the repository on `PYTHONPATH`."""
     env = dict(os.environ if environ is None else environ)
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    if hf_home:
+        env["HF_HOME"] = hf_home
     env.setdefault("HF_HOME", os.path.join(REPO, ".hf-home"))
     path = env.get("PYTHONPATH")
     env["PYTHONPATH"] = REPO + (os.pathsep + path if path else "")
@@ -93,8 +104,8 @@ class Process:
             pass
 
 
-def start_process(command):
-    return Process(command, worker_env())
+def start_process(command, hf_home=None):
+    return Process(command, worker_env(hf_home=hf_home))
 
 
 def message(line):
@@ -164,13 +175,16 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
               finish=None, sleep=None, poll_s=POLL_S, out=None, err=None, halt=None, on_message=None,
               held=None, need_for=None, unit="sentences", verb="narrated"):
     """Runs `start(command)` until the worker finishes. Returns the exit code: 0 done, 1 refused or
-    failed, 3 Elite Dangerous is running and `on_elite` is `"stop"`, 4 halted.
+    failed, 3 a guarded program is running and `on_elite` is `"stop"`, 4 halted.
+
+    `elite_running()` returns the guarded programs that are running (see `guard.running`); any true
+    value counts as running.
 
     `held()` returns why the book is being narrated elsewhere, or None. It is checked before each
-    start, ahead of Elite and memory; a message refuses the start with 1.
+    start, ahead of the guard and memory; a message refuses the start with 1.
 
     `finish(chapter id or None)` returns False when it failed; the run then ends with 1, not 0.
-    `halt()` is checked before each start, between Elite checks, and when a worker exits with other
+    `halt()` is checked before each start, between guard checks, and when a worker exits with other
     than 0; when it is true no worker is started and the run ends with 4. The caller that sets it
     pauses or stops the running worker itself, and makes `sleep` return early.
 
@@ -208,16 +222,18 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
             return stopped()
         if refused():
             return 1
-        if elite_running():
+        found = elite_running()
+        if found:
             if on_elite == "stop":
-                print(f"booknar: {ELITE} is running; nothing new started", file=err)
+                print(f"booknar: {is_running(found)}; nothing new started", file=err)
                 return 3
-            print(f"{ELITE} is running; waiting for it to exit, checking every {poll_s} s", file=out, flush=True)
+            them = "them" if isinstance(found, list) and len(found) > 1 else "it"
+            print(f"{is_running(found)}; waiting for {them} to exit, checking every {poll_s} s", file=out, flush=True)
             while elite_running():
                 if halted():
                     return stopped()
                 sleep(poll_s)
-            print(f"{ELITE} has exited", file=out, flush=True)
+            print(has_exited(found), file=out, flush=True)
             if halted():
                 return stopped()
             if refused():
@@ -236,9 +252,9 @@ def supervise(command, *, batch, min_free_mb=None, on_elite="wait", elite_runnin
             return stopped()
         if code == 3:
             if on_elite == "stop":
-                print(f"booknar: {ELITE} started; the worker stopped after {made} {unit}", file=err)
+                print(f"booknar: a guarded program started; the worker stopped after {made} {unit}", file=err)
                 return 3
-            print(f"{ELITE} started; the worker stopped and released the GPU", file=out, flush=True)
+            print("a guarded program started; the worker stopped and released the GPU", file=out, flush=True)
             continue
         print(f"booknar: the worker exited with code {code}; its last lines:", file=err)
         for line in tail:

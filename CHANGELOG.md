@@ -8,6 +8,14 @@
 
 ## Unreleased
 
+- Added: book-nar reads the Python, the model folders, `HF_HOME`, the books folder, ffmpeg and the
+  programs the guard watches from `settings.json` in the repository root (`--settings` names another
+  file); `settings.example.json` lists the keys. A command that needs a key the file lacks exits with
+  code 1, naming the file and the key, and `run.ps1` refuses in the same way without `python`.
+- Changed: the guard waits for every program in `guarded_programs`, `EliteDangerous64.exe` by
+  default, and `[]` watches nothing. The page names each one that is running and since when.
+- Changed: `serve` finds a relative books folder beside `settings.json`, not in the current folder.
+
 - Added: `run.ps1 import` reads a book from a `chapters.json` into `books/<slug>/book.json`, with an ID,
   word count and SHA-256 for every chapter, paragraph and sentence, and `run.ps1 voice import` records
   the narrator clip, its reference text and how it was designed.

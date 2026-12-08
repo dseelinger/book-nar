@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -30,7 +31,7 @@ class TakenPort:
 class FakeRunner:
     made = []
 
-    def __init__(self, queue, model=None):
+    def __init__(self, queue, config=None, model=None):
         self.queue = queue
         self.closed = False
         FakeRunner.made.append(self)
@@ -110,16 +111,23 @@ class Serve(unittest.TestCase):
 
     def test_serve_exits_with_code_1_when_the_books_folder_is_held(self):
         err = io.StringIO()
-        cwd = os.getcwd()
-        os.chdir(os.path.dirname(self.books))
+        config = os.path.join(os.path.dirname(self.books), "settings.json")
         fakes = mock.patch.dict(web.serve.__kwdefaults__,
                                 {"server_class": FakeServer, "runner_class": FakeRunner})
-        try:
-            with fakes, self.lock(), contextlib.redirect_stderr(err):
-                self.assertEqual(cli.main(["serve"]), 1)
-        finally:
-            os.chdir(cwd)
+        with fakes, self.lock(), contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["--settings", config, "serve"]), 1)
         self.assertIn("is being served by process", err.getvalue())
+
+    def test_serve_finds_a_relative_books_folder_beside_the_settings_file(self):
+        folder = os.path.dirname(self.books)
+        config = os.path.join(folder, "settings.json")
+        with open(config, "w", encoding="utf-8") as f:
+            json.dump({"books": "shelf"}, f)
+        fakes = mock.patch.dict(web.serve.__kwdefaults__,
+                                {"server_class": FakeServer, "runner_class": FakeRunner})
+        with fakes, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["--settings", config, "serve"]), 0)
+        self.assertEqual(FakeRunner.made[0].queue.root, os.path.realpath(os.path.join(folder, "shelf")))
 
 
 if __name__ == "__main__":

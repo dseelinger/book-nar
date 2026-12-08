@@ -1,0 +1,9 @@
+{
+  "python": "C:\\path\\to\\venv\\Scripts\\python.exe",
+  "base_model": "C:\\path\\to\\Qwen3-TTS-12Hz-1.7B-Base",
+  "design_model": "C:\\path\\to\\Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+  "hf_home": ".hf-home",
+  "books": "books",
+  "ffmpeg": "ffmpeg",
+  "guarded_programs": ["EliteDangerous64.exe"]
+}

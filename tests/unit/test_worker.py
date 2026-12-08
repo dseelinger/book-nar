@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import atomic, book, clips, engine, narrator, worker
+from booknar import atomic, book, clips, engine, guard, narrator, worker
 
 
 class Worker(unittest.TestCase):
@@ -24,11 +24,17 @@ class Worker(unittest.TestCase):
             f.write(b"RIFF\x04\x00\x00\x00WAVE")
         narrator.import_voice(self.book_dir, wav, ref_text="Hi.", description="d", seed=7, model="m")
 
-    def run_worker(self, elite_checks, extra=(), fake=None):
+    def run_worker(self, elite_checks, extra=(), fake=None, watched=None):
         checks = iter(elite_checks)
+
+        def running(programs):
+            if watched is not None:
+                watched.append(programs)
+            return [guard.ELITE] if next(checks) else []
+
         out, err = io.StringIO(), io.StringIO()
         fake = fake or engine.FakeEngine()
-        with mock.patch("booknar.guard.elite_running", lambda: next(checks)), \
+        with mock.patch("booknar.guard.running", running), \
                 mock.patch.object(engine.QwenEngine, "load", lambda wav, ref_text, model_path: fake), \
                 mock.patch.object(clips, "FlacWriter", clips.WavWriter), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -71,6 +77,16 @@ class Worker(unittest.TestCase):
         self.assertIn("EliteDangerous64.exe is running", err)
         done = os.listdir(os.path.join(self.book_dir, "work", "c000"))
         self.assertEqual(sorted(f for f in done if f.endswith(".wav")), ["c000.p001.s001.wav", "c000.p001.s002.wav"])
+
+    def test_the_worker_watches_the_programs_it_is_given(self):
+        watched = []
+        self.run_worker([False] * 4, extra=["--guarded", '["OBS64.exe", "x.exe"]'], watched=watched)
+        self.assertEqual(watched, [["OBS64.exe", "x.exe"]] * 4)
+
+    def test_the_worker_watches_elite_when_given_no_list(self):
+        watched = []
+        self.run_worker([False] * 4, watched=watched)
+        self.assertEqual(watched[0], [guard.ELITE])
 
     def test_a_refused_book_exits_one_with_a_message(self):
         os.remove(os.path.join(self.book_dir, book.FILE))

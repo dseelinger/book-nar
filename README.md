@@ -3,9 +3,26 @@ Audio book narration tool.
 
 ## Usage
 
-`run.ps1` runs `python -m booknar` with the voices venv's Python, offline, with `HF_HOME` set to
-`.hf-home` in the repository. Run it from the repository root; paths are relative to the current
-folder.
+The machine's paths are in `settings.json` in the repository root, which git ignores. Copy
+`settings.example.json` to `settings.json` and fill in:
+
+| Key | What it is | Default |
+|---|---|---|
+| `python` | The Python that has PyTorch and `qwen_tts` | required to narrate or design |
+| `base_model` | The Qwen3-TTS 1.7B Base model folder | required to narrate |
+| `design_model` | The Qwen3-TTS 1.7B VoiceDesign model folder | required to design a voice |
+| `hf_home` | `HF_HOME` for the worker | `.hf-home` |
+| `books` | The books folder `serve` uses | `books` |
+| `ffmpeg` | ffmpeg, with libopus | `ffmpeg`, on PATH |
+| `guarded_programs` | Programs that must not share the GPU with Qwen | `["EliteDangerous64.exe"]` |
+
+A relative path is relative to the folder of `settings.json`; a program named without a folder is
+looked up on PATH. A command that needs a key the file lacks exits with code 1, naming the file and
+the key. `python -m booknar --settings <file>` reads another file.
+
+`run.ps1` runs `python -m booknar` with the Python that `settings.json` names, offline, with
+`HF_HOME` set to `.hf-home` in the repository. Run it from the repository root; paths given as
+arguments are relative to the current folder.
 
 Import a book from a `chapters.json` in the d47 spike layout. This writes `books/moby-dick/book.json`
 with an ID, word count and SHA-256 for every chapter, paragraph and sentence:
@@ -34,11 +51,12 @@ card's memory in use:
 .\run.ps1 narrate --book books/moby-dick --chapters 19
 ```
 
-`narrate` loads the model in a child process and watches it. Qwen and Elite Dangerous cannot share
-the GPU, so before starting that process it checks for `EliteDangerous64.exe`, and while the game
-runs it waits, checking every 30 s. When the game starts mid-run, the child process stops before its
-next batch and exits, which frees all of its GPU memory, and a new one starts once the game has
-exited. With `--on-elite stop`, `narrate` exits with code 3 instead of waiting. `narrate` refuses a
+`narrate` loads the model in a child process and watches it. Qwen cannot share the GPU with the
+programs in `guarded_programs`, `EliteDangerous64.exe` by default, so before starting that process it
+checks for them with one `tasklist` call, and while any of them runs it waits, checking every 30 s.
+When one starts mid-run, the child process stops before its next batch and exits, which frees all of
+its GPU memory, and a new one starts once none is running. `guarded_programs: []` watches nothing.
+With `--on-elite stop`, `narrate` exits with code 3 instead of waiting. `narrate` refuses a
 book that another `narrate` or a `serve` job is narrating, naming that process and when it started,
 and exits with code 1.
 
@@ -56,7 +74,7 @@ would fit:
 `--min-free-mb` replaces the figure from the table, and a batch above 8 needs it.
 
 When every sentence of a chapter is done, `narrate` joins its clips with 0.3 s of silence between
-sentences and 0.8 s between paragraphs and encodes them with ffmpeg (on PATH, with libopus) as mono
+sentences and 0.8 s between paragraphs and encodes them with ffmpeg (the `ffmpeg` setting, with libopus) as mono
 Opus at 32 kbps: chapter 19 becomes `books/moby-dick/audio/019.opus`. It then writes
 `books/moby-dick/manifest.json`, which lists every chapter, paragraph and sentence with where each
 sentence starts and ends in its chapter's file. [docs/manifest.md](docs/manifest.md) documents the
@@ -77,7 +95,8 @@ format. A chapter is encoded again when any of its clips changes; the FLAC clips
 ```
 
 **Progress** shows the job's book and chapter, sentences done in the chapter and in the job, the
-speed, the finish time, whether Elite Dangerous is running and since when, the card's free memory
+speed, the finish time, which guarded programs are running and since when (such as
+"EliteDangerous64.exe running since 21:04"), the card's free memory
 and the last lines of the log. The figures are the worker's own, as in `narrate`'s progress line.
 
 **Queue** adds a book by its folder inside `books/`, with chapters (as `--chapters` takes them) and

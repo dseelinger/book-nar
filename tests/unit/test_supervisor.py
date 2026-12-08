@@ -5,8 +5,9 @@ import unittest
 
 from booknar import gpu, guard, supervisor
 
-ELITE_UP = ("\r\nEliteDangerous64.exe         21344 Console                    1  9,876,543 K\r\n")
-ELITE_DOWN = "INFO: No tasks are running which match the specified criteria.\r\n"
+ELITE_DOWN = ('"System Idle Process","0","Services","0","8 K"\r\n'
+              '"python.exe","5120","Console","1","48,212 K"\r\n')
+ELITE_UP = ELITE_DOWN + '"EliteDangerous64.exe","21344","Console","1","9,876,543 K"\r\n'
 COMMAND = ["python", "-m", "booknar.worker", "--book", "b", "--batch", "8", "--model", "m"]
 
 
@@ -278,8 +279,36 @@ class Supervisor(unittest.TestCase):
 
 class Readings(unittest.TestCase):
     def test_tasklist_output_with_elite_is_read_as_running(self):
-        self.assertTrue(guard.elite_in(ELITE_UP))
-        self.assertFalse(guard.elite_in(ELITE_DOWN))
+        self.assertEqual(guard.running_in(ELITE_UP, guard.DEFAULT), [guard.ELITE])
+        self.assertEqual(guard.running_in(ELITE_DOWN, guard.DEFAULT), [])
+
+    def test_two_guarded_programs_are_both_read_as_running_whatever_their_letter_case(self):
+        output = ELITE_UP + '"OBS64.EXE","7788","Console","1","312,004 K"\r\n'
+        commands = []
+
+        def run(command, **kw):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, output, "")
+
+        found = guard.running(["EliteDangerous64.exe", "obs64.exe", "blender.exe"], run=run)
+        self.assertEqual(found, ["EliteDangerous64.exe", "obs64.exe"])
+        self.assertEqual(commands, [["tasklist", "/FO", "CSV", "/NH"]])
+        self.assertEqual(guard.is_running(found), "EliteDangerous64.exe and obs64.exe are running")
+
+    def test_a_process_with_a_non_ascii_name_does_not_stop_the_reading(self):
+        raw = (ELITE_UP + '"Püng.exe","36520","Console","1","5,532 K"\r\n').encode("cp437")
+
+        def run(command, **kw):
+            return subprocess.CompletedProcess(command, 0, raw.decode(kw["encoding"], kw["errors"]), "")
+
+        self.assertEqual(guard.running(["EliteDangerous64.exe", "püng.exe"], run=run),
+                         ["EliteDangerous64.exe", "püng.exe"])
+
+    def test_an_empty_guarded_list_watches_nothing_and_runs_no_tasklist(self):
+        def run(command, **kw):
+            raise AssertionError("tasklist ran")
+
+        self.assertEqual(guard.running([], run=run), [])
 
     def test_a_failed_tasklist_raises_oserror(self):
         with self.assertRaises(OSError):
@@ -296,14 +325,21 @@ class Readings(unittest.TestCase):
     def test_largest_batch_is_the_biggest_whose_figure_fits(self):
         self.assertEqual([gpu.largest_batch(mb) for mb in (6499, 6500, 9199, 13900)], [None, 2, 4, 8])
 
-    def test_the_worker_runs_under_the_voices_venv_offline_without_writing_bytecode(self):
-        command = supervisor.worker_command("books/b", batch=4, model="m", chapters="19")
-        self.assertEqual(command[:4], [supervisor.PYTHON, "-B", "-m", "booknar.worker"])
-        self.assertEqual(command[-2:], ["--chapters", "19"])
-        env = supervisor.worker_env({"PYTHONPATH": "x"})
-        self.assertEqual((env["PYTHONDONTWRITEBYTECODE"], env["HF_HUB_OFFLINE"]), ("1", "1"))
+    def test_the_worker_runs_under_the_settings_python_offline_without_writing_bytecode(self):
+        command = supervisor.worker_command("books/b", batch=4, model="m", chapters="19",
+                                            python=r"D:\venv\python.exe", guarded=["a.exe"])
+        self.assertEqual(command[:4], [r"D:\venv\python.exe", "-B", "-m", "booknar.worker"])
+        self.assertEqual(command[-4:], ["--chapters", "19", "--guarded", '["a.exe"]'])
+        env = supervisor.worker_env({"PYTHONPATH": "x"}, hf_home=r"D:\hf")
+        self.assertEqual((env["PYTHONDONTWRITEBYTECODE"], env["HF_HUB_OFFLINE"], env["HF_HOME"]),
+                         ("1", "1", r"D:\hf"))
         self.assertTrue(env["PYTHONPATH"].startswith(supervisor.REPO))
         self.assertTrue(env["PYTHONPATH"].endswith("x"))
+
+    def test_an_empty_guarded_list_reaches_the_worker_as_an_empty_list(self):
+        command = supervisor.design_command("books/b", description="d", ref_text="r", language="English",
+                                            seeds=[1], model="m", python="py", guarded=[])
+        self.assertEqual(command[-2:], ["--guarded", "[]"])
 
 
 if __name__ == "__main__":

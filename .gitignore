@@ -222,6 +222,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# book-nar: this machine's settings; settings.example.json is the committed template
+settings.json
+
 # book-nar: generated audio, books, model caches and weights are never committed
 books/
 .hf-home/

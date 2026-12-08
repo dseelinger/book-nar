@@ -30,7 +30,6 @@ import urllib.parse
 
 from booknar import design, jobs, listen, narration, narrator, runner
 
-BOOKS = "books"
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}
@@ -380,7 +379,8 @@ class Server(http.server.ThreadingHTTPServer):
         super().server_bind()
 
 
-def serve(host, port, *, model=None, books=BOOKS, server_class=Server, runner_class=runner.Runner):
+def serve(host, port, *, books, config=None, model=None, server_class=Server, runner_class=runner.Runner):
+    """Serves the books folder `books`; `config` and `model` are handed to the runner."""
     os.makedirs(books, exist_ok=True)
     shown = f"[{host}]" if ":" in host else host
 
@@ -393,7 +393,7 @@ def serve(host, port, *, model=None, books=BOOKS, server_class=Server, runner_cl
         except OSError as e:
             raise OSError(f"cannot listen on {shown}:{port}: {e.strerror or e}; nothing started") from None
         try:
-            run = runner_class(jobs.Queue(books), model=model)
+            run = runner_class(jobs.Queue(books), config=config, model=model)
             loopback = is_loopback(host)
             server.RequestHandlerClass = handler(Api(run, loopback=loopback))
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)

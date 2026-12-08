@@ -3,6 +3,9 @@
 
 `QwenEngine` imports torch and qwen_tts only in `load`. `FakeEngine` is stdlib, for tests.
 `QwenDesigner` and `FakeDesigner` make narrator voices from a description.
+
+`BASE_MODEL` and `DESIGN_MODEL` are the default settings file's `base_model` and `design_model`,
+read on first use. The commands pass the paths from the settings they were given instead.
 """
 
 import array
@@ -10,11 +13,16 @@ from collections import namedtuple
 
 from booknar import gpu
 
-BASE_MODEL = r"C:\dev\the-heavens-declare\data\spikes\voices\hf\local\Qwen3-TTS-12Hz-1.7B-Base"
-DESIGN_MODEL = (r"C:\dev\the-heavens-declare\data\spikes\voices\hf\hub\models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign"
-                r"\snapshots\5ecdb67327fd37bb2e042aab12ff7391903235d3")
+BASE_MODEL_NAME = "Qwen3-TTS-12Hz-1.7B-Base"
 DESIGN_MODEL_NAME = "Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 LANGUAGE = "English"
+
+
+def __getattr__(name):
+    if name in ("BASE_MODEL", "DESIGN_MODEL"):
+        from booknar import settings
+        return settings.Settings().get(name.lower())
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # clips: one per text, in order; together: how many sentences each model call generated.
 Generated = namedtuple("Generated", "clips sample_rate together")
@@ -39,7 +47,7 @@ class QwenEngine:
         self._torch = torch
 
     @classmethod
-    def load(cls, narrator_wav, ref_text, model_path=BASE_MODEL):
+    def load(cls, narrator_wav, ref_text, model_path):
         """Loads the Base model on `cuda:0` and builds the voice-clone prompt from the narrator clip."""
         import soundfile as sf
         import torch
@@ -94,7 +102,7 @@ class QwenDesigner:
         self._torch = torch
 
     @classmethod
-    def load(cls, model_path=DESIGN_MODEL):
+    def load(cls, model_path):
         """Loads the VoiceDesign model on `cuda:0`."""
         import torch
         from qwen_tts import Qwen3TTSModel

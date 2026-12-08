@@ -37,7 +37,7 @@ function number(n) {
 const STATES = {
   idle: "Idle",
   running: "Running",
-  waiting: "Waiting for Elite Dangerous",
+  waiting: "Waiting for a guarded program to exit",
   pausing: "Pausing: finishing the batch in progress",
   stopping: "Stopping",
   paused: "Paused",
@@ -49,11 +49,11 @@ function showStatus(s) {
   let state = STATES[s.state] || s.state;
   let cls = "";
   if (s.state === "idle" && !s.running) state = "Idle: press Start to run the queue";
-  if (s.elite && s.elite.running) {
-    const since = s.elite.since ? ` since ${s.elite.since}` : "";
-    if (s.state === "waiting") state = `Paused, Elite running${since}`;
-    else if (s.state === "running") state = `Running. Elite running${since}: the worker stops before its next batch`;
-    else state = `${state}. Elite running${since}`;
+  if (s.guarded && s.guarded.length) {
+    const running = s.guarded.map(g => `${g.program} running${g.since ? ` since ${g.since}` : ""}`).join(", ");
+    if (s.state === "waiting") state = `Paused, ${running}`;
+    else if (s.state === "running") state = `Running. ${running}: the worker stops before its next batch`;
+    else state = `${state}. ${running}`;
     cls = "warn";
   }
   if (s.state === "failed") {

@@ -1,7 +1,25 @@
-# Runs `python -m booknar <args>` with the voices venv's Python, offline, with HF_HOME inside the
-# repository. The working directory is left as it is, so relative paths are the caller's. The
-# environment variables it sets are restored afterward.
-$python = 'C:\dev\the-heavens-declare\data\spikes\voices\venv\Scripts\python.exe'
+# Runs `python -m booknar <args>` with the Python that `settings.json` beside this script names,
+# offline, with HF_HOME inside the repository. The working directory is left as it is, so relative
+# paths given as arguments are the caller's. The environment variables it sets are restored afterward.
+$file = Join-Path $PSScriptRoot 'settings.json'
+if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+    [Console]::Error.WriteLine("run.ps1: ${file}: not found; it must name `"python`" (see settings.example.json)")
+    exit 1
+}
+try {
+    $python = (Get-Content -LiteralPath $file -Raw -Encoding utf8 | ConvertFrom-Json).python
+}
+catch {
+    [Console]::Error.WriteLine("run.ps1: ${file}: not valid JSON; cannot read `"python`"")
+    exit 1
+}
+if (-not ($python -is [string]) -or -not $python.Trim()) {
+    [Console]::Error.WriteLine("run.ps1: ${file}: no `"python`" setting")
+    exit 1
+}
+if (Split-Path -Path $python -Parent) {
+    $python = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, $python))
+}
 
 $settings = [ordered]@{
     HF_HOME                 = Join-Path $PSScriptRoot '.hf-home'

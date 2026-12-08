@@ -1,7 +1,8 @@
 """Runs the queue's jobs one at a time through `supervisor.supervise`, in a thread of the server.
 
 A started queue runs its first job; a job that finishes is removed and the next one starts. A
-design job runs the design worker, with the same Elite and free-memory checks. Pause
+design job runs the design worker, with the same guard and free-memory checks. The paths and the
+guarded programs come from the settings; a job that needs a setting that is missing fails. Pause
 lets the worker finish its batch, then the worker exits; Stop now kills it, losing at most that
 batch. Either leaves the job first in the queue and the queue stopped. A failed job also stops the
 queue. Whether the queue is started is kept in the queue file, so a restarted server carries on.
@@ -13,7 +14,8 @@ import sys
 import threading
 import time
 
-from booknar import cli, engine, gpu, guard, jobs, narration, supervisor
+from booknar import cli, gpu, guard, jobs, narration, supervisor
+from booknar.settings import Settings, SettingsError
 
 LOG = 40
 PROBE_S = 5
@@ -73,16 +75,19 @@ def describe(job):
 
 
 class Runner:
-    def __init__(self, queue, *, model=None, design_model=None, supervise=supervisor.supervise,
-                 start=supervisor.start_process,
-                 elite_running=guard.elite_running, gpu_memory=gpu.memory, finisher=cli.finisher,
+    def __init__(self, queue, *, config=None, model=None, design_model=None, supervise=supervisor.supervise,
+                 start=None, elite_running=None, gpu_memory=gpu.memory, finisher=cli.finisher,
                  clock=time.time, echo=sys.stdout):
+        """`config` is a `Settings`, the default file when None; `model` and `design_model` take the
+        place of its `base_model` and `design_model`. `elite_running()` returns the list of guarded
+        programs that are running, by default those of `config`."""
         self.queue = queue
+        self.config = config or Settings()
         self.model = model
         self.design_model = design_model
         self._supervise = supervise
-        self._start = start
-        self._elite_running = elite_running
+        self._start = start or (lambda command: supervisor.start_process(command, self.config.hf_home))
+        self._elite_running = elite_running or (lambda: guard.running(self.config.guarded_programs))
         self._gpu_memory = gpu_memory
         self._finisher = finisher
         self._clock = clock
@@ -100,8 +105,7 @@ class Runner:
         self._plan = None
         self._batch = None
         self._batch_text = None
-        self._elite = None
-        self._elite_since = None
+        self._guarded = None  # program name to when it was first seen running; None before a reading
         self._probe_lock = threading.Lock()
         self._probed_at = None
         self._gpu = None
@@ -181,6 +185,9 @@ class Runner:
             self.log.write(describe(job) + "\n")
             try:
                 code = self._run(job)
+            except SettingsError as e:
+                self.log.write(f"booknar: {e}\n")
+                code = 1
             except Exception as e:  # a job's failure must not end the thread
                 self.log.write(f"booknar: {type(e).__name__}: {e}\n")
                 code = 1
@@ -205,18 +212,22 @@ class Runner:
 
     def _run(self, job):
         folder = self.queue.folder(job)
+        config = self.config
         if jobs.kind(job) == jobs.DESIGN:
             command = supervisor.design_command(folder, description=job["description"], ref_text=job["ref_text"],
                                                 language=job["language"], seeds=job["seeds"],
-                                                model=self.design_model or engine.DESIGN_MODEL)
+                                                model=self.design_model or config.design_model,
+                                                python=config.python, guarded=config.guarded_programs)
             return self._supervise(command, batch=1, min_free_mb=gpu.DESIGN_FREE_MB, need_for="voice design",
                                    elite_running=self._check_elite, gpu_memory=self._gpu_memory,
                                    start=self._started, sleep=self._sleep, out=self.log, err=self.log,
                                    halt=self._halted, on_message=self._message, unit="candidates",
                                    verb="designed")
-        command = supervisor.worker_command(folder, batch=job["batch"], chapters=job["chapters"],
-                                            model=self.model or engine.BASE_MODEL)
-        finish = self._finisher(folder, job["chapters"], cli.model_name(self.model), out=self.log, err=self.log)
+        model = self.model or config.base_model
+        command = supervisor.worker_command(folder, batch=job["batch"], chapters=job["chapters"], model=model,
+                                            python=config.python, guarded=config.guarded_programs)
+        finish = self._finisher(folder, job["chapters"], cli.model_name(model), out=self.log, err=self.log,
+                                ffmpeg=config.ffmpeg)
         return self._supervise(command, batch=job["batch"], elite_running=self._check_elite,
                                gpu_memory=self._gpu_memory, start=self._started, finish=finish,
                                sleep=self._sleep, out=self.log, err=self.log, halt=self._halted,
@@ -245,19 +256,17 @@ class Runner:
         self._wake.wait(seconds)
 
     def _check_elite(self):
-        running = self._elite_running()
+        found = self._elite_running()
         with self._lock:
-            self._note_elite(running)
+            self._note_guarded(found)
             if self._job is not None and self._halt is None:
-                self._state = "waiting" if running else "running"
-        return running
+                self._state = "waiting" if found else "running"
+        return found
 
-    def _note_elite(self, running):
-        if running and not self._elite:
-            self._elite_since = self._clock()
-        elif not running:
-            self._elite_since = None
-        self._elite = running
+    def _note_guarded(self, found):
+        before = self._guarded or {}
+        now = self._clock()
+        self._guarded = {name: before.get(name, now) for name in found}
 
     def _message(self, m):
         with self._lock:
@@ -273,7 +282,7 @@ class Runner:
     # Status, for the page.
 
     def _probe(self):
-        """Reads Elite's state and the card's memory, at most every `PROBE_S` seconds. Returns at once,
+        """Reads which guarded programs run and the card's memory, at most every `PROBE_S` seconds. Returns at once,
         leaving the figures as they are, while another request is reading them."""
         if not self._probe_lock.acquire(blocking=False):
             return
@@ -283,17 +292,17 @@ class Runner:
                 return
             self._probed_at = now
             try:
-                running = self._elite_running()
-            except OSError:
-                running = None
+                found = self._elite_running()
+            except (OSError, SettingsError):
+                found = None
             try:
                 total, used = self._gpu_memory()
                 figures = {"total_mb": total, "used_mb": used, "free_mb": total - used}
             except OSError as e:
                 figures = {"error": str(e)}
             with self._lock:
-                if running is not None:
-                    self._note_elite(running)
+                if found is not None:
+                    self._note_guarded(found)
                 self._gpu = figures
         finally:
             self._probe_lock.release()
@@ -314,8 +323,8 @@ class Runner:
                 "job": self._shown,
                 "plan": self._plan,
                 "progress": progress,
-                "elite": {"running": self._elite,
-                          "since": clock_text(self._elite_since) if self._elite_since else None},
+                "guarded": None if self._guarded is None else
+                [{"program": name, "since": clock_text(t)} for name, t in self._guarded.items()],
                 "gpu": self._gpu,
                 "log": self.log.tail(),
             }
