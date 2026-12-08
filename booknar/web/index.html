@@ -89,24 +89,52 @@
   </section>
 
   <section id="listen" class="view" hidden>
-    <label class="book-pick">Book
-      <select id="listen-book"></select>
-    </label>
-    <p id="listen-message" class="muted" hidden></p>
-    <div class="listen">
-      <ol id="listen-chapters" class="chapters" start="0" aria-label="Chapters"></ol>
-      <article id="listen-text" class="reading" aria-live="off"></article>
-    </div>
-    <div class="player">
-      <button type="button" id="prev-chapter" title="Start of the previous narrated chapter">⏮ Chapter</button>
-      <button type="button" id="back-paragraph"
-              title="Start of this paragraph, or of the previous one when less than 3 s into this one">⏪ Paragraph</button>
-      <button type="button" id="play" class="primary">Play</button>
-      <button type="button" id="next-chapter" title="Start of the next narrated chapter">Chapter ⏭</button>
-      <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position in the chapter">
-      <span id="clock" class="clock">0:00 / 0:00</span>
-      <button type="button" id="flag" class="danger"
-              title="Make the highlighted sentence again with a new seed; it plays as it is until then">Flag sentence</button>
+    <h2 class="listen-title"><span id="listen-title"></span> <span id="listen-author"></span></h2>
+    <p id="listen-message" class="muted" role="status" hidden></p>
+    <div id="listen-body" class="listen" hidden>
+      <nav class="chapter-list" aria-label="Chapters">
+        <h3>Chapters</h3>
+        <p id="listen-ready" class="muted"></p>
+        <ol id="listen-chapters"></ol>
+      </nav>
+      <div class="listen-main">
+        <article id="listen-text" class="reading" aria-label="Chapter text" aria-live="off" hidden></article>
+        <section class="player" aria-label="Player">
+          <div class="seek-row">
+            <span id="elapsed" class="clock">0:00</span>
+            <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position in the chapter">
+            <span id="total" class="clock">0:00</span>
+          </div>
+          <div class="player-row">
+            <div class="transport">
+              <button type="button" id="prev-chapter" class="icon" aria-label="Previous chapter" title="Previous chapter">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+              </button>
+              <button type="button" id="back-sentence" class="icon" aria-label="Back one sentence" title="Back one sentence">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg>
+              </button>
+              <button type="button" id="play" class="icon play" aria-label="Play" title="Play">
+                <svg id="play-icon" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                <svg id="pause-icon" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+              </button>
+              <button type="button" id="forward-sentence" class="icon" aria-label="Forward one sentence" title="Forward one sentence">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>
+              </button>
+              <button type="button" id="next-chapter" class="icon" aria-label="Next chapter" title="Next chapter">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+              </button>
+            </div>
+            <div class="player-actions">
+              <button type="button" id="speed">1× speed</button>
+              <button type="button" id="flag">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>
+                <span id="flag-text">Sounds wrong?</span>
+              </button>
+            </div>
+          </div>
+          <p id="flag-note" class="flag-note" role="status"></p>
+        </section>
+      </div>
     </div>
     <audio id="audio" preload="metadata"></audio>
   </section>

@@ -227,6 +227,7 @@ function bookCard(b, queued, q) {
       }
     } else {
       status = ready;
+      if (b.chapters.complete) actions.push(listenButton());
       actions.push(narrateButton("Narrate the rest"));
     }
     actions.push(voiceButton("Change voice"));
@@ -347,18 +348,12 @@ function showView(name, book) {
   window.scrollTo(0, 0);
   if (name === "library") refresh();
   if (name === "add-view") loadBooks();
-  if (name === "listen" && !listen.loaded) {
-    listen.loaded = true;
-    loadListen();
-  }
+  if (name === "listen") enterListen(book);
   if (name === "voice") loadVoice(book);
 }
 
 function openListen(book) {
-  const load = !listen.loaded || listen.book !== book || !listen.chapter;
-  listen.loaded = true;
-  showView("listen");
-  if (load) loadListen(book);
+  showView("listen", book);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -391,9 +386,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
 const LISTEN_POLL_MS = 10000;
 const POSITION = "booknar.listen";
-const BACK_WITHIN_S = 3;
+const SPEED = "booknar.speed";
+const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+const BACK_WITHIN_S = 1;
+const FLAG_NOTE = "The highlighted sentence will be recorded again the next time narration runs. "
+  + "It plays as it is until then.";
+// resume: the saved sentence to open at. heard: this book has been played, so its position is saved.
+// loads, opens: the latest audio load and chapter request; an earlier one that finishes later is dropped.
 const listen = {
-  book: null, contents: null, chapter: null, sentences: [], current: -1, loaded: false, loads: 0, playing: false,
+  book: null, contents: null, chapter: null, sentences: [], current: -1, resume: null, heard: false,
+  playing: false, loads: 0, opens: 0, drawn: null,
 };
 
 function savedPosition() {
@@ -417,32 +419,20 @@ function clockText(t) {
 }
 
 function listenMessage(text) {
-  $("listen-message").textContent = text || "";
+  setText($("listen-message"), text || "");
   $("listen-message").hidden = !text;
 }
 
-async function loadListen(wanted) {
-  let list = [];
-  try {
-    list = (await api("GET", "/api/books")).books;
-  } catch (e) {
-    listenMessage(e.message);
-  }
-  const select = $("listen-book");
-  select.replaceChildren(...list.map((b) => {
-    const o = el("option", `${b.title} (${b.book})`);
-    o.value = b.book;
-    return o;
-  }));
-  if (!list.length) {
-    listenMessage("No books yet. Import one with run.ps1 import.");
+// Shows `book`, or with none the last book played.
+function enterListen(book) {
+  const saved = savedPosition();
+  const name = book || saved.book || listen.book;
+  if (!name) {
+    listenMessage("Nothing has been played yet. Choose Listen on a book in the Library.");
     return;
   }
-  const saved = savedPosition();
-  const name = list.some((b) => b.book === wanted) ? wanted
-    : list.some((b) => b.book === saved.book) ? saved.book : list[0].book;
-  select.value = name;
-  await openBook(name, saved.book === name ? saved.sentence : null);
+  if (name === listen.book) refreshListen(true);
+  else openBook(name, saved.book === name ? saved.sentence : null);
 }
 
 function bookPath(name) {
@@ -450,58 +440,68 @@ function bookPath(name) {
 }
 
 async function openBook(name, sentenceId) {
-  listen.book = name;
-  listen.contents = null;
-  listen.chapter = null;
-  listen.sentences = [];
-  listen.current = -1;
-  $("audio").removeAttribute("src");
+  const audio = $("audio");
+  Object.assign(listen, {
+    book: name, contents: null, chapter: null, sentences: [], current: -1, resume: sentenceId, heard: false,
+  });
+  listen.opens++;
+  listen.loads++;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
   $("listen-text").replaceChildren();
-  try {
-    listen.contents = await api("GET", bookPath(name));
-  } catch (e) {
-    listenMessage(e.message);
-    showChapters();
-    return;
-  }
   listenMessage("");
-  showChapters();
-  const playable = listen.contents.chapters.filter((c) => c.complete);
-  if (!playable.length) {
-    listenMessage("No chapter of this book is narrated and encoded yet.");
-    return;
-  }
-  const wanted = sentenceId ? sentenceId.split(".")[0] : null;
-  const first = playable.find((c) => c.id === wanted) || playable.find((c) => !c.front_matter) || playable[0];
-  await openChapter(first.id, first.id === wanted ? sentenceId : null, false);
+  showBook();
+  sync();
+  await refreshListen(true);
 }
 
-function showChapters() {
-  const list = $("listen-chapters");
-  const chapters = listen.contents ? listen.contents.chapters : [];
-  list.replaceChildren(...chapters.map((c) => {
-    const li = el("li");
-    const b = el("button", c.title, "link");
-    b.disabled = !c.complete;
-    if (!c.complete) b.title = "Not narrated and encoded yet";
-    b.onclick = () => openChapter(c.id, null, true);
-    if (listen.chapter && c.id === listen.chapter.id) li.className = "current";
-    if (c.front_matter) li.classList.add("front");
-    li.append(b);
-    return li;
-  }));
+function playable() {
+  return listen.contents ? listen.contents.chapters.filter((c) => c.complete && !c.front_matter) : [];
+}
+
+// The header, the chapter list and the chapter buttons; the list is redrawn only when it changes.
+function showBook() {
+  const contents = listen.contents;
+  $("listen-title").textContent = contents ? contents.title : "";
+  $("listen-author").textContent = contents && contents.author ? `· ${contents.author}` : "";
+  $("listen-body").hidden = !contents;
+  $("listen-text").hidden = !listen.chapter;
   const at = neighbors();
   $("prev-chapter").disabled = !at.prev;
   $("next-chapter").disabled = !at.next;
+  if (!contents) {
+    listen.drawn = null;
+    return;
+  }
+  const chapters = contents.chapters.filter((c) => !c.front_matter);
+  const current = listen.chapter ? listen.chapter.id : null;
+  const key = JSON.stringify([listen.book, current, contents.recording,
+    chapters.map((c) => [c.id, c.title, c.complete])]);
+  if (key === listen.drawn) return;
+  listen.drawn = key;
+  $("listen-ready").textContent = `${number(playable().length)} of ${number(chapters.length)} ready`;
+  $("listen-chapters").replaceChildren(...chapters.map((c) => {
+    const li = el("li");
+    const row = c.complete ? button(null, () => openChapter(c.id, null, true), "chapter-row")
+      : el("div", null, "chapter-row waiting");
+    row.append(el("span", c.number, "chapter-number"), el("span", c.title, "chapter-name"));
+    if (!c.complete) {
+      const recording = c.id === contents.recording;
+      row.append(el("span", recording ? "Recording" : "Not yet", recording ? "note recording" : "note"));
+    }
+    if (c.id === current) row.setAttribute("aria-current", "true");
+    li.append(row);
+    return li;
+  }));
 }
 
 function neighbors() {
-  if (!listen.contents || !listen.chapter) return {};
-  const playable = listen.contents.chapters.filter((c) => c.complete);
+  if (!listen.chapter) return {};
   const n = listen.chapter.number;
   return {
-    prev: playable.filter((c) => c.number < n).pop(),
-    next: playable.find((c) => c.number > n),
+    prev: playable().filter((c) => c.number < n).pop(),
+    next: playable().find((c) => c.number > n),
   };
 }
 
@@ -511,6 +511,7 @@ function audioUrl(chapter) {
 }
 
 async function openChapter(id, sentenceId, play) {
+  const open = ++listen.opens;
   let chapter;
   try {
     chapter = await api("GET", `${bookPath(listen.book)}/${encodeURIComponent(id)}`);
@@ -518,13 +519,15 @@ async function openChapter(id, sentenceId, play) {
     notice(e.message);
     return;
   }
+  if (open !== listen.opens) return;
   if (!chapter.complete) {
     notice(`${chapter.title} is not narrated and encoded yet.`);
     return;
   }
   listen.chapter = chapter;
+  listenMessage("");
   showText(chapter);
-  showChapters();
+  showBook();
   const target = listen.sentences.find((s) => s.id === sentenceId) || listen.sentences[0];
   await loadAudio(chapter, target ? target.start : 0, play);
 }
@@ -597,15 +600,26 @@ function sync() {
     if (s) {
       s.el.classList.add("current");
       s.el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      savePosition();
+      if (listen.heard) savePosition();
     }
   }
   const duration = listen.chapter ? listen.chapter.duration_s : 0;
   const seek = $("seek");
   seek.max = String(duration);
   if (document.activeElement !== seek) seek.value = String(t);
-  $("clock").textContent = `${clockText(t)} / ${clockText(duration)}`;
-  $("flag").disabled = !listen.sentences[listen.current] || listen.sentences[listen.current].el.classList.contains("flagged");
+  $("elapsed").textContent = clockText(listen.chapter ? t : 0);
+  $("total").textContent = clockText(duration);
+  for (const id of ["back-sentence", "play", "forward-sentence", "seek"]) $(id).disabled = !listen.chapter;
+  const s = listen.sentences[listen.current];
+  const marked = !!s && s.el.classList.contains("flagged");
+  $("flag").disabled = !s || marked;
+  setText($("flag-text"), marked ? "Sentence marked" : "Sounds wrong?");
+  setText($("flag-note"), marked ? FLAG_NOTE : "");
+}
+
+// Writes only a change, so a live region is not announced again on every frame.
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
 }
 
 function tick() {
@@ -613,25 +627,41 @@ function tick() {
   if (!$("audio").paused) requestAnimationFrame(tick);
 }
 
-function backParagraph() {
-  const s = listen.sentences[Math.max(listen.current, 0)];
-  if (!s) return;
-  const starts = listen.chapter.paragraphs.map((p) => p.start_s);
+// To the start of this sentence, or of the previous one from within its first second.
+function backSentence() {
+  if (!listen.sentences.length) return;
   const t = $("audio").currentTime;
-  const target = t - starts[s.paragraph] >= BACK_WITHIN_S || s.paragraph === 0
-    ? starts[s.paragraph] : starts[s.paragraph - 1];
-  seekTo(target, false);
+  let i = Math.max(sentenceAt(t), 0);
+  if (i > 0 && t - listen.sentences[i].start < BACK_WITHIN_S) i--;
+  seekTo(listen.sentences[i].start, false);
+}
+
+// To the next sentence; from the last one, to the next chapter.
+function forwardSentence() {
+  const s = listen.sentences[sentenceAt($("audio").currentTime) + 1];
+  if (s) {
+    seekTo(s.start, false);
+    return;
+  }
+  const c = neighbors().next;
+  if (c) openChapter(c.id, null, !$("audio").paused);
+}
+
+function setSpeed(rate) {
+  const audio = $("audio");
+  // Loading a file sets playbackRate back to defaultPlaybackRate.
+  audio.defaultPlaybackRate = rate;
+  audio.playbackRate = rate;
+  $("speed").textContent = `${rate}× speed`;
 }
 
 async function flagCurrent() {
   const s = listen.sentences[listen.current];
   if (!s) return;
   try {
-    const r = await api("POST", "/api/flag", { book: listen.book, sentence: s.id });
+    await api("POST", "/api/flag", { book: listen.book, sentence: s.id });
     s.el.classList.add("flagged");
-    notice(r.queued
-      ? `Flagged ${s.id}. Queued as job ${r.job.id}: press Resume in the Library to make it again.`
-      : `Flagged ${s.id}. Job ${r.job.id} in the queue will make it again.`);
+    notice("");
     sync();
   } catch (e) {
     notice(e.message);
@@ -639,22 +669,32 @@ async function flagCurrent() {
 }
 
 async function refreshListen(force) {
-  if (!listen.book || !listen.chapter || ($("listen").hidden && !force)) return;
+  const book = listen.book;
+  const open = listen.chapter;
+  if (!book || ($("listen").hidden && !force)) return;
   let contents;
   let chapter;
   try {
     [contents, chapter] = await Promise.all([
-      api("GET", bookPath(listen.book)),
-      api("GET", `${bookPath(listen.book)}/${encodeURIComponent(listen.chapter.id)}`),
+      api("GET", bookPath(book)),
+      open ? api("GET", `${bookPath(book)}/${encodeURIComponent(open.id)}`) : null,
     ]);
   } catch (e) {
+    if (book === listen.book && !listen.contents) listenMessage(e.message);
     return;
   }
+  if (book !== listen.book) return;
   listen.contents = contents;
-  if (!chapter.complete) {
-    showChapters();
+  showBook();
+  if (open !== listen.chapter) return;
+  if (!open) {
+    const wanted = listen.resume ? listen.resume.split(".")[0] : null;
+    const first = playable().find((c) => c.id === wanted) || playable()[0];
+    if (first) await openChapter(first.id, first.id === wanted ? listen.resume : null, false);
+    else listenMessage("No chapter of this book is ready to listen to yet.");
     return;
   }
+  if (!chapter.complete) return;
   const flagged = new Set(chapter.flagged || []);
   if (chapter.version !== listen.chapter.version) {
     const audio = $("audio");
@@ -671,30 +711,42 @@ async function refreshListen(force) {
     for (const s of listen.sentences) s.el.classList.toggle("flagged", flagged.has(s.id));
     sync();
   }
-  showChapters();
+}
+
+function showPlaying(playing) {
+  const label = playing ? "Pause" : "Play";
+  $("play").setAttribute("aria-label", label);
+  $("play").title = label;
+  $("play-icon").toggleAttribute("hidden", playing);
+  $("pause-icon").toggleAttribute("hidden", !playing);
 }
 
 function setupListen() {
   const audio = $("audio");
-  $("listen-book").onchange = () => {
-    const saved = savedPosition();
-    const name = $("listen-book").value;
-    openBook(name, saved.book === name ? saved.sentence : null);
+  const speed = Number(localStorage.getItem(SPEED));
+  setSpeed(SPEEDS.includes(speed) ? speed : 1);
+  $("speed").onclick = () => {
+    const rate = SPEEDS[(SPEEDS.indexOf(audio.playbackRate) + 1) % SPEEDS.length];
+    localStorage.setItem(SPEED, String(rate));
+    setSpeed(rate);
   };
   $("play").onclick = () => (audio.paused ? audio.play().catch((e) => notice(e.message)) : audio.pause());
-  $("back-paragraph").onclick = backParagraph;
+  $("back-sentence").onclick = backSentence;
+  $("forward-sentence").onclick = forwardSentence;
   $("prev-chapter").onclick = () => { const c = neighbors().prev; if (c) openChapter(c.id, null, !audio.paused); };
   $("next-chapter").onclick = () => { const c = neighbors().next; if (c) openChapter(c.id, null, !audio.paused); };
   $("flag").onclick = flagCurrent;
   $("seek").oninput = () => seekTo(Number($("seek").value), false);
   audio.addEventListener("play", () => {
     listen.playing = true;
-    $("play").textContent = "Pause";
+    listen.heard = true;
+    savePosition();
+    showPlaying(true);
     requestAnimationFrame(tick);
   });
   audio.addEventListener("pause", () => {
     if (!audio.error) listen.playing = false;
-    $("play").textContent = "Play";
+    showPlaying(false);
     sync();
   });
   // A file encoded again under a playing page fails its next request; reload it at the same sentence.

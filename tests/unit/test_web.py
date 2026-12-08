@@ -14,6 +14,7 @@ class FakeRunner:
         self.queue = q
         self.calls = []
         self.active = None
+        self.job = self.progress = None
 
     def start(self):
         self.calls.append("start")
@@ -30,7 +31,8 @@ class FakeRunner:
         self.queue.remove(job_id)
 
     def status(self):
-        return {"state": "idle"}
+        figures = {} if self.job is None else {"job": self.job, "progress": self.progress}
+        return {"state": "idle", **figures}
 
     def queue_view(self):
         return {"running": False, "active": self.active, "jobs": self.queue.jobs()}
@@ -74,6 +76,36 @@ class Api(unittest.TestCase):
         self.assertEqual([j["id"] for j in jobs.Queue(self.root).jobs()], [1])
         status, view = self.call("GET", "/api/queue")
         self.assertEqual([j["book"] for j in view["jobs"]], ["moby-dick"])
+
+    def recording(self):
+        status, view = self.call("GET", "/api/listen/moby-dick")
+        self.assertEqual(status, 200)
+        return view["recording"]
+
+    def test_listen_names_the_chapter_the_active_job_is_recording(self):
+        job = self.runner.queue.add("moby-dick")
+        self.runner.active, self.runner.job = job["id"], job
+        self.assertIsNone(self.recording())  # before its first batch
+        self.runner.progress = {"chapter": "c002"}
+        self.assertEqual(self.recording(), "c002")
+        self.runner.active = None  # the runner keeps a finished job's figures
+        self.assertIsNone(self.recording())
+
+    def test_listen_names_no_chapter_for_another_book_or_a_design_job(self):
+        write_book(os.path.join(self.root, "typee"), title="Typee")
+        self.runner.progress = {"chapter": "c001"}
+        other = self.runner.queue.add("typee")
+        self.runner.active, self.runner.job = other["id"], other
+        self.assertIsNone(self.recording())
+        design = self.runner.queue.add_design("moby-dick", "A calm voice", "One two three four five.", "English", 1)
+        self.runner.active, self.runner.job = design["id"], design
+        self.assertIsNone(self.recording())
+
+    def test_a_book_without_a_manifest_lists_its_chapters_as_not_complete(self):
+        status, view = self.call("GET", "/api/listen/moby-dick")
+        self.assertEqual((status, view["title"], view["author"]), (200, "Moby-Dick", "Herman Melville"))
+        self.assertEqual([(c["id"], c["complete"], c["front_matter"]) for c in view["chapters"]],
+                         [("c000", False, True), ("c001", False, False), ("c002", False, False)])
 
     def test_start_pause_and_stop_reach_the_runner(self):
         for action in ("start", "pause", "stop"):

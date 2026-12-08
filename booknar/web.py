@@ -189,7 +189,7 @@ class Api:
                 return ranged(file, AUDIO, headers.get("Range"))
             if m.group(2):
                 return js(200, listen.chapter(folder, m.group(2)))
-            return js(200, dict(listen.contents(folder), book=m.group(1)))
+            return js(200, dict(listen.contents(folder), book=m.group(1), recording=self.recording(m.group(1))))
         if path == "/api/status":
             return js(200, self.runner.status())
         if path == "/api/queue":
@@ -199,6 +199,18 @@ class Api:
         if path == "/api/books":
             return js(200, {"books": self.queue.books()})
         return text(404, "not found")
+
+    def recording(self, name):
+        """The ID of the chapter in the latest batch of the active job, when that job narrates the book
+        `name`; else None."""
+        active = self.runner.queue_view()["active"]
+        if active is None:
+            return None
+        status = self.runner.status()
+        job, progress = status.get("job"), status.get("progress")
+        if not job or not progress or job["id"] != active or jobs.kind(job) != jobs.NARRATE or job["book"] != name:
+            return None
+        return progress.get("chapter")
 
     def change(self, method, path, data):
         if method == "POST" and path == "/api/start":

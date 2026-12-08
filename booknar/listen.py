@@ -32,8 +32,13 @@ def read_manifest(book_dir):
 
 def contents(book_dir):
     """`{"title", "author", "chapters"}`: each chapter's number, ID, title, and for a complete one its
-    file, duration and `version`, which changes whenever the file is encoded again."""
-    m = read_manifest(book_dir)
+    file, duration and `version`, which changes whenever the file is encoded again. A book without a
+    manifest yet is listed from `book.json`, with no chapter complete."""
+    if os.path.isfile(os.path.join(book_dir, manifest.FILE)):
+        m = read_manifest(book_dir)
+    else:
+        b = narration.load_book(book_dir)
+        m = {"book": b, "chapters": [dict(c, complete=False) for c in b["chapters"]]}
     chapters = []
     for number, c in enumerate(m["chapters"]):
         entry = {"number": number, "id": c["id"], "title": c["title"], "complete": c["complete"],
