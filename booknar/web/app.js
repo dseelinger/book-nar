@@ -384,7 +384,9 @@ function showView(name, book) {
     tab.setAttribute("aria-pressed", String(tab.dataset.view === name));
   }
   for (const view of document.querySelectorAll(".view")) view.hidden = view.id !== name;
-  history.replaceState(null, "", name === "library" ? location.pathname : `#${name}`);
+  history.replaceState(null, "", name === "library" ? location.pathname
+    : name === "voice" && book ? `#voice/${book}` : `#${name}`);
+  if (name !== "voice") stopSample();
   window.scrollTo(0, 0);
   if (name === "library") refresh();
   if (name === "add-view") loadBooks();
@@ -420,8 +422,8 @@ document.addEventListener("DOMContentLoaded", () => {
   setupUpload();
   setupListen();
   setupVoice();
-  const hash = location.hash.slice(1);
-  showView(VIEWS.includes(hash) ? hash : "library");
+  const [view, book] = location.hash.slice(1).split("/");
+  showView(VIEWS.includes(view) ? view : "library", book);
   setInterval(refresh, POLL_MS);
 });
 
@@ -936,133 +938,203 @@ function setupListen() {
   setInterval(refreshListen, LISTEN_POLL_MS);
 }
 
-// Voice: design narrator candidates for a book and choose one.
+// Voice: pick a mood and traits, make samples that read a line of the book, and narrate with one.
 
 const VOICE_POLL_MS = 5000;
-// items: seed to that candidate's list entry, kept so a playing clip is not replaced.
-const voice = { book: null, view: null, shownNarrator: null, items: new Map(), choosing: null, prefilled: false };
+const MOODS = [
+  ["Suspenseful", "Low and deliberate, with a hint of unease, like a story told by the fire."],
+  ["Warm and cozy", "Warm and friendly, with a smile in the voice."],
+  ["Grand", "Rich and resonant, with a sense of occasion."],
+  ["Dry and witty", "Dry and precise, with understated humor."],
+  ["Gentle", "Soft and soothing, never hurried."],
+  ["Bright", "Clear and lively, full of energy."],
+];
+// Each option: the button's label and its words in the description.
+const TRAITS = {
+  who: ["Narrator", [["Man", "A middle-aged man"], ["Woman", "A middle-aged woman"], ["Either", "A mature narrator"]]],
+  pitch: ["Pitch", [["Deep", "a deep"], ["Middle", "a mid-range"], ["Light", "a light"]]],
+  pace: ["Pace", [["Unhurried", "an unhurried"], ["Steady", "a steady"], ["Brisk", "a brisk"]]],
+  accent: ["Accent", [["British", " and a British accent"], ["American", " and an American accent"], ["Any", ""]]],
+};
+const PLAY_PATH = "M8 5v14l11-7z";
+const PAUSE_PATH = "M7 5h4v14H7zM13 5h4v14h-4z";
+// kept: the seed the user chose to keep, or null. items: seed to that sample's row, updated in place.
+// confirm: the change of voice waiting for the user's Switch.
+const voice = {
+  book: null, view: null, picks: null, lines: null, line: 0, kept: null, items: new Map(), confirm: null,
+  reuseDrawn: null, busy: false,
+};
+const sample = { player: new Audio(), url: null };
 
 function voicePath(name) {
   return `/api/voice/${encodeURIComponent(name)}`;
 }
 
 function voiceMessage(text) {
-  $("voice-message").textContent = text || "";
+  setText($("voice-message"), text || "");
   $("voice-message").hidden = !text;
 }
 
-async function loadVoice(wanted) {
-  let list = [];
-  try {
-    list = (await api("GET", "/api/books")).books;
-  } catch (e) {
-    voiceMessage(e.message);
-  }
-  const select = $("voice-book");
-  const keep = wanted || voice.book || select.value;
-  select.replaceChildren(...list.map((b) => {
-    const o = el("option", `${b.title} (${b.book})`);
-    o.value = b.book;
-    return o;
-  }));
-  if (!list.length) {
-    voiceMessage("No books yet. Add one with Add a book.");
-    return;
-  }
-  const name = list.some((b) => b.book === keep) ? keep
-    : list.some((b) => b.book === listen.book) ? listen.book : list[0].book;
-  select.value = name;
-  await openVoice(name);
+function describeVoice(picks) {
+  const word = (key) => TRAITS[key][1][picks[key]][1];
+  return `${word("who")} with ${word("pitch")} voice${word("accent")}, reading at ${word("pace")} pace. `
+    + MOODS[picks.mood][1];
 }
 
-async function openVoice(name) {
-  if (voice.book !== name) {
-    voice.book = name;
-    voice.shownNarrator = null;
+// A pressed button rewrites the description, replacing any edit.
+function pick(key, index) {
+  voice.picks[key] = index;
+  showPicks();
+  $("design-description").value = describeVoice(voice.picks);
+}
+
+function showPicks() {
+  for (const b of document.querySelectorAll("#design [data-pick]")) {
+    b.setAttribute("aria-pressed", String(voice.picks[b.dataset.pick] === Number(b.dataset.index)));
+  }
+}
+
+function pickButton(key, index, label) {
+  const b = button(label, () => pick(key, index));
+  b.dataset.pick = key;
+  b.dataset.index = index;
+  return b;
+}
+
+function loadVoice(book) {
+  if (!book) {
+    showView("library");
+    return;
+  }
+  if (voice.book !== book) {
+    Object.assign(voice, {
+      book, view: null, picks: { mood: 0, who: 0, pitch: 0, pace: 0, accent: 0 }, lines: null, line: 0,
+      kept: null, confirm: null, reuseDrawn: null,
+    });
     voice.items = new Map();
     $("candidates").replaceChildren();
-    voice.prefilled = false;
-    voice.choosing = null;
-    $("voice-confirm").hidden = true;
-    $("design-description").value = "";
+    $("voice-title").textContent = "";
     $("design-line").value = "";
+    $("design-description").value = describeVoice(voice.picks);
+    $("voice-body").hidden = true;
+    $("voice-confirm").hidden = true;
+    voiceMessage("");
+    showPicks();
   }
-  await refreshVoice(true);
+  refreshVoice(true);
 }
 
 async function refreshVoice(force) {
-  if (!voice.book || ($("voice").hidden && !force)) return;
+  const book = voice.book;
+  if (!book || ($("voice").hidden && !force)) return;
   let view;
+  let queue;
+  let lines;
   try {
-    view = await api("GET", voicePath(voice.book));
+    [view, queue, lines] = await Promise.all([
+      api("GET", voicePath(book)),
+      api("GET", "/api/queue"),
+      voice.lines || api("GET", `${voicePath(book)}/lines`).then((r) => r.lines),
+    ]);
   } catch (e) {
-    voiceMessage(e.message);
+    if (book === voice.book) voiceMessage(e.message);
     return;
   }
-  if (view.book !== voice.book) return;
+  if (book !== voice.book) return;
   voiceMessage("");
+  const first = !voice.lines;
   voice.view = view;
-  showLanguages(view.languages);
-  if (!voice.prefilled) {
-    voice.prefilled = true;
-    const from = view.narrator || view.candidates[view.candidates.length - 1];
-    if (from) {
-      $("design-description").value = from.description || "";
-      $("design-line").value = from.ref_text || "";
-      if (from.language) $("design-language").value = from.language;
-    }
+  voice.lines = lines;
+  $("voice-body").hidden = false;
+  $("voice-title").textContent = view.title;
+  if (first) showLine();
+  showCurrent(view);
+  showSamples(view);
+  showReuse(view);
+  showAfter(queue);
+}
+
+function showLine() {
+  const line = voice.lines[voice.line];
+  $("line-found").hidden = !line;
+  $("line-typed").hidden = !!line;
+  if (!line) return;
+  $("line-quote").textContent = `“${line.text}”`;
+  $("line-chapter").textContent = `From chapter ${line.chapter}.`;
+  $("line-next").hidden = voice.lines.length < 2;
+}
+
+function icon(path) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const shape = document.createElementNS(ns, "path");
+  shape.setAttribute("d", path);
+  svg.append(shape);
+  return svg;
+}
+
+function playButton(name, url) {
+  const b = button(null, () => playSample(url), "sample-play");
+  b.dataset.name = name;
+  b.dataset.url = url;
+  return b;
+}
+
+function showPlayButtons() {
+  for (const b of document.querySelectorAll(".sample-play")) {
+    const playing = sample.url === b.dataset.url && !sample.player.paused;
+    if (b.dataset.playing === String(playing)) continue;
+    b.dataset.playing = String(playing);
+    b.replaceChildren(icon(playing ? PAUSE_PATH : PLAY_PATH));
+    b.setAttribute("aria-label", `${playing ? "Pause" : "Play"} ${b.dataset.name}`);
   }
-  countWords();
-  showDesignJobs(view);
-  showNarrator(view);
-  showCandidates(view);
 }
 
-function showLanguages(languages) {
-  const select = $("design-language");
-  if (select.options.length === languages.length) return;
-  select.replaceChildren(...languages.map((l) => {
-    const o = el("option", l);
-    o.value = l;
-    return o;
-  }));
-  select.value = languages.includes("English") ? "English" : languages[0];
+// One player for every clip; it loads again after a pause only when another clip was asked for.
+function playSample(url) {
+  if (sample.url === url && !sample.player.paused) {
+    sample.player.pause();
+    return;
+  }
+  if (sample.url !== url || sample.player.ended) {
+    sample.url = url;
+    sample.player.src = url;
+  }
+  sample.player.play().catch((e) => notice(e.message));
 }
 
-function showNarrator(view) {
+function stopSample() {
+  sample.player.pause();
+  sample.url = null;
+}
+
+function showCurrent(view) {
   const box = $("voice-current");
   const n = view.narrator;
-  const key = JSON.stringify(n);
-  if (key === voice.shownNarrator) {
-    const done = $("voice-done");
-    if (done) done.textContent = narratorFigures(n, view.done);
-    return;
+  box.hidden = !n;
+  if (!n) return;
+  // The version in the URL makes a new narrator a new clip to the player.
+  const url = `${voicePath(voice.book)}/narrator.wav?v=${encodeURIComponent(`${n.seed} ${n.description} ${n.ref_text}`)}`;
+  if (box.dataset.url !== url) {
+    box.dataset.url = url;
+    $("current-play").replaceChildren(playButton("the current voice", url));
+    $("current-description").textContent = n.description || "";
   }
-  voice.shownNarrator = key;
-  if (!n) {
-    box.replaceChildren(el("p", "This book has no narrator yet. Design voices below and choose one.", "muted"));
-    return;
-  }
-  const audio = el("audio");
-  audio.controls = true;
-  audio.preload = "none";
-  audio.src = `${voicePath(voice.book)}/narrator.wav`;
-  box.replaceChildren(
-    el("p", n.description),
-    el("p", `“${n.ref_text}”`, "line"),
-    audio,
-    el("p", narratorFigures(n, view.done), "muted"));
-  box.lastChild.id = "voice-done";
+  $("current-done").textContent = view.done ? `${number(view.done)} sentences narrated with this voice.` : "";
+  showPlayButtons();
 }
 
-function narratorFigures(n, done) {
-  return `Seed ${n.seed}, ${n.model}. ${number(done)} sentences narrated with this voice.`;
+// The sample "Narrate with" would use: the kept one, else the one that is the narrator.
+function keptSample() {
+  const all = voice.view ? voice.view.candidates : [];
+  return all.find((c) => c.seed === voice.kept) || all.find((c) => c.current) || null;
 }
 
-// Entries are added and updated in place, newest first; an existing entry's audio is never replaced.
-function showCandidates(view) {
+// Rows are added newest first and updated in place, so a poll leaves focus and playback alone.
+function showSamples(view) {
   const list = $("candidates");
-  $("voice-empty").hidden = view.candidates.length > 0;
   const seeds = new Set(view.candidates.map((c) => c.seed));
   for (const [seed, item] of voice.items) {
     if (!seeds.has(seed)) {
@@ -1071,99 +1143,176 @@ function showCandidates(view) {
     }
   }
   for (const c of view.candidates) {
-    let item = voice.items.get(c.seed);
-    if (!item) {
-      const li = el("li");
-      const audio = el("audio");
-      audio.controls = true;
-      audio.preload = "none";
-      audio.src = `${voicePath(voice.book)}/candidates/${c.seed}.wav`;
-      const use = el("button");
-      li.append(
-        el("p", `Seed ${c.seed} · ${c.language} · ${c.duration_s.toFixed(2)} s`, "meta"),
-        el("p", c.description),
-        el("p", `“${c.ref_text}”`, "line"),
-        audio,
-        use);
-      const later = [...voice.items.keys()].filter((s) => s > c.seed).sort((a, b) => a - b)[0];
-      list.insertBefore(li, later === undefined ? list.firstChild : voice.items.get(later).li.nextSibling);
-      item = { li, use };
-      voice.items.set(c.seed, item);
-    }
-    item.li.className = c.current ? "current" : "";
-    item.use.textContent = c.current ? "In use" : "Use this voice";
-    item.use.disabled = c.current;
-    item.use.onclick = () => chooseVoice(c);
+    if (voice.items.has(c.seed)) continue;
+    const li = el("li", null, "sample");
+    li.title = c.description;
+    const name = el("div", null, "sample-name");
+    name.append(el("strong", `Sample ${c.seed}`), el("span", clockText(c.duration_s), "muted"));
+    const keep = el("label", null, "keep");
+    const radio = el("input");
+    radio.type = "radio";
+    radio.name = "keep";
+    radio.onchange = () => {
+      voice.kept = c.seed;
+      $("voice-confirm").hidden = true;
+      showKept();
+    };
+    keep.append(radio, "Keep");
+    li.append(playButton(`sample ${c.seed}`, `${voicePath(voice.book)}/candidates/${c.seed}.wav`), name, keep);
+    const older = [...voice.items.keys()].filter((s) => s < c.seed).sort((a, b) => b - a)[0];
+    list.insertBefore(li, older === undefined ? null : voice.items.get(older).li);
+    voice.items.set(c.seed, { li, radio });
   }
+  const making = view.jobs.length > 0;
+  setText($("voice-making"), !making ? ""
+    : view.active === null ? "Making samples… Press Resume in the Library to run the job." : "Making samples…");
+  $("voice-empty").hidden = making || view.candidates.length > 0;
+  setText($("design-make"), view.candidates.length ? "Make three more samples" : "Make three samples");
+  showPlayButtons();
+  showKept();
 }
 
-function showDesignJobs(view) {
-  const list = $("voice-jobs");
-  list.replaceChildren(...view.jobs.map((j) => {
-    const running = j.id === view.active ? ", running"
-      : view.active !== null ? ", queued" : ", queued: press Resume in the Library to run it";
-    return el("li", `Job ${j.id}: ${j.seeds.length} ${j.language} candidates, seeds ${j.seeds[0]}–${j.seeds[j.seeds.length - 1]}${running}`);
+function showKept() {
+  const kept = keptSample();
+  for (const [seed, item] of voice.items) {
+    const on = !!kept && kept.seed === seed;
+    item.radio.checked = on;
+    item.li.classList.toggle("kept", on);
+  }
+  const narrator = voice.view && voice.view.narrator;
+  setText($("voice-narrate"), kept ? `Narrate with sample ${kept.seed}`
+    : narrator ? "Narrate with the current voice" : "Keep a sample to narrate");
+  $("voice-narrate").disabled = voice.busy || !(kept || narrator);
+}
+
+function showReuse(view) {
+  $("voice-reuse").hidden = !view.reuse.length;
+  const key = JSON.stringify([voice.book, view.reuse]);
+  if (key === voice.reuseDrawn) return;
+  voice.reuseDrawn = key;
+  $("reuse-buttons").replaceChildren(...view.reuse.map((other) => {
+    const name = `${other.title}’s narrator`;
+    const b = button(name, () => reuseVoice(other, name));
+    b.disabled = other.current;
+    if (other.current) b.title = "This book has this voice";
+    return b;
   }));
 }
 
-function chooseVoice(c) {
-  if (c.regenerate > 0) {
-    voice.choosing = c;
-    $("voice-confirm-text").textContent =
-      `${number(c.regenerate)} sentences narrated with the current voice would be generated again with seed ${c.seed}'s voice. Switch?`;
-    $("voice-confirm").hidden = false;
-    $("voice-switch").focus();
-    return;
-  }
-  switchVoice(c, 0);
+function showAfter(queue) {
+  const narration = queue.jobs.filter((j) => j.kind !== "design");
+  const mine = narration.findIndex((j) => j.book === voice.book);
+  const before = (mine < 0 ? narration : narration.slice(0, mine)).filter((j) => j.book !== voice.book);
+  setText($("voice-after"), before.length
+    ? `Narration starts after ${before[before.length - 1].title}. You can move it up in the library.` : "");
 }
 
-async function switchVoice(c, confirm) {
+// Runs one change of voice at a time.
+async function voiceAction(action) {
+  if (voice.busy) return;
+  voice.busy = true;
   $("voice-confirm").hidden = true;
-  voice.choosing = null;
+  voice.confirm = null;
+  showKept();
   try {
-    const r = await api("POST", "/api/voice/choose", { book: voice.book, seed: c.seed, confirm });
-    notice(r.regenerate
-      ? `Seed ${c.seed} is the narrator now. ${number(r.regenerate)} sentences will be generated again when the book is next narrated.`
-      : `Seed ${c.seed} is the narrator now.`);
+    notice("");
+    await action();
   } catch (e) {
     notice(e.message);
   }
+  voice.busy = false;
+  await refreshVoice(false);
+  showKept();
+}
+
+// Runs `action(confirm)` at once, or after Switch when `count` sentences would be generated again.
+function switchVoice(count, name, action) {
+  if (!count) {
+    voiceAction(() => action(0));
+    return;
+  }
+  voice.confirm = () => voiceAction(() => action(count));
+  $("voice-confirm-text").textContent = `${number(count)} sentences narrated with the current voice would be `
+    + `generated again with ${name}. Switch?`;
+  $("voice-confirm").hidden = false;
+  $("voice-switch").focus();
+}
+
+async function startNarration(book) {
+  const r = await api("POST", "/api/narrate", { book, chapters: pickedChapters(book) });
+  if (r.queued) forgetChapters(book);
+  showView("library");
+}
+
+function narrate() {
+  const book = voice.book;
+  const c = keptSample();
+  if (!c || c.current) {
+    voiceAction(() => startNarration(book));
+    return;
+  }
+  switchVoice(c.regenerate, `sample ${c.seed}’s voice`, async (confirm) => {
+    await api("POST", "/api/voice/choose", { book, seed: c.seed, confirm });
+    await startNarration(book);
+  });
+}
+
+function reuseVoice(other, name) {
+  const book = voice.book;
+  switchVoice(other.regenerate, name, async (confirm) => {
+    await api("POST", "/api/voice/reuse", { book, from: other.book, confirm });
+    voice.kept = null;
+    stopSample();
+    notice(`${name} reads this book now.`);
+  });
+}
+
+async function makeSamples() {
+  if (!voice.lines) return;
+  const line = voice.lines[voice.line];
+  const job = {
+    book: voice.book,
+    description: $("design-description").value.trim(),
+    ref_text: line ? line.text : $("design-line").value.trim(),
+    language: "English",
+    count: 3,
+  };
+  if (!job.description || !job.ref_text) {
+    notice(job.description ? "Type a line for the samples to read." : "Describe the voice first.");
+    return;
+  }
+  $("design-make").disabled = true;
+  try {
+    await api("POST", "/api/voice/design", job);
+    notice("");
+  } catch (e) {
+    notice(e.message);
+  }
+  $("design-make").disabled = false;
+  await refresh();
   await refreshVoice(true);
 }
 
-function countWords() {
-  const words = $("design-line").value.trim().split(/\s+/).filter(Boolean).length;
-  const span = $("design-words");
-  span.textContent = words ? `(${words} words)` : "";
-  span.className = words && (words < 10 || words > 20) ? "warn" : "";
-  span.title = span.className ? "A line of 10 to 20 words gives the narrator a clip of about 4 to 8 s" : "";
-}
-
 function setupVoice() {
-  $("voice-book").onchange = () => openVoice($("voice-book").value);
-  $("design-line").addEventListener("input", countWords);
-  $("voice-switch").onclick = () => { const c = voice.choosing; if (c) switchVoice(c, c.regenerate); };
-  $("voice-cancel").onclick = () => { voice.choosing = null; $("voice-confirm").hidden = true; };
+  $("voice-moods").replaceChildren(...MOODS.map(([label], i) => pickButton("mood", i, label)));
+  $("voice-traits").replaceChildren(...Object.entries(TRAITS).map(([key, [label, options]]) => {
+    const set = el("fieldset");
+    const segments = el("div", null, "segments");
+    segments.append(...options.map(([name], i) => pickButton(key, i, name)));
+    set.append(el("legend", label), segments);
+    return set;
+  }));
+  $("line-next").onclick = () => {
+    voice.line = (voice.line + 1) % voice.lines.length;
+    showLine();
+  };
   $("design").addEventListener("submit", (event) => {
     event.preventDefault();
-    const job = {
-      book: voice.book,
-      description: $("design-description").value.trim(),
-      ref_text: $("design-line").value.trim(),
-      language: $("design-language").value,
-      count: Number($("design-count").value),
-    };
-    (async () => {
-      try {
-        const r = await api("POST", "/api/voice/design", job);
-        notice(`Queued as job ${r.id}: seeds ${r.seeds[0]}–${r.seeds[r.seeds.length - 1]}. Narration that is running pauses after its batch while they are made.`);
-      } catch (e) {
-        notice(e.message);
-      }
-      await refresh();
-      await refreshVoice(true);
-    })();
+    makeSamples();
   });
+  $("voice-narrate").onclick = narrate;
+  $("voice-switch").onclick = () => { if (voice.confirm) voice.confirm(); };
+  $("voice-cancel").onclick = () => { voice.confirm = null; $("voice-confirm").hidden = true; };
+  for (const event of ["play", "pause", "ended"]) sample.player.addEventListener(event, showPlayButtons);
   setInterval(refreshVoice, VOICE_POLL_MS);
 }

@@ -22,6 +22,7 @@ LANGUAGES = ("English", "Chinese", "German", "Italian", "Portuguese", "Spanish",
              "French", "Russian")
 MAX_CANDIDATES = 8
 MAX_TEXT = 2000
+LINE_WORDS = range(10, 21)
 FILE_NAME = re.compile(r"^(\d+)\.(?:wav|json)$")
 
 
@@ -194,16 +195,30 @@ def candidate_hash(record):
     return narrator.narrator_hash(record["wav_sha256"], record["ref_text"])
 
 
+def regenerated_by(book_dir, narrator_sha):
+    """How many sentences would be generated again if the narrator whose hash is `narrator_sha` became
+    the book's: those done with the current narrator, or none when that is the current one."""
+    current = current_narrator(book_dir)
+    if current is None or current.get("narrator_hash") == narrator_sha:
+        return 0
+    return done_count(book_dir, current.get("narrator_hash"))
+
+
 def regenerated(book_dir, seed):
-    """How many sentences would be generated again if candidate `seed` became the narrator: those done
-    with the current narrator, or none when the candidate is the current narrator."""
+    """`regenerated_by` for candidate `seed`."""
     record = read(book_dir, seed)
     if record is None:
         raise DesignError(f"no candidate {seed}")
-    current = current_narrator(book_dir)
-    if current is None or current.get("narrator_hash") == candidate_hash(record):
-        return 0
-    return done_count(book_dir, current.get("narrator_hash"))
+    return regenerated_by(book_dir, candidate_hash(record))
+
+
+def sample_lines(book_dir):
+    """`{"id", "chapter", "text"}` for every sentence of 10 to 20 words outside front matter, in book
+    order; `chapter` is the chapter's number."""
+    return [{"id": s["id"], "chapter": n, "text": s["text"]}
+            for n, c in enumerate(narration.load_book(book_dir)["chapters"]) if not c["front_matter"]
+            for p in c["paragraphs"] for s in p["sentences"]
+            if s["words"] in LINE_WORDS and len(s["text"]) <= MAX_TEXT]
 
 
 def choose(book_dir, seed):

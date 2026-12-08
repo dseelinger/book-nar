@@ -19,8 +19,12 @@ query that is not the chapter's current version is refused with 412, so a page n
 two encodings of one file.
 
 A book's voice candidates are served as WAV under `/api/voice/<book>/candidates/`, and its narrator
-clip as `/api/voice/<book>/narrator.wav`. Choosing a candidate that would make done sentences be
-generated again needs `confirm` set to their number; it is refused while the book is being narrated.
+clip as `/api/voice/<book>/narrator.wav`. `/api/voice/<book>/lines` gives the sentences a sample may
+read. `POST /api/voice/choose` makes a candidate the narrator and `POST /api/voice/reuse` copies
+another book's. Either one, when it would make done sentences be generated again, needs `confirm` set
+to their number, and is refused while the book is being narrated.
+
+`POST /api/narrate` queues a book unless a narration job for it is queued, and starts the queue.
 
 `POST /api/books-folder` writes the `books` setting for the next start; the running server keeps its
 folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
@@ -34,6 +38,7 @@ import os
 import re
 import socket
 import sys
+import threading
 import urllib.parse
 
 from booknar import design, jobs, library, listen, narration, narrator, runner, upload
@@ -46,7 +51,7 @@ MAX_BODY = 64 * 1024
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
 LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus))?$")
-VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav)?$")
+VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines))?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
@@ -135,6 +140,7 @@ class Api:
         self.library = library.Library(self.queue.root)
         self.loopback = loopback
         self.files = static_files() if files is None else files
+        self._narrators = threading.Lock()  # one change of a narrator or narrate request at a time
 
     def handle(self, method, target, headers, body=b""):
         if self.loopback and host_name(headers.get("Host")) not in LOOPBACK_NAMES:
@@ -328,6 +334,10 @@ class Api:
             return js(201, job)
         if method == "POST" and path == "/api/voice/choose":
             return self.choose(data.get("book"), data.get("seed"), data.get("confirm"))
+        if method == "POST" and path == "/api/voice/reuse":
+            return self.reuse(data.get("book"), data.get("from"), data.get("confirm"))
+        if method == "POST" and path == "/api/narrate":
+            return self.narrate(data.get("book"), data.get("chapters"))
         m = JOB.match(path)
         if m:
             job_id = int(m.group(1))
@@ -359,10 +369,11 @@ class Api:
 
 
     def voice(self, m, headers):
-        """The Voice page's data for a book, or one of its clips."""
-        folder = self.book_folder(m.group(1))
+        """The Voice page's data for a book, its sample lines, or one of its clips."""
+        name = m.group(1)
+        folder = self.book_folder(name)
         if folder is None:
-            return text(404, f"no book {m.group(1)}")
+            return text(404, f"no book {name}")
         if m.group(2):
             record = design.current_narrator(folder)
             file = os.path.join(folder, narrator.FOLDER, narrator.WAV)
@@ -374,18 +385,41 @@ class Api:
             if design.read(folder, seed) is None:
                 return text(404, f"no candidate {seed}")
             return ranged(design.wav_path(folder, seed), WAV, headers.get("Range"))
+        if m.group(4):
+            return js(200, {"lines": design.sample_lines(folder)})
         view = self.runner.queue_view()
-        queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.DESIGN and j["book"] == m.group(1)]
-        return js(200, dict(design.view(folder), book=m.group(1), jobs=queued, active=view["active"]))
+        queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.DESIGN and j["book"] == name]
+        books = self.library.view(view)["books"]
+        title = next((b["title"] for b in books if b["book"] == name), name)
+        data = design.view(folder)
+        return js(200, dict(data, book=name, title=title, jobs=queued, active=view["active"],
+                            reuse=self.reusable(folder, name, books, data["done"])))
 
-    def choose(self, name, seed, confirm):
-        """Makes candidate `seed` the book's narrator. When that would generate done sentences again,
-        `confirm` must be their number."""
+    def reusable(self, folder, name, books, done):
+        """`{"book", "title", "current", "regenerate"}` for each other book with a narrator, by title.
+        `done` is how many sentences are done with this book's narrator."""
+        record = design.current_narrator(folder)
+        current = record.get("narrator_hash") if record else None
+        found = []
+        for b in sorted(books, key=lambda b: (b["title"].casefold(), b["book"])):
+            if b["book"] == name or not b["has_narrator"]:
+                continue
+            try:
+                other = design.current_narrator(os.path.join(self.queue.root, b["book"]))
+            except (OSError, ValueError):
+                continue
+            if other is None:
+                continue
+            same = current is not None and other.get("narrator_hash") == current
+            found.append({"book": b["book"], "title": b["title"], "current": same,
+                          "regenerate": 0 if same else done})
+        return found
+
+    def idle_folder(self, name):
+        """The folder of the book `name`, refused while the book is being narrated."""
         folder = self.book_folder(name)
         if folder is None:
             raise jobs.NotFound(f"no book {name}")
-        if isinstance(seed, bool) or not isinstance(seed, int):
-            raise jobs.QueueError("seed must be a whole number")
         view = self.runner.queue_view()
         for job in view["jobs"]:
             if job["id"] == view["active"] and jobs.kind(job) == jobs.NARRATE and job["book"] == name:
@@ -393,19 +427,70 @@ class Api:
         held = narration.holder(folder)
         if held:
             raise runner.Busy(held)
-        try:
-            count = design.regenerated(folder, seed)
-        except design.DesignError as e:
-            raise jobs.NotFound(str(e)) from None
-        if count and confirm != count:
-            raise runner.Busy(f"{count:,} sentences narrated with the current voice would be generated again; "
-                              f"confirm to switch")
-        try:
-            record = design.choose(folder, seed)
-        except narration.Held as e:
-            raise runner.Busy(str(e)) from None
-        return js(200, {"narrator": {k: record[k] for k in ("description", "ref_text", "seed", "model")},
-                        "regenerate": count})
+        return folder
+
+    def choose(self, name, seed, confirm):
+        """Makes candidate `seed` the book's narrator. When that would generate done sentences again,
+        `confirm` must be their number."""
+        with self._narrators:
+            folder = self.idle_folder(name)
+            if isinstance(seed, bool) or not isinstance(seed, int):
+                raise jobs.QueueError("seed must be a whole number")
+            try:
+                count = design.regenerated(folder, seed)
+            except design.DesignError as e:
+                raise jobs.NotFound(str(e)) from None
+            confirmed(count, confirm)
+            try:
+                record = design.choose(folder, seed)
+            except narration.Held as e:
+                raise runner.Busy(str(e)) from None
+        return narrator_reply(record, count)
+
+    def reuse(self, name, source, confirm):
+        """Copies the narrator of the book `source` to the book `name`, confirmed as `choose` is."""
+        with self._narrators:
+            folder = self.idle_folder(name)
+            other = self.book_folder(source)
+            if other is None:
+                raise jobs.NotFound(f"no book {source}")
+            if other == folder:
+                raise jobs.QueueError("choose another book's narrator")
+            record, wav = narration.load_narrator(other)
+            count = design.regenerated_by(folder, narrator.narrator_hash(record["wav_sha256"], record["ref_text"]))
+            confirmed(count, confirm)
+            try:
+                with narration.holding(folder):
+                    record = narrator.import_voice(folder, wav, ref_text=record["ref_text"],
+                                                   description=record.get("description"),
+                                                   seed=record.get("seed"), model=record.get("model"))
+            except narration.Held as e:
+                raise runner.Busy(str(e)) from None
+        return narrator_reply(record, count)
+
+    def narrate(self, name, chapters):
+        """Queues the book's `chapters` unless a narration job for it is queued, then starts the queue."""
+        if self.book_folder(name) is None:
+            raise jobs.NotFound(f"no book {name}")
+        with self._narrators:
+            job = next((j for j in self.queue.jobs() if jobs.kind(j) == jobs.NARRATE and j["book"] == name), None)
+            queued = job is None
+            if queued:
+                job = self.queue.add(name, chapters)
+        self.runner.start()
+        return js(201 if queued else 200, {"job": job, "queued": queued})
+
+
+def confirmed(count, confirm):
+    """Refuses a change of narrator that generates `count` sentences again unless `confirm` is `count`."""
+    if count and confirm != count:
+        raise runner.Busy(f"{count:,} sentences narrated with the current voice would be generated again; "
+                          f"confirm to switch")
+
+
+def narrator_reply(record, count):
+    return js(200, {"narrator": {k: record[k] for k in ("description", "ref_text", "seed", "model")},
+                    "regenerate": count})
 
 
 def text(status, message):

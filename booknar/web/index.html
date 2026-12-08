@@ -189,44 +189,74 @@
   </section>
 
   <section id="voice" class="view" hidden>
-    <label class="book-pick">Book
-      <select id="voice-book"></select>
-    </label>
-    <p id="voice-message" class="muted" hidden></p>
+    <h2>Who should read <em id="voice-title"></em>?</h2>
+    <p class="muted">Pick a mood, adjust the voice, then listen to three samples reading a line from the book.
+      Keep the one you like.</p>
+    <p id="voice-message" class="muted" role="status" hidden></p>
 
-    <h2>Narrator</h2>
-    <div id="voice-current" class="voice-current"></div>
+    <div id="voice-body" hidden>
+      <div class="voice-columns">
+        <form id="design" class="card voice-design">
+          <fieldset>
+            <legend>The book’s mood</legend>
+            <div id="voice-moods" class="chips"></div>
+          </fieldset>
+          <div id="voice-traits" class="traits"></div>
+          <div>
+            <label class="field-name" for="design-description">The voice, in your words</label>
+            <textarea id="design-description" rows="3" maxlength="2000"></textarea>
+            <p class="muted">The choices above write this for you. Edit it freely: age, accent, pace and feeling all
+              help.</p>
+          </div>
+          <div id="line-found">
+            <p class="field-name">Each sample reads this line</p>
+            <blockquote id="line-quote"></blockquote>
+            <p class="muted"><span id="line-chapter"></span>
+              <button type="button" id="line-next" class="link-button">Pick another line</button></p>
+          </div>
+          <div id="line-typed" hidden>
+            <label class="field-name" for="design-line">Each sample reads this line</label>
+            <input id="design-line" maxlength="2000" autocomplete="off">
+            <p class="muted">This book has no sentence of 10 to 20 words. Type one for the samples to read.</p>
+          </div>
+          <div class="make-row">
+            <button type="submit" id="design-make" class="primary">Make three samples</button>
+            <span class="muted">Takes about a minute.</span>
+          </div>
+        </form>
 
-    <h2>Design voices</h2>
-    <form id="design" class="design">
-      <label class="wide">Description
-        <textarea id="design-description" rows="3" maxlength="2000" required
-                  placeholder="A warm, mature male narrator in his fifties, low to mid pitch, at a measured, steady pace"></textarea>
-      </label>
-      <label class="wide">Reference line <span id="design-words"></span>
-        <input id="design-line" maxlength="2000" required autocomplete="off"
-               placeholder="One sentence of 10 to 20 words, read by every candidate">
-      </label>
-      <label>Language
-        <select id="design-language"></select>
-      </label>
-      <label>Candidates
-        <input id="design-count" type="number" min="1" max="8" value="3" required>
-      </label>
-      <button type="submit">Design</button>
-    </form>
-    <p class="muted">Each candidate gets its own seed. Samples are made at once: narration that is running pauses after its batch and carries on afterwards.
-      The narrator copies the voice from its candidate and the exact words of the reference line.</p>
-    <ul id="voice-jobs" class="voice-jobs"></ul>
+        <section class="voice-samples" aria-label="Voices">
+          <div id="voice-current" class="sample" hidden>
+            <span id="current-play"></span>
+            <div class="sample-name">
+              <strong>Current voice</strong>
+              <span id="current-description" class="muted"></span>
+              <span id="current-done" class="muted"></span>
+            </div>
+          </div>
+          <h3>Samples</h3>
+          <p id="voice-making" class="making" role="status"></p>
+          <p id="voice-empty" class="muted" hidden>No samples yet.</p>
+          <ul id="candidates" class="candidates"></ul>
+          <p class="muted">None of them right? Change the mood or the words and make three more. Earlier samples stay
+            here.</p>
+          <div id="voice-reuse" class="reuse" hidden>
+            <p class="field-name">Or reuse a voice you already have</p>
+            <div id="reuse-buttons" class="chips"></div>
+          </div>
+        </section>
+      </div>
 
-    <h2>Candidates</h2>
-    <p id="voice-empty" class="muted" hidden>No candidates yet.</p>
-    <div id="voice-confirm" class="confirm" role="alertdialog" aria-labelledby="voice-confirm-text" hidden>
-      <p id="voice-confirm-text"></p>
-      <button type="button" id="voice-switch" class="danger">Switch voice</button>
-      <button type="button" id="voice-cancel">Cancel</button>
+      <div id="voice-confirm" class="confirm" role="alertdialog" aria-labelledby="voice-confirm-text" hidden>
+        <p id="voice-confirm-text"></p>
+        <button type="button" id="voice-switch" class="danger">Switch voice</button>
+        <button type="button" id="voice-cancel">Cancel</button>
+      </div>
+      <div class="voice-footer">
+        <p id="voice-after" class="muted"></p>
+        <button type="button" id="voice-narrate" class="primary" disabled>Keep a sample to narrate</button>
+      </div>
     </div>
-    <ol id="candidates" class="candidates"></ol>
   </section>
 </main>
 </body>

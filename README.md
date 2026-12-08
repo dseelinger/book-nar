@@ -155,25 +155,34 @@ voice** opens **Voice** on the book. The checked chapters are what **Narrate the
 first time, in the same browser. Under **Queue chapters of a book you have**, a book is queued by its
 folder, with chapters (as `--chapters` takes them) and a batch size from 1 to 8.
 
-**Voice**, opened by **Choose a voice** on the card of a book without a narrator, or **Change voice**
-on the card of a book with one, designs a narrator with the Qwen3-TTS 1.7B VoiceDesign model; its
-book list selects any other book. Give a
-description of the voice, a reference line for it to read (one sentence of 10 to 20 words gives a
-clip of about 4 to 8 s), one of the model's ten languages and a number of candidates (default 3).
-**Design** adds a job to the queue that makes one candidate per seed, each seed one higher than any
-the book has used, as `books/moby-dick/narrator/candidates/<seed>.wav` with a JSON beside it giving
-the description, line, language, seed and model. The samples are made at once: the job goes ahead of
-every narration job, behind any design job already queued. A narration job that is running pauses
-after its batch, and carries on when the samples are made. While narration is paused the samples are
-still made, and it stays paused. **Pause narration** or **Stop now** during a design job stops it and
-leaves narration paused until **Resume**; the stopped job runs again on **Resume** or with the next
-**Design**. The job has the same Elite guard and free-memory check (6,500 MB)
-as narration; it loads only the VoiceDesign model, a stopped job makes only the candidates it has not
-made yet, and a failed one stops the queue. The page plays each candidate and the current
-narrator's clip. **Use this voice** makes a candidate the book's narrator, exactly as `voice import`
-does. When sentences are already narrated with the current voice, the page says how many would be
-generated again and asks for confirmation before switching. The narrator cannot be changed while the
-book is being narrated.
+**Voice**, opened by **Choose a voice** on the card of a book without a narrator, by **Change voice**
+on the card of a book with one, or after **Add a book**, designs the book's narrator with the
+Qwen3-TTS 1.7B VoiceDesign model. Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and
+witty, Gentle, Bright) and the narrator, pitch, pace and accent you want. The buttons write a
+description of the voice, which you can edit; a button pressed after an edit writes it again. Each
+sample reads a sentence of 10 to 20 words taken from the book, outside its front matter, and **Pick
+another line** moves to the next one. A book with no such sentence asks you to type one. The samples
+are in English.
+
+**Make three samples** adds a job to the queue that makes one candidate per seed, each seed one higher
+than any the book has used, as `books/moby-dick/narrator/candidates/<seed>.wav` with a JSON beside it
+giving the description, line, language, seed and model. The samples are made at once: the job goes
+ahead of every narration job, behind any design job already queued. A narration job that is running
+pauses after its batch, and carries on when the samples are made. While narration is paused the
+samples are still made, and it stays paused. **Pause narration** or **Stop now** during a design job
+stops it and leaves narration paused until **Resume**; the stopped job runs again on **Resume** or
+with the next **Make three samples**. The job has the same Elite guard and free-memory check
+(6,500 MB) as narration; it loads only the VoiceDesign model, a stopped job makes only the candidates
+it has not made yet, and a failed one stops the queue.
+
+Samples are listed newest first, below the current voice when the book has one. Play them and check
+**Keep** on one. **Narrate with sample 2** makes it the book's narrator, exactly as `voice import`
+does, queues the book unless a narration job for it is already queued (the chapters checked on **Add a
+book**, else all but front matter), starts the queue and opens the Library. Under **Or reuse a voice
+you already have**, **Moby-Dick's narrator** copies that book's narrator to this one; the button below
+then reads **Narrate with the current voice** unless a sample is kept. When sentences are already
+narrated with the current voice, the page says how many would be generated again and asks for
+confirmation before switching. The narrator cannot be changed while the book is being narrated.
 
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
 `127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and

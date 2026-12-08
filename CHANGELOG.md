@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- Changed: Voice on the `serve` page asks for a mood and a voice's narrator, pitch, pace and accent
+  with buttons, which write the description. The samples read a sentence taken from the book, three
+  at a time and in English, and **Narrate with sample N** makes the kept one the narrator, queues the
+  book unless it is queued and starts the queue. The book list, reference line, language and number of
+  candidates are gone from the page.
+- Added: Voice can reuse the narrator of another book.
 - Changed: voice samples are made at once instead of waiting behind the queued narration. A running
   narration job pauses after its batch, which frees the GPU, and carries on from there when the
   samples are made. On a paused queue the samples are made and narration stays paused. Pause or Stop

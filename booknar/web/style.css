@@ -243,7 +243,6 @@ select {
   border-radius: 6px;
   padding: 0.35rem 0.5rem;
 }
-.book-pick { margin-top: 1rem; max-width: 24rem; }
 
 .view#listen { max-width: 72rem; }
 .listen-title { font-size: 1.1rem; overflow-wrap: anywhere; }
@@ -356,24 +355,69 @@ textarea {
   padding: 0.35rem 0.5rem;
   resize: vertical;
 }
-form.design label.wide { flex: 1 1 100%; }
-#design-count { width: 5rem; }
-#design-words.warn { color: var(--warn); }
-.voice-current, .candidates > li, .confirm {
-  padding: 0.6rem 0.75rem;
+.view#voice { max-width: 72rem; }
+#voice h2 { overflow-wrap: anywhere; }
+.voice-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.75rem; }
+.voice-design { flex: 999 1 30rem; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 1.5rem; min-width: 0; }
+.voice-design fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+.voice-design legend { padding: 0 0 0.4rem; font-weight: 600; }
+.voice-design textarea, .voice-design input { display: block; width: 100%; }
+.voice-design p { margin: 0.3rem 0 0; }
+.voice-design p.field-name { margin: 0 0 0.3rem; }
+.field-name { display: block; margin: 0 0 0.3rem; font-size: 1rem; font-weight: 600; color: var(--fg); }
+.chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.chips button { min-height: 2.75rem; padding: 0 1rem; border-radius: 1.4rem; overflow-wrap: anywhere; }
+.chips button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.traits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1.1rem 1.5rem; }
+.segments { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--bg); }
+.segments button { flex: 1 1 0; min-height: 2.5rem; padding: 0 0.4rem; border-color: transparent; background: none; color: var(--muted); }
+.segments button[aria-pressed="true"] { background: var(--panel); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+#line-quote { margin: 0; padding: 0.9rem 1.1rem; border-radius: 10px; background: var(--bg); font-family: Georgia, serif; font-size: 1.15rem; overflow-wrap: anywhere; }
+.voice-design .link-button { margin-left: 0.4rem; }
+.make-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.make-row button, .voice-footer button { min-height: 3rem; padding: 0 1.4rem; }
+.voice-samples { flex: 1 1 20rem; min-width: 0; margin-top: 1rem; }
+.voice-samples h3 { margin: 1rem 0 0.5rem; font-size: 1.15rem; color: var(--fg); }
+.sample {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.8rem 1rem;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 14px;
   background: var(--panel);
 }
-.voice-current p, .candidates p { margin: 0.2rem 0; }
-.voice-current audio, .candidates audio { display: block; width: 100%; max-width: 28rem; margin: 0.4rem 0; }
-.candidates { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.6rem; }
-.candidates li.current { border-color: var(--accent); }
-.candidates .meta { font-size: 0.8rem; color: var(--muted); }
-.candidates .line { font-style: italic; }
-.confirm { border-color: var(--danger); margin: 0.5rem 0; }
+.sample.kept { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.sample-play {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.sample-play svg { width: 1.1rem; height: 1.1rem; fill: currentColor; }
+.sample-name { display: flex; flex: 1; flex-direction: column; gap: 0.2rem; min-width: 0; overflow-wrap: anywhere; }
+.sample .keep { flex-direction: row; align-items: center; gap: 0.4rem; min-height: 2.75rem; font-size: 0.95rem; font-weight: 600; color: var(--fg); cursor: pointer; }
+.keep input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.candidates { display: grid; gap: 0.6rem; margin: 0.5rem 0; padding: 0; list-style: none; }
+.making { margin: 0; font-weight: 600; color: var(--warn); }
+.making:empty { display: none; }
+.reuse { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
+.confirm { margin: 1rem 0 0; padding: 0.6rem 0.75rem; border: 1px solid var(--danger); border-radius: 6px; background: var(--panel); }
 .confirm p { margin: 0 0 0.5rem; }
-.voice-jobs { margin: 0.5rem 0; padding-left: 1.25rem; font-size: 0.85rem; }
+.voice-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.75rem 1rem; margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.voice-footer p { margin: 0 auto 0 0; }
 
 @media (max-width: 52rem) {
   .listen { grid-template-columns: minmax(0, 1fr); }
