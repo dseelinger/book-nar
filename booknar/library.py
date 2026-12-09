@@ -10,7 +10,7 @@ import os
 import shutil
 import tempfile
 
-from booknar import book, design, listen, manifest, narration, narrator
+from booknar import book, cast, design, listen, manifest, narration, narrator
 
 TRASH = ".booknar-delete-"
 
@@ -86,7 +86,7 @@ class Library:
             return cached[2]
         folder = os.path.join(self.root, name)
         paths = [os.path.join(folder, book.FILE), os.path.join(folder, narrator.FOLDER, narrator.FILE),
-                 os.path.join(folder, manifest.FILE)]
+                 os.path.join(folder, manifest.FILE), cast.path(folder)]
         stamps = [_stamp(p) for p in paths]
         try:
             b = narration.load_book(folder)
@@ -98,9 +98,16 @@ class Library:
             done = [os.path.join(folder, narration.WORK, c["id"], narration.DONE) for c in chapters]
         except (narration.NarrationError, OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
+        whole = True  # False after a failure that another read may not repeat
+        try:
+            if cast.is_on(cast.read(folder)):
+                done += [cast.speakers_path(folder, c["id"]) for c in chapters] + [cast.assigned_path(folder)]
+        except OSError:
+            whole = False
+        except cast.CastError:
+            pass
         paths += done
         stamps += [_stamp(p) for p in done]
-        whole = True  # False after a failure that another read may not repeat
         try:
             record = design.current_narrator(folder)
             facts["has_narrator"] = record is not None

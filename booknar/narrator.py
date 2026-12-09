@@ -26,22 +26,22 @@ def narrator_hash(wav_sha256, ref_text):
     return hashlib.sha256(f"{wav_sha256}\n{ref_text}".encode("utf-8")).hexdigest()
 
 
-def import_voice(book_dir, wav, *, ref_text, description, seed, model):
-    """Copies `wav` into `<book_dir>/narrator/` and writes `narrator.json`; returns its object."""
-    if not os.path.isfile(os.path.join(book_dir, book.FILE)):
-        raise NarratorError(f"{book_dir}: no {book.FILE}; import the book first")
+def check(wav, ref_text):
+    """Raises NarratorError unless `ref_text` has text and `wav` starts as a WAV file."""
     if not ref_text.strip():
         raise NarratorError("the reference text is empty")
     with open(wav, "rb") as f:
         head = f.read(12)
     if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
         raise NarratorError(f"{wav}: not a WAV file")
-    folder = os.path.join(book_dir, FOLDER)
-    wav_sha256 = atomic.copy(wav, os.path.join(folder, WAV))
-    record = {
+
+
+def record(wav_name, wav_sha256, *, ref_text, description, seed, model):
+    """A voice's record, as `narrator.json` holds it, for the clip `wav_name` beside it."""
+    return {
         "format": FORMAT,
         "version": VERSION,
-        "wav": WAV,
+        "wav": wav_name,
         "wav_sha256": wav_sha256,
         "ref_text": ref_text,
         "description": description,
@@ -49,5 +49,15 @@ def import_voice(book_dir, wav, *, ref_text, description, seed, model):
         "model": model,
         "narrator_hash": narrator_hash(wav_sha256, ref_text),
     }
-    atomic.write_json(os.path.join(folder, FILE), record)
-    return record
+
+
+def import_voice(book_dir, wav, *, ref_text, description, seed, model):
+    """Copies `wav` into `<book_dir>/narrator/` and writes `narrator.json`; returns its object."""
+    if not os.path.isfile(os.path.join(book_dir, book.FILE)):
+        raise NarratorError(f"{book_dir}: no {book.FILE}; import the book first")
+    check(wav, ref_text)
+    folder = os.path.join(book_dir, FOLDER)
+    wav_sha256 = atomic.copy(wav, os.path.join(folder, WAV))
+    result = record(WAV, wav_sha256, ref_text=ref_text, description=description, seed=seed, model=model)
+    atomic.write_json(os.path.join(folder, FILE), result)
+    return result

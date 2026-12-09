@@ -39,11 +39,12 @@ def generated_again(book_dir, new):
     if voice is None:
         return 0, 0
     hashes = {s["id"]: s["sha256"] for c in new["chapters"] for p in c["paragraphs"] for s in p["sentences"]}
+    resolver = parts.Resolver(book_dir, voice)
     gone = changed = 0
     for c in old["chapters"]:
         folder = os.path.join(book_dir, narration.WORK, c["id"])
         done = narration.read_done(os.path.join(folder, narration.DONE))
-        for s, wanted in parts.expected(c, voice):
+        for s, wanted in resolver.chapter(c).sentences:
             if narration.done_records(folder, wanted, done, clips.FlacWriter.extension) is None:
                 continue
             if s["id"] not in hashes:

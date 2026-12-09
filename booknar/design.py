@@ -176,13 +176,14 @@ def done_count(book_dir, voice, front_matter=True):
     out the front matter chapters."""
     b = narration.load_book(book_dir)
     extension = clips.FlacWriter.extension
+    resolver = parts.Resolver(book_dir, voice)
     count = 0
     for c in b["chapters"]:
         if c["front_matter"] and not front_matter:
             continue
         work = os.path.join(book_dir, narration.WORK, c["id"])
         done = narration.read_done(os.path.join(work, narration.DONE))
-        for _, wanted in parts.expected(c, voice):
+        for _, wanted in resolver.chapter(c).sentences:
             if narration.done_records(work, wanted, done, extension) is not None:
                 count += 1
     return count

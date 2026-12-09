@@ -1,0 +1,330 @@
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from booknar import atomic, book, cast, design, library, narration, narrator, parts
+
+# Real paragraphs of A Tale of Two Cities, chapter c004, by paragraph number; the others are filler.
+REAL = {
+    1: ["The Preparation"],
+    16: ["“Yes.", "We are quite a French House, as well as an English one.”"],
+    21: ["“But I would hold a pretty wager, sir, that a House like Tellson and Company was flourishing, "
+         "a matter of fifty, not to speak of fifteen years ago?”"],
+    22: ["“You might treble that, and say a hundred and fifty, yet not be far from the truth.”"],
+    28: ["He set down his glass untouched.", "“This is Mam’selle!” said he."],
+    98: ["“No thanks to you in brown, if she does.", "My darling pretty!”"],
+    99: ["“I hope,” said Mr. Lorry, after another pause of feeble sympathy and humility, "
+         "“that you accompany Miss Manette to France?”"],
+    100: ["“A likely thing, too!” replied the strong woman.",
+          "“If it was ever intended that I should go across salt water, do you suppose Providence would have "
+          "cast my lot in an island?”"],
+}
+LORRY_LINE = "c004.p099.s001"
+DONE = 101 + 4  # the sentences of c004
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def wav(root, name):
+    path = os.path.join(root, name)
+    write(path, b"RIFF\x04\x00\x00\x00WAVE" + name.encode("utf-8"))
+    return path
+
+
+def make_book(root):
+    """A book whose chapter c004 has the real paragraphs of `REAL`, a narrator, and every sentence of
+    c004 done in that narrator. Returns the book folder and `narrator.json`'s object."""
+    book_dir = os.path.join(root, "books", "tale")
+    chapters = [{"index": n, "title": f"Chapter {n}", "paragraphs": [[f"Chapter {n} has words."]]} for n in range(4)]
+    chapters.append({"index": 4, "title": "CHAPTER IV.",
+                     "paragraphs": [REAL.get(n, [f"Filler paragraph {n} of the chapter."]) for n in range(1, 102)]})
+    b = book.from_chapters_json({"frontMatter": False, "chapters": chapters}, title="A Tale of Two Cities",
+                                author="Charles Dickens", source="S", source_sha256="0" * 64)
+    atomic.write_json(os.path.join(book_dir, book.FILE), b)
+    voice = narrator.import_voice(book_dir, wav(root, "narrator.wav"), ref_text="The narrator's words.",
+                                  description="Warm.", seed=7, model="VoiceDesign")
+    work = os.path.join(book_dir, narration.WORK, "c004")
+    log = narration.JsonLines(os.path.join(work, narration.DONE))
+    for s in (s for p in b["chapters"][4]["paragraphs"] for s in p["sentences"]):
+        write(os.path.join(work, f"{s['id']}.flac"), b"x")
+        log.append({"id": s["id"], **parts.stamp(parts.of_sentence(s, voice)[0])})
+    return book_dir, voice
+
+
+class Cast(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        self.book_dir, self.voice = make_book(self.root)
+        self.chapter = narration.load_book(self.book_dir)["chapters"][4]
+
+    def give(self, character_id, name, start=None):
+        return cast.give_voice(self.book_dir, character_id, wav(self.root, f"{name}.wav"), ref_text=f"{name} speaks.",
+                               description=name, seed=1, model="VoiceDesign", start=start)
+
+    def speakers(self, lines, narrators=(), chapter_sha=None):
+        atomic.write_json(cast.speakers_path(self.book_dir, "c004"), {
+            "format": "booknar-speakers", "version": 1, "chapter": "c004",
+            "chapter_sha": chapter_sha or self.chapter["sha256"], "input_sha": "i", "backend": "fake",
+            "model": "fake", "revision": "r", "quantization": None, "prompt_version": 1,
+            "made_at": "2026-12-10T02:14:00Z", "lines": {q: {"speaker": n} for q, n in lines.items()},
+            "narrators": [{"from": f, "name": n} for f, n in narrators]})
+
+    def resolved(self):
+        return parts.Resolver(self.book_dir, self.voice).chapter(self.chapter)
+
+    def parts_of(self):
+        """`{sentence id: [(part id, text, voice hash), ...]}` for c004."""
+        return {s["id"]: [(p.id, p.text, p.voice["narrator_hash"]) for p in found]
+                for s, found in self.resolved().sentences}
+
+    def voices(self, *paragraphs):
+        """The voice hash of each part of the paragraphs' sentences, in order."""
+        found = self.parts_of()
+        return [v for sid, ps in found.items() if sid.rsplit(".", 1)[0] in paragraphs for _, _, v in ps]
+
+    def done(self):
+        return design.done_count(self.book_dir, self.voice)
+
+    def everyone_lorry(self):
+        """A current speakers file that proposes Mr. Lorry for every quotation of c004."""
+        self.speakers({f"c004.p{n:03d}.q{i}": "Mr. Lorry" for n in REAL for i in (1, 2)})
+
+    # The store
+
+    def test_a_character_id_is_given_from_next_id(self):
+        self.assertEqual(cast.add_character(self.book_dir, "Mr. Lorry"), "k1")
+        self.assertEqual(cast.add_character(self.book_dir, "Lucie Manette", ["Lucie", "Miss Manette"]), "k2")
+        stored = cast.read(self.book_dir)
+        self.assertEqual((stored["next_id"], stored["speakers"]), (3, False))
+        self.assertEqual(stored["characters"][1], {"id": "k2", "name": "Lucie Manette",
+                                                   "aliases": ["Lucie", "Miss Manette"], "voices": []})
+
+    def test_a_name_maps_to_its_character_case_folded_with_whitespace_as_one_space(self):
+        cast.add_character(self.book_dir, "Mr. Lorry", ["Mr. Lorry"])
+        cast.add_name(self.book_dir, "k1", "Jarvis Lorry")
+        stored = cast.read(self.book_dir)
+        self.assertEqual(cast.by_name(stored, "  jarvis\n LORRY ")["id"], "k1")
+        self.assertIsNone(cast.by_name(stored, "Lorry"))
+
+    def test_a_name_another_character_has_is_refused(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        cast.add_character(self.book_dir, "Lucie Manette", ["Lucie"])
+        with self.assertRaises(cast.CastError):
+            cast.add_name(self.book_dir, "k2", "mr. lorry")
+        with self.assertRaises(cast.CastError):
+            cast.add_character(self.book_dir, "Someone", ["LUCIE"])
+        self.assertEqual(cast.read(self.book_dir)["next_id"], 3)
+
+    def test_a_voice_is_stored_by_its_hash_with_the_fields_of_narrator_json_and_shared(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        cast.add_character(self.book_dir, "Jarvis")
+        first = self.give("k1", "lorry")
+        second = self.give("k2", "lorry")
+        self.assertEqual(first, second)
+        record = cast.read_voice(self.book_dir, first)
+        self.assertEqual(list(record), list(self.voice))
+        self.assertEqual((record["wav"], record["narrator_hash"]), (f"{first}.wav", first))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.book_dir, cast.VOICES))), [f"{first}.json", f"{first}.wav"])
+
+    def test_a_voice_from_a_paragraph_replaces_only_the_voice_from_there(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        a = self.give("k1", "a", start="c004.p050")
+        b = self.give("k1", "b")
+        c = self.give("k1", "c", start="c004.p050")
+        self.assertEqual(cast.read(self.book_dir)["characters"][0]["voices"],
+                         [{"from": None, "voice": b}, {"from": "c004.p050", "voice": c}])
+        self.assertNotEqual(a, c)
+
+    def test_turning_speakers_on_and_giving_a_voice_wait_for_the_narration_lock(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        with narration.holding(self.book_dir):
+            with self.assertRaises(narration.Held):
+                cast.set_speakers(self.book_dir, True)
+            with self.assertRaises(narration.Held):
+                self.give("k1", "lorry")
+            cast.add_name(self.book_dir, "k1", "Jarvis Lorry")
+            cast.assign_line(self.book_dir, "c004.p099.q1", "k1")
+        self.assertEqual(cast.read(self.book_dir)["characters"][0]["voices"], [])
+        self.assertFalse(cast.read(self.book_dir)["speakers"])
+
+    def test_a_failed_cast_write_leaves_the_previous_cast_and_no_temporary_file(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        with open(cast.path(self.book_dir), "rb") as f:
+            before = f.read()
+        with mock.patch("os.replace", side_effect=OSError("killed")), self.assertRaises(OSError):
+            cast.add_character(self.book_dir, "Lucie Manette")
+        with open(cast.path(self.book_dir), "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual([n for n in os.listdir(self.book_dir) if n.endswith(".tmp")], [])
+
+    def test_an_assignment_names_a_real_quotation_and_character(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        for quotation, character in [("c004.p099.q3", "k1"), ("c004.p001.q1", "k1"), ("c004.p099.q1", "k9")]:
+            with self.assertRaises(cast.CastError):
+                cast.assign_line(self.book_dir, quotation, character)
+        with self.assertRaises(cast.CastError):
+            cast.mark_narrator(self.book_dir, "c004.p102", "k1")
+        cast.assign_line(self.book_dir, "c004.p099.q1", "narrator", wallclock=lambda: 0)
+        self.assertEqual(cast.read_assigned(self.book_dir)["c004.p099.q1"], {
+            "id": "c004.p099.q1", "paragraph_sha": self.chapter["paragraphs"][98]["sha256"],
+            "character": "narrator", "at": "1970-01-01T00:00:00Z"})
+
+    # Resolving parts
+
+    def test_a_book_without_a_cast_resolves_as_before_speakers(self):
+        self.everyone_lorry()
+        self.assertEqual(self.resolved(), parts.Resolved(True, parts.expected(self.chapter, self.voice)))
+
+    def test_a_book_with_speakers_off_resolves_as_before_and_reads_no_speakers_file(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        self.give("k1", "lorry")
+        self.everyone_lorry()
+        with mock.patch.object(cast, "read_speakers", side_effect=AssertionError("read")), \
+                mock.patch.object(cast, "read_assigned", side_effect=AssertionError("read")):
+            self.assertEqual(self.resolved(), parts.Resolved(True, parts.expected(self.chapter, self.voice)))
+            self.assertEqual(self.done(), DONE)
+
+    def test_a_chapter_without_a_current_speakers_file_resolves_as_off_and_is_not_ready(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        self.give("k1", "lorry")
+        cast.set_speakers(self.book_dir, True)
+        expected = parts.Resolved(False, parts.expected(self.chapter, self.voice))
+        self.assertEqual(self.resolved(), expected)
+        self.speakers({"c004.p099.q1": "Mr. Lorry"}, chapter_sha="0" * 64)
+        self.assertEqual(self.resolved(), expected)
+        self.assertEqual({line["state"] for line in parts.Resolver(self.book_dir, self.voice).lines(self.chapter)},
+                         {"pending"})
+
+    def test_turning_speakers_on_with_no_voices_keeps_every_part_and_done_count(self):
+        before = self.done()
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        cast.set_speakers(self.book_dir, True)
+        self.everyone_lorry()
+        self.assertEqual(self.resolved(), parts.Resolved(True, parts.expected(self.chapter, self.voice)))
+        self.assertEqual((before, self.done()), (DONE, DONE))
+
+    def test_the_lorry_sentence_is_one_part_until_lorry_has_a_voice_then_three(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "mr.  lorry"})
+        sentence = self.chapter["paragraphs"][98]["sentences"][0]
+        narrated = self.voice["narrator_hash"]
+        self.assertEqual(self.parts_of()[LORRY_LINE], [(LORRY_LINE, sentence["text"], narrated)])
+        lorry = self.give("k1", "lorry")
+        found = self.parts_of()
+        self.assertEqual(found[LORRY_LINE], [
+            (f"{LORRY_LINE}.part1", "“I hope,”", lorry),
+            (f"{LORRY_LINE}.part2", " said Mr. Lorry, after another pause of feeble sympathy and humility, ", narrated),
+            (f"{LORRY_LINE}.part3", "“that you accompany Miss Manette to France?”", lorry)])
+        part = {s["id"]: ps for s, ps in self.resolved().sentences}[LORRY_LINE][0]
+        self.assertEqual(part.text_sha, book.sha256_text("“I hope,”"))
+        others = {s["id"]: ps for s, ps in parts.expected(self.chapter, self.voice) if s["id"] != LORRY_LINE}
+        self.assertEqual({s["id"]: ps for s, ps in self.resolved().sentences if s["id"] != LORRY_LINE}, others)
+        self.assertEqual(self.done(), DONE - 1)
+
+    def test_a_sentence_all_in_one_characters_voice_keeps_its_id_and_text(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        lorry = self.give("k1", "lorry")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p022.q1": "Mr. Lorry"})
+        text = REAL[22][0]
+        self.assertEqual(self.parts_of()["c004.p022.s001"], [("c004.p022.s001", text, lorry)])
+
+    def test_an_assignment_wins_over_the_model_and_over_a_new_speakers_file(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        cast.add_character(self.book_dir, "Miss Pross", ["the strong woman"])
+        lorry, pross = self.give("k1", "lorry"), self.give("k2", "pross")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Mr. Lorry"})
+        cast.assign_line(self.book_dir, "c004.p099.q2", "k2")
+        self.assertEqual([v for _, _, v in self.parts_of()[LORRY_LINE]], [lorry, self.voice["narrator_hash"], pross])
+        self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Lucie"})
+        self.assertEqual([v for _, _, v in self.parts_of()[LORRY_LINE]], [lorry, self.voice["narrator_hash"], pross])
+        states = {line["id"]: line for line in parts.Resolver(self.book_dir, self.voice).lines(self.chapter)}
+        self.assertEqual(states["c004.p099.q2"], {"id": "c004.p099.q2", "state": "assigned", "character": "k2"})
+        self.assertEqual(states["c004.p099.q1"], {"id": "c004.p099.q1", "state": "proposed", "name": "Mr. Lorry",
+                                                  "character": "k1"})
+
+    def test_an_assignment_made_on_other_text_is_ignored_without_falling_back_to_an_earlier_one(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        cast.add_character(self.book_dir, "Miss Pross")
+        lorry, _ = self.give("k1", "lorry"), self.give("k2", "pross")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Mr. Lorry"})
+        cast.assign_line(self.book_dir, "c004.p099.q2", "k2")
+        narration.JsonLines(cast.assigned_path(self.book_dir)).append(
+            {"id": "c004.p099.q2", "paragraph_sha": "0" * 64, "character": "k2", "at": "x"})
+        self.assertEqual([v for _, _, v in self.parts_of()[LORRY_LINE]], [lorry, self.voice["narrator_hash"], lorry])
+
+    def test_a_second_voice_from_a_paragraph_changes_only_parts_at_or_after_it(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        first = self.give("k1", "lorry")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p016.q1": "Mr. Lorry", "c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Mr. Lorry"})
+        before = self.parts_of()
+        second = self.give("k1", "older lorry", start="c004.p099")
+        after = self.parts_of()
+        self.assertEqual(self.voices("c004.p016"), [first, first])
+        self.assertEqual(self.voices("c004.p099"), [second, self.voice["narrator_hash"], second])
+        self.assertEqual({k: v for k, v in after.items() if k < "c004.p099"},
+                         {k: v for k, v in before.items() if k < "c004.p099"})
+
+    def test_a_narrator_mark_changes_the_narration_voice_from_its_paragraph_to_the_next_mark(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        lorry = self.give("k1", "lorry")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({}, narrators=[("c004.p001", None), ("c004.p040", "Mr. Lorry")])
+        cast.mark_narrator(self.book_dir, "c004.p025", "k1")
+        cast.mark_narrator(self.book_dir, "c004.p030", "narrator")
+        narrated = self.voice["narrator_hash"]
+        self.assertEqual(self.voices("c004.p024"), [narrated])
+        self.assertEqual(self.voices("c004.p025", "c004.p029"), [lorry] * 2)
+        self.assertEqual(self.voices("c004.p030", "c004.p040", "c004.p101"), [narrated] * 3)
+        self.assertEqual(self.voices("c004.p028"), [lorry, lorry])
+
+    def test_the_speaker_stages_narrator_stretch_sets_the_narration_voice(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        lorry = self.give("k1", "lorry")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({}, narrators=[("c004.p001", None), ("c004.p040", "Mr. Lorry"), ("c004.p060", "Nobody")])
+        narrated = self.voice["narrator_hash"]
+        self.assertEqual(self.voices("c004.p039", "c004.p040", "c004.p059", "c004.p060"),
+                         [narrated, lorry, lorry, narrated])
+
+    def test_an_unattributed_quotation_is_read_in_the_narration_voice_and_listed(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        lorry = self.give("k1", "lorry")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p021.q1": None, "c004.p022.q1": "the waiter"})
+        self.assertEqual(self.voices("c004.p021", "c004.p022"), [self.voice["narrator_hash"]] * 2)
+        cast.mark_narrator(self.book_dir, "c004.p021", "k1")
+        self.assertEqual(self.voices("c004.p021", "c004.p022"), [lorry] * 2)
+        states = {line["id"]: line for line in parts.Resolver(self.book_dir, self.voice).lines(self.chapter)}
+        self.assertEqual(states["c004.p021.q1"], {"id": "c004.p021.q1", "state": "unattributed"})
+        self.assertEqual(states["c004.p022.q1"], {"id": "c004.p022.q1", "state": "proposed", "name": "the waiter",
+                                                  "character": None})
+        self.assertEqual(states["c004.p016.q1"], {"id": "c004.p016.q1", "state": "unattributed"})
+
+    def test_the_library_counts_again_when_a_speakers_file_changes(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        self.give("k1", "lorry")
+        cast.set_speakers(self.book_dir, True)
+        shelf = library.Library(os.path.dirname(self.book_dir))
+        queue = {"running": False, "active": None, "jobs": []}
+        self.assertEqual(shelf.view(queue)["books"][0]["sentences"]["done"], DONE)
+        self.speakers({"c004.p099.q1": "Mr. Lorry"})
+        self.assertEqual(shelf.view(queue)["books"][0]["sentences"]["done"], DONE - 1)
+        cast.assign_line(self.book_dir, "c004.p099.q1", "narrator")
+        self.assertEqual(shelf.view(queue)["books"][0]["sentences"]["done"], DONE)
+
+
+if __name__ == "__main__":
+    unittest.main()
