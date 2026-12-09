@@ -9,6 +9,10 @@ name, which blocks DNS rebinding.
 its body is a `.txt` or `.epub` file sent as `application/octet-stream`, of at most `upload.most_bytes`
 for its name, which `upload.add` imports into a new folder in the books folder. Only `name` is required.
 
+`GET /api/gutenberg?q=&language=en&sort=title|author|date` searches Project Gutenberg's catalog (see
+`gutenberg`) and answers `{"total", "books", "warning"}`. `POST /api/gutenberg/add` with `{"number": n}`
+adds book `n` as an upload does, unless it is still under US copyright.
+
 `DELETE /api/books/<book>` deletes the book's folder, with its text, narrator and audio, and removes
 its jobs from the queue. It is refused while one of its jobs runs or another process narrates it.
 
@@ -53,7 +57,7 @@ import threading
 import time
 import urllib.parse
 
-from booknar import design, jobs, library, listen, narration, narrator, runner, runtime, upload
+from booknar import design, gutenberg, jobs, library, listen, narration, narrator, runner, runtime, upload
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -141,14 +145,23 @@ def ranged(path, content_type, range_header):
     return 206, content_type, data, {"Accept-Ranges": "bytes", "Content-Range": f"bytes {first}-{last}/{size}"}
 
 
+def added(folder, b):
+    """The reply for the book `b` just added in `folder`."""
+    chapters = [{"number": n, "id": c["id"], "title": c["title"], "front_matter": c["front_matter"],
+                 "words": c["words"]} for n, c in enumerate(b["chapters"])]
+    return {"book": folder, "title": b["title"], "author": b["author"],
+            "words": sum(c["words"] for c in chapters), "chapters": chapters}
+
+
 class Api:
     """Answers requests: `handle(method, target, headers, body)` returns
     `(status, content type, bytes, extra headers)`."""
 
-    def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None):
+    def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None,
+                 fetch=gutenberg.fetch):
         """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
         calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
-        request."""
+        request. `fetch` is how `gutenberg` reads a URL."""
         self.config = config
         self.setup = setup
         self.stop_server = stop_server
@@ -156,6 +169,7 @@ class Api:
         self.runner = run
         self.queue = run.queue
         self.library = library.Library(self.queue.root)
+        self.gutenberg = gutenberg.Finder(self.queue.root, fetch=fetch)
         self.loopback = loopback
         self.files = static_files() if files is None else files
         self._narrators = threading.Lock()  # one change of a narrator or narrate request at a time
@@ -172,6 +186,8 @@ class Api:
                 return text(404, "not found")
             with open(file, "rb") as f:
                 return 200, TYPES[os.path.splitext(file)[1]], f.read(), {}
+        if method == "GET" and path == "/api/gutenberg":
+            return self.find(urllib.parse.parse_qs(target.partition("?")[2]))
         if method == "GET":
             try:
                 return self.get(path, headers, urllib.parse.parse_qs(target.partition("?")[2]))
@@ -227,10 +243,22 @@ class Api:
                                    int(length), name, **given)
         except (ValueError, OSError) as e:
             return text(400, str(e))
-        chapters = [{"number": n, "id": c["id"], "title": c["title"], "front_matter": c["front_matter"],
-                     "words": c["words"]} for n, c in enumerate(b["chapters"])]
-        return js(201, {"book": folder, "title": b["title"], "author": b["author"],
-                        "words": sum(c["words"] for c in chapters), "chapters": chapters})
+        return js(201, added(folder, b))
+
+    def find(self, query):
+        """Searches the Gutenberg catalog."""
+        try:
+            return js(200, self.gutenberg.search(query.get("q", [""])[0], query.get("language", ["en"])[0],
+                                                 query.get("sort", ["title"])[0]))
+        except (ValueError, OSError) as e:
+            return text(400, str(e))
+
+    def add_gutenberg(self, number):
+        try:
+            folder, b = self.gutenberg.add(number)
+        except (ValueError, OSError) as e:
+            return text(400, str(e))
+        return js(201, added(folder, b))
 
     def book_folder(self, name):
         """The folder of the book `name` directly inside the books folder, or None."""
@@ -366,6 +394,8 @@ class Api:
             return js(200, self.status())
         if method == "POST" and path in ("/api/start", "/api/narrate", "/api/voice/design"):
             self.refuse_during_setup()
+        if method == "POST" and path == "/api/gutenberg/add":
+            return self.add_gutenberg(data.get("number"))
         if method == "POST" and path == "/api/books-folder" and self.config is not None:
             return self.save_books_folder(data.get("folder"))
         if method == "POST" and path == "/api/start":

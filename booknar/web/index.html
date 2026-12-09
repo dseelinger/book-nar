@@ -96,8 +96,13 @@
 
   <section id="add-view" class="view" hidden>
     <h2>Add a book</h2>
-    <p class="muted">book-nar finds the title and the chapters in a <code>.txt</code> or <code>.epub</code> file, or in
-      text you paste.</p>
+    <p class="muted">book-nar finds the title and the chapters in a <code>.txt</code> or <code>.epub</code> file, in
+      text you paste, or in a book you find on Project Gutenberg.</p>
+    <div class="source-tabs" role="group" aria-label="Where the text comes from">
+      <button type="button" id="source-file" aria-pressed="true">Upload a file</button>
+      <button type="button" id="source-paste" aria-pressed="false">Paste text</button>
+      <button type="button" id="source-find" aria-pressed="false">Find a book</button>
+    </div>
     <form id="upload" class="card">
       <label class="wide">Title
         <input id="upload-title" autocomplete="off" placeholder="Optional when the file names it">
@@ -105,10 +110,6 @@
       <label class="wide">Author
         <input id="upload-author" autocomplete="off" placeholder="Optional when the file names it">
       </label>
-      <div class="source-tabs" role="group" aria-label="Where the text comes from">
-        <button type="button" id="source-file" aria-pressed="true">Upload a file</button>
-        <button type="button" id="source-paste" aria-pressed="false">Paste text</button>
-      </div>
       <label id="upload-file-label" class="wide">A .txt or .epub file
         <input id="upload-file" type="file" accept=".txt,.epub">
       </label>
@@ -118,6 +119,26 @@
       </label>
       <button type="submit" id="upload-submit" class="primary">Add book</button>
       <p id="upload-message" class="wide" role="alert" hidden></p>
+    </form>
+
+    <form id="find" class="card" hidden>
+      <label class="wide">Title or author
+        <input id="find-query" type="search" autocomplete="off" placeholder="Part of a title or an author's name">
+      </label>
+      <label>Language
+        <input id="find-language" value="en" size="4" autocomplete="off" title="A code such as en, or all">
+      </label>
+      <label>Sort by
+        <select id="find-sort">
+          <option value="title">Title</option>
+          <option value="author">Author</option>
+          <option value="date">Release date, newest first</option>
+        </select>
+      </label>
+      <button type="submit" id="find-submit" class="primary">Search</button>
+      <p class="muted wide">Project Gutenberg only. A book that is still under US copyright is never downloaded.</p>
+      <p id="find-message" class="wide" role="alert" hidden></p>
+      <ul id="find-results" class="wide results"></ul>
     </form>
 
     <section id="found" class="card" aria-labelledby="found-heading" hidden>

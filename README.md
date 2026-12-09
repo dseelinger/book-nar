@@ -234,7 +234,11 @@ while the queue was running starts it again when it next starts.
 Books are added with **Add a book**. **Upload a file** takes a `.txt` or `.epub` file and **Paste
 text** takes pasted text, imported as `import` does. A `.txt` file or pasted text may be at most
 16 MB, an `.epub` file at most 50 MB. **Title** and **Author**
-may be left blank when the text names them. The book goes into a new folder in the books folder,
+may be left blank when the text names them. **Find a book** searches Project Gutenberg's catalog by
+title or author, in English unless the language is changed, and sorts by title, author or release date.
+**Add** downloads the book's EPUB, and only if Gutenberg lists it as public domain in the US; a book still
+under US copyright is refused. The catalog is downloaded when a search first needs it and again once it
+is a week old, and is kept in the books folder. The book goes into a new folder in the books folder,
 named for its title (`the-night-watch`, then `the-night-watch-2`); an existing book is never
 replaced. The page then lists the chapters it found, front matter unchecked, and **Next: give it a
 voice** opens **Voice** on the book. The checked chapters are what **Narrate the rest** queues the

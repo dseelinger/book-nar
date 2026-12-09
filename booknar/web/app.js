@@ -529,7 +529,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 const MAX_UPLOAD = { txt: 16, epub: 50 }; // MB
 const PICKS = "booknar.chapters";
-const upload = { paste: false, found: null };
+const upload = { source: "file", found: null };
 
 // The chapters checked when a book was added, kept until it is first queued.
 function savedPicks() {
@@ -565,29 +565,93 @@ function uploadMessage(text) {
   $("upload-message").hidden = !text;
 }
 
-function chooseSource(paste) {
-  upload.paste = paste;
-  $("source-file").setAttribute("aria-pressed", String(!paste));
-  $("source-paste").setAttribute("aria-pressed", String(paste));
+function chooseSource(source) {
+  upload.source = source;
+  const paste = source === "paste";
+  for (const name of ["file", "paste", "find"]) {
+    $(`source-${name}`).setAttribute("aria-pressed", String(name === source));
+  }
+  $("upload").hidden = source === "find";
+  $("find").hidden = source !== "find";
   $("upload-file-label").hidden = paste;
   $("upload-text-label").hidden = !paste;
   uploadMessage("");
+  findMessage("");
+}
+
+function findMessage(text) {
+  $("find-message").textContent = text || "";
+  $("find-message").hidden = !text;
+}
+
+async function findBooks() {
+  const query = new URLSearchParams({
+    q: $("find-query").value.trim(),
+    language: $("find-language").value.trim(),
+    sort: $("find-sort").value,
+  });
+  const submit = $("find-submit");
+  submit.disabled = true;
+  submit.textContent = "Searching…";
+  findMessage("");
+  try {
+    const found = await answer(await fetch(`/api/gutenberg?${query}`));
+    const shown = found.books.length;
+    const count = found.total > shown
+      ? `${number(found.total)} books match; the first ${number(shown)} are shown.`
+      : `${number(found.total)} ${found.total === 1 ? "book matches" : "books match"}.`;
+    findMessage([count, found.warning].filter(Boolean).join(" "));
+    $("find-results").replaceChildren(...found.books.map(findRow));
+  } catch (e) {
+    findMessage(e.message);
+  }
+  submit.disabled = false;
+  submit.textContent = "Search";
+}
+
+function findRow(book) {
+  const item = el("li", null, "result");
+  const add = el("button", "Add", "primary");
+  add.type = "button";
+  add.onclick = () => addGutenberg(book.number);
+  item.append(el("span", `${book.title}, ${book.author || "unknown author"}`, "chapter-name"),
+    el("span", `#${book.number}, ${book.language}, ${book.issued}`, "muted"), add);
+  return item;
+}
+
+async function addGutenberg(bookNumber) {
+  const buttons = [...$("find-results").querySelectorAll("button")];
+  buttons.forEach((b) => { b.disabled = true; });
+  findMessage(`Adding #${bookNumber} from Project Gutenberg…`);
+  $("found").hidden = true;
+  try {
+    const found = await answer(await fetch("/api/gutenberg/add", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ number: bookNumber }),
+    }));
+    findMessage("");
+    showFound(found);
+  } catch (e) {
+    findMessage(e.message);
+  }
+  buttons.forEach((b) => { b.disabled = false; });
 }
 
 async function addBook() {
   const file = $("upload-file").files[0];
   const text = $("upload-text").value;
-  if (upload.paste ? !text.trim() : !file) {
-    uploadMessage(upload.paste ? "Paste the book's text first." : "Choose a file first.");
+  const paste = upload.source === "paste";
+  if (paste ? !text.trim() : !file) {
+    uploadMessage(paste ? "Paste the book's text first." : "Choose a file first.");
     return;
   }
   // The server refuses these before reading the body, which the browser may report as a failed fetch.
-  if (!upload.paste && !/\.(txt|epub)$/i.test(file.name)) {
+  if (!paste && !/\.(txt|epub)$/i.test(file.name)) {
     uploadMessage("A book is added from a .txt or .epub file.");
     return;
   }
-  const body = upload.paste ? new Blob([text]) : file;
-  const name = upload.paste ? "pasted.txt" : file.name;
+  const body = paste ? new Blob([text]) : file;
+  const name = paste ? "pasted.txt" : file.name;
   const most = MAX_UPLOAD[name.split(".").pop().toLowerCase()];
   if (body.size > most * 1024 * 1024) {
     uploadMessage(`A book may be at most ${most} MB.`);
@@ -598,7 +662,7 @@ async function addBook() {
     title: $("upload-title").value.trim(),
     author: $("upload-author").value.trim(),
   });
-  if (upload.paste) query.set("source", "pasted text");
+  if (paste) query.set("source", "pasted text");
   const submit = $("upload-submit");
   submit.disabled = true;
   submit.textContent = "Adding…";
@@ -649,8 +713,11 @@ function pickChapters() {
 }
 
 function setupUpload() {
-  $("source-file").onclick = () => chooseSource(false);
-  $("source-paste").onclick = () => chooseSource(true);
+  for (const name of ["file", "paste", "find"]) $(`source-${name}`).onclick = () => chooseSource(name);
+  $("find").addEventListener("submit", (event) => {
+    event.preventDefault();
+    findBooks();
+  });
   $("upload").addEventListener("submit", (event) => {
     event.preventDefault();
     addBook();

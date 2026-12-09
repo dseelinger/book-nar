@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Added: **Find a book**, a third tab on **Add a book**, searches Project Gutenberg's catalog by title or
+  author and sorts by title, author or release date. **Add** downloads the book's EPUB and imports it as an
+  upload is, with the source `Project Gutenberg #<number>`. A book that Gutenberg does not list as public
+  domain in the US is not downloaded.
 - Fixed: `narrate`, `serve` and voice design no longer wait forever for Elite Dangerous after it has
   closed while Windows still lists `EliteDangerous64.exe` as a process with no threads. A guarded
   program counts as running only while one of its processes has at least one thread.
