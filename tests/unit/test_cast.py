@@ -208,7 +208,11 @@ class Cast(unittest.TestCase):
         cast.add_character(self.book_dir, "Mr. Lorry")
         cast.set_speakers(self.book_dir, True)
         self.everyone_lorry()
-        self.assertEqual(self.resolved(), parts.Resolved(True, parts.expected(self.chapter, self.voice)))
+        resolved = self.resolved()
+        self.assertTrue(resolved.ready)
+        self.assertEqual([(s, [p._replace(speaker=None) for p in ps]) for s, ps in resolved.sentences],
+                         parts.expected(self.chapter, self.voice))
+        self.assertEqual({p.speaker for _, ps in resolved.sentences for p in ps}, {None, "Mr. Lorry"})
         self.assertEqual((before, self.done()), (DONE, DONE))
 
     def test_the_lorry_sentence_is_one_part_until_lorry_has_a_voice_then_three(self):
@@ -229,6 +233,24 @@ class Cast(unittest.TestCase):
         others = {s["id"]: ps for s, ps in parts.expected(self.chapter, self.voice) if s["id"] != LORRY_LINE}
         self.assertEqual({s["id"]: ps for s, ps in self.resolved().sentences if s["id"] != LORRY_LINE}, others)
         self.assertEqual(self.done(), DONE - 1)
+
+    def test_a_parts_speaker_is_the_one_its_spans_share_and_a_narrator_line_takes_the_narrations(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        cast.add_character(self.book_dir, "Miss Pross")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Mr. Lorry"})
+
+        def lorry_line():
+            found = {s["id"]: ps for s, ps in self.resolved().sentences}[LORRY_LINE]
+            return [(p.id, p.voice["narrator_hash"], p.speaker) for p in found]
+
+        narrated = self.voice["narrator_hash"]
+        self.assertEqual(lorry_line(), [(LORRY_LINE, narrated, None)])
+        lorry, pross = self.give("k1", "lorry"), self.give("k2", "pross")
+        cast.mark_narrator(self.book_dir, "c004.p099", "k2")
+        cast.assign_line(self.book_dir, "c004.p099.q1", cast.NARRATOR)
+        self.assertEqual(lorry_line(), [(f"{LORRY_LINE}.part1", pross, "Miss Pross"),
+                                        (f"{LORRY_LINE}.part2", lorry, "Mr. Lorry")])
 
     def test_a_sentence_all_in_one_characters_voice_keeps_its_id_and_text(self):
         cast.add_character(self.book_dir, "Mr. Lorry")

@@ -5,9 +5,9 @@ import shutil
 import tempfile
 import unittest
 
-from booknar import book, cast, design, encode, engine, listen, narration, parts
+from booknar import book, cast, design, encode, engine, listen, manifest, narration, parts
 from tests.unit.test_cast import LORRY_LINE, REAL, make_book, wav
-from tests.unit.test_encode import FlacNamedWav
+from tests.unit.test_encode import FakeFfmpeg, FlacNamedWav
 
 RATE = 8000
 NOW = 1_800_000_000.0
@@ -112,6 +112,49 @@ class VoicedParts(unittest.TestCase):
         sentence = next(s for p in lay["paragraphs"] for s in p["sentences"] if s["id"] == LORRY_LINE)
         lengths = [done[f"{LORRY_LINE}.part{n}"]["samples"] for n in (1, 2, 3)]
         self.assertEqual(sentence["end"] - sentence["start"], sum(lengths))
+
+    def sentence(self, m, sentence_id):
+        (c,) = [c for c in m["chapters"] if c["id"] == "c004"]
+        return next(s for p in c["paragraphs"] for s in p["sentences"] if s["id"] == sentence_id)
+
+    def test_the_manifest_names_each_parts_voice_and_speaker_and_the_parts_fill_their_sentence(self):
+        self.cast_lorry_and_pross()
+        self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Mr. Lorry",
+                       "c004.p100.q1": "the strong woman", "c004.p022.q1": "Mr. Lorry"})
+        self.narrate()
+        lorry = [{"text": LORRY_PARTS[0], "voice": self.lorry, "speaker": "Mr. Lorry"},
+                 {"text": LORRY_PARTS[1], "voice": None, "speaker": None},
+                 {"text": LORRY_PARTS[2], "voice": self.lorry, "speaker": "Mr. Lorry"}]
+        before = manifest.build(self.book_dir, model="Base")
+        self.assertEqual(self.sentence(before, LORRY_LINE)["parts"], lorry)
+        self.assertNotIn("start_s", self.sentence(before, LORRY_LINE))
+
+        self.assertEqual([c["id"] for c, _ in encode.update(self.book_dir, ids={"c004"}, ffmpeg=FakeFfmpeg())],
+                         ["c004"])
+        m = manifest.build(self.book_dir, model="Base")
+        self.assertEqual(m["version"], 2)
+        self.assertEqual(m["voices"], [
+            {"id": self.lorry, "characters": ["Mr. Lorry"], "description": "lorry",
+             "reference_audio": f"voices/{self.lorry}.wav", "reference_text": "lorry speaks.",
+             "design_model": "VoiceDesign"},
+            {"id": self.pross, "characters": ["Miss Pross"], "description": "pross",
+             "reference_audio": f"voices/{self.pross}.wav", "reference_text": "pross speaks.",
+             "design_model": "VoiceDesign"}])
+        s = self.sentence(m, LORRY_LINE)
+        self.assertNotIn("voice", s)
+        self.assertEqual([{k: v for k, v in part.items() if k not in ("start_s", "end_s")} for part in s["parts"]],
+                         lorry)
+        starts = [part["start_s"] for part in s["parts"]]
+        ends = [part["end_s"] for part in s["parts"]]
+        self.assertEqual((starts[0], ends[-1]), (s["start_s"], s["end_s"]))
+        self.assertEqual(starts[1:], ends[:-1])
+        self.assertTrue(all(a < b for a, b in zip(starts, ends, strict=True)))
+        self.assertEqual([(p["voice"], p["speaker"]) for p in self.sentence(m, PROSS_LINE)["parts"]],
+                         [(self.pross, "Miss Pross"), (None, None)])
+        whole = self.sentence(m, "c004.p022.s001")
+        self.assertEqual((whole["voice"], whole["speaker"]), (self.lorry, "Mr. Lorry"))
+        self.assertNotIn("parts", whole)
+        self.assertEqual(set(self.sentence(m, "c004.p001.s001")), {"id", "text", "words", "start_s", "end_s"})
 
     def test_a_run_killed_after_a_sentences_first_part_makes_only_its_other_parts_again(self):
         self.cast_lorry_and_pross()
@@ -252,11 +295,17 @@ class SpeakersOff(unittest.TestCase):
         for name in (narration.DONE, narration.REDO):
             with open(os.path.join(work, name), "rb") as f:
                 files[name] = f.read()
-        return fake.calls, fake.voices, files, encode.input_hash(c, records), voice["narrator_hash"]
+        encode.update(book_dir, ids={"c004"}, ffmpeg=FakeFfmpeg())
+        m = manifest.build(book_dir, model="Base")
+        return fake.calls, fake.voices, files, encode.input_hash(c, records), m, voice["narrator_hash"]
 
-    def test_a_book_with_speakers_off_narrates_flags_and_encodes_as_one_with_no_cast(self):
-        calls, voices, files, input_sha, narrator_hash = self.run_book(with_cast=False)
-        self.assertEqual(self.run_book(with_cast=True)[:4], (calls, voices, files, input_sha))
+    def test_a_book_with_speakers_off_narrates_flags_encodes_and_writes_its_manifest_as_one_with_no_cast(self):
+        calls, voices, files, input_sha, m, narrator_hash = self.run_book(with_cast=False)
+        self.assertEqual(self.run_book(with_cast=True)[:5], (calls, voices, files, input_sha, m))
+        self.assertEqual(m["voices"], [])
+        self.assertTrue(m["chapters"][4]["complete"])
+        self.assertEqual({k for p in m["chapters"][4]["paragraphs"] for s in p["sentences"] for k in s},
+                         {"id", "text", "words", "start_s", "end_s"})
         self.assertEqual({v for batch in voices for v in batch}, {narrator_hash})
         self.assertEqual(calls[-1][0], ["".join(LORRY_PARTS)])
         self.assertNotIn(b".part", files[narration.DONE])

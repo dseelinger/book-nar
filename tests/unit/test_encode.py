@@ -5,7 +5,7 @@ import unittest
 import wave
 from unittest import mock
 
-from booknar import atomic, book, clips, encode, engine, manifest, narration, narrator, parts
+from booknar import atomic, book, clips, encode, engine, listen, manifest, narration, narrator, parts
 
 RATE = 8000
 SENTENCE_GAP = 2400  # 0.3 s at 8 kHz
@@ -263,7 +263,7 @@ class Manifest(Book):
 
     def test_the_book_narrator_and_audio_are_described_with_relative_paths(self):
         m = self.manifest()
-        self.assertEqual((m["format"], m["version"]), ("book-nar/manifest", 1))
+        self.assertEqual((m["format"], m["version"]), ("book-nar/manifest", 2))
         self.assertEqual(m["book"], {"title": "T", "author": "A", "language": "en", "source": "S"})
         self.assertEqual(m["narrator"], {"description": "Warm.", "reference_audio": "narrator/narrator.wav",
                                          "reference_text": "The reference words.", "design_model": "VoiceDesign",
@@ -307,6 +307,19 @@ class Manifest(Book):
         with open(self.path("manifest.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f), written)
         self.assertEqual([n for n in os.listdir(self.book_dir) if n.endswith(".tmp")], [])
+
+    def test_the_listen_page_reads_a_version_1_and_a_version_2_manifest_and_refuses_version_3(self):
+        self.narrate(numbers={1})
+        self.update()
+        written = manifest.write(self.book_dir, model="Base")
+        v1 = {k: v for k, v in written.items() if k != "voices"}
+        for m in ({**v1, "version": 1}, written):
+            atomic.write_json(self.path("manifest.json"), m)
+            self.assertEqual([c["complete"] for c in listen.contents(self.book_dir)["chapters"]], [False, True, False])
+            self.assertEqual(listen.chapter(self.book_dir, "c001")["paragraphs"], written["chapters"][1]["paragraphs"])
+        atomic.write_json(self.path("manifest.json"), {**written, "version": 3})
+        with self.assertRaisesRegex(listen.ListenError, "version 3"):
+            listen.contents(self.book_dir)
 
 
 if __name__ == "__main__":

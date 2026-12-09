@@ -1,7 +1,10 @@
 """The clips a chapter's sentences are expected to have, and whether a clip is done.
 
-A part is one clip: an ID, the text it speaks, that text's hash and the voice that speaks it. A voice
-is a narrator record, as `narrator.json` holds it; this module reads only its `narrator_hash`.
+A part is one clip: an ID, the text it speaks, that text's hash, the voice that speaks it and its
+speaker. A voice is a narrator record, as `narrator.json` holds it; this module reads only its
+`narrator_hash`. The speaker is the name of the character whose line or narration the part is, or None
+for the book's narrator, an unattributed line, a name that matches no character, or a part whose
+spans have different speakers. The speaker is not part of a clip's identity.
 
 Without speakers, every sentence has one part, with the sentence's own ID and text, in the book's
 narrator. With speakers on (`cast.py`), each span of a sentence (`quotes.py`) gets a voice, and
@@ -23,6 +26,7 @@ class Part(NamedTuple):
     text: str
     text_sha: str
     voice: dict
+    speaker: str | None = None
 
 
 def sentence_id(part_id):
@@ -92,14 +96,12 @@ class Resolver:
         result = []
         for p in chapter["paragraphs"]:
             mark = cast.current(assigned, p["id"], p, kind="narrator") or mark
-            narration_voice = self._narration_voice(p, mark, stretches)
+            narration = self._narration_voice(p, mark, stretches)
             parsed = quotes.parse(p)
-            line_voices = {q.id: self._line_voice(q.id, p, assigned, speakers, narration_voice)
-                           for q in parsed.quotations}
+            lines = {q.id: self._line_voice(q.id, p, assigned, speakers, narration) for q in parsed.quotations}
             for s, spans in zip(p["sentences"], parsed.sentences, strict=True):
-                voices = [narration_voice if span.kind == "narration" else line_voices[span.quotation]
-                          for span in spans]
-                result.append((s, _join(s, spans, voices)))
+                voiced = [narration if span.kind == "narration" else lines[span.quotation] for span in spans]
+                result.append((s, _join(s, spans, voiced)))
         return Resolved(True, result)
 
     def lines(self, chapter):
@@ -137,12 +139,13 @@ class Resolver:
         return self._assigned
 
     def _narration_voice(self, paragraph, mark, stretches):
-        """The voice that reads narration at the paragraph: the narrator mark's character, else the
-        character named by the speaker stage's stretch, else the book's narrator. A mark of
-        `cast.NARRATOR`, or of a character with no voice there, is the book's narrator."""
+        """`(voice, speaker)` of narration at the paragraph. The voice is the narrator mark's
+        character's, else that of the character named by the speaker stage's stretch, else the book's
+        narrator's. A mark of `cast.NARRATOR`, or of a character with no voice there, gives the book's
+        narrator's voice. The speaker is that character's name, or None."""
         if mark is not None:
             if mark.get("character") == cast.NARRATOR:
-                return self.voice
+                return self.voice, None
             found = cast.character(self.stored, mark.get("character"))
         else:
             name = None
@@ -150,19 +153,21 @@ class Resolver:
                 if (stretch.get("from") or "") <= paragraph["id"]:
                     name = stretch.get("name")
             found = cast.by_name(self.stored, name)
-        return self._character_voice(found, paragraph) or self.voice
+        return self._character_voice(found, paragraph) or self.voice, _name(found)
 
-    def _line_voice(self, quotation_id, paragraph, assigned, speakers, narration_voice):
-        """The voice of a quotation: its assigned character's, else its proposed speaker's, else the
-        narration voice. A line assigned to `cast.NARRATOR` is read in the narration voice."""
+    def _line_voice(self, quotation_id, paragraph, assigned, speakers, narration):
+        """`(voice, speaker)` of a quotation, `narration` being the paragraph's narration `(voice,
+        speaker)`. The voice is its assigned character's, else its proposed speaker's, else the
+        narration voice; the speaker is that character's name, or None. A line assigned to
+        `cast.NARRATOR` is `narration`."""
         line = cast.current(assigned, quotation_id, paragraph)
         if line is None:
             found = cast.by_name(self.stored, _proposed(speakers, quotation_id))
         elif line.get("character") == cast.NARRATOR:
-            found = None
+            return narration
         else:
             found = cast.character(self.stored, line.get("character"))
-        return self._character_voice(found, paragraph) or narration_voice
+        return self._character_voice(found, paragraph) or narration[0], _name(found)
 
     def _character_voice(self, character, paragraph):
         """The character's voice record at the paragraph, or None when it has none there."""
@@ -185,15 +190,22 @@ def _proposed(speakers, quotation_id):
     return name if isinstance(name, str) else None
 
 
-def _join(sentence, spans, voices):
-    """The sentence's parts from its spans and their voices."""
+def _name(character):
+    return character["name"] if character is not None else None
+
+
+def _join(sentence, spans, voiced):
+    """The sentence's parts from its spans and their `(voice, speaker)`. Neighboring spans in one
+    voice join; a joined part's speaker is the one its spans share, else None."""
     runs = []
-    for span, voice in zip(spans, voices, strict=True):
+    for span, (voice, speaker) in zip(spans, voiced, strict=True):
         if runs and runs[-1][1]["narrator_hash"] == voice["narrator_hash"]:
             runs[-1][0] += span.text
+            runs[-1][2].add(speaker)
         else:
-            runs.append([span.text, voice])
+            runs.append([span.text, voice, {speaker}])
+    said = [next(iter(speakers)) if len(speakers) == 1 else None for _, _, speakers in runs]
     if len(runs) == 1:
-        return [Part(sentence["id"], sentence["text"], sentence["sha256"], runs[0][1])]
-    return [Part(f"{sentence['id']}.part{n}", text, book.sha256_text(text), voice)
-            for n, (text, voice) in enumerate(runs, 1)]
+        return [Part(sentence["id"], sentence["text"], sentence["sha256"], runs[0][1], said[0])]
+    return [Part(f"{sentence['id']}.part{n}", text, book.sha256_text(text), voice, speaker)
+            for n, ((text, voice, _), speaker) in enumerate(zip(runs, said, strict=True), 1)]

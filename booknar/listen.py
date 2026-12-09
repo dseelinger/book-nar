@@ -12,6 +12,9 @@ import os
 from booknar import encode, manifest, narration
 
 
+VERSIONS = (1, 2)  # the manifest versions this page reads
+
+
 class ListenError(ValueError):
     pass
 
@@ -27,6 +30,9 @@ def read_manifest(book_dir):
         raise ListenError(f"{path}: not JSON") from None
     if not isinstance(m, dict) or m.get("format") != manifest.FORMAT:
         raise ListenError(f"{path}: not a {manifest.FORMAT} file")
+    if m.get("version") not in VERSIONS:
+        raise ListenError(f"{path}: manifest version {m.get('version')!r}; this version of book-nar reads "
+                          f"versions {', '.join(map(str, VERSIONS))}")
     return m
 
 

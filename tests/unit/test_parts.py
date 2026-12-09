@@ -138,10 +138,12 @@ class Unchanged(Fixture):
         c, records = encode_first_chapter(self.book_dir, self.voice)
         self.assertEqual(encode.input_hash(c, records), golden()["input"])
 
-    def test_the_manifest_is_the_one_the_code_built_before_parts(self):
-        self.assertEqual(manifest.build(self.book_dir, model="Base"), golden()["incomplete"])
+    def test_the_manifest_is_the_one_the_code_built_before_parts_but_version_2_with_no_voices(self):
+        self.assertEqual(manifest.build(self.book_dir, model="Base"),
+                         {**golden()["incomplete"], "version": 2, "voices": []})
         encode_first_chapter(self.book_dir, self.voice, golden()["input"])
-        self.assertEqual(manifest.build(self.book_dir, model="Base"), golden()["complete"])
+        self.assertEqual(manifest.build(self.book_dir, model="Base"),
+                         {**golden()["complete"], "version": 2, "voices": []})
 
     def test_the_layout_places_each_clip_between_the_gaps(self):
         c, records = encode_first_chapter(self.book_dir, self.voice)

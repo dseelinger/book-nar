@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+- Changed: `manifest.json` is now version 2, for every book. `narrator` is the book's default voice,
+  and a new `voices` list names every other voice the book uses and the characters given it. A
+  sentence spoken whole in another voice has `voice` and `speaker`; a sentence spoken in several
+  voices has `parts`, each with its text, voice, speaker and offsets, joined with no gap. A book with
+  speakers off writes the same manifest as before apart from `version` and an empty `voices`. The
+  Listen page reads version 1 and version 2 manifests. `docs/manifest.md` describes the change.
+
 - Added: with speakers on, `narrate` speaks a sentence with speech in it in parts: the narration in one
   voice and each quotation in its speaker's voice, such as `c004.p099.s001.part1.flac` to `.part3.flac`
   for Mr. Lorry's line in chapter 4 of A Tale of Two Cities. A batch can mix voices. The chapter's file

@@ -38,7 +38,7 @@ def write_manifest(folder, complete):
     """A manifest in which the chapters of `complete`, ID to duration, are complete."""
     chapters = [dict({"id": c, "title": c, "front_matter": c == "c000", "complete": c in complete},
                      **({"duration_s": complete[c]} if c in complete else {})) for c in SENTENCES]
-    atomic.write_json(os.path.join(folder, manifest.FILE), {"format": manifest.FORMAT, "chapters": chapters})
+    atomic.write_json(os.path.join(folder, manifest.FILE), {"format": manifest.FORMAT, "version": manifest.VERSION, "chapters": chapters})
 
 
 class Library(unittest.TestCase):

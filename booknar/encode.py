@@ -53,10 +53,15 @@ def relative_file(chapter):
 def finished(book_dir, chapter, resolver):
     """The done records of the chapter's parts in book order, as `resolver`, a `parts.Resolver`, gives
     them, or None while any is pending. Each record's `id` is its part's ID."""
+    return finished_parts(book_dir, chapter, narration.resolve(resolver, chapter).sentences)
+
+
+def finished_parts(book_dir, chapter, sentences):
+    """`finished` for the chapter's `sentences`, a `parts.Resolved.sentences` list."""
     folder = os.path.join(book_dir, narration.WORK, chapter["id"])
     done = narration.read_done(os.path.join(folder, narration.DONE))
     records = []
-    for _, wanted in narration.resolve(resolver, chapter).sentences:
+    for _, wanted in sentences:
         found = narration.done_records(folder, wanted, done, EXTENSION)
         if found is None:
             return None

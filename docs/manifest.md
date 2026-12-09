@@ -1,18 +1,30 @@
 # The book-nar manifest
 
 `manifest.json` in a book's folder describes the book's audio: one Opus file per chapter and, for
-every paragraph and sentence, where it starts and ends in that file. A player needs nothing else to
-play a chapter, pause and resume at a sentence, go back a paragraph or jump to a chapter.
+every paragraph and sentence, where it starts and ends in that file and which voice speaks it. A
+player needs nothing else to play a chapter, pause and resume at a sentence, go back a paragraph or
+jump to a chapter.
 
 book-nar writes it after each chapter is encoded, and `run.ps1 manifest --book <dir>` writes it by
 hand. It is UTF-8 JSON.
 
 ## Versions
 
-`format` is always `"book-nar/manifest"`. `version` is an integer, now `1`.
+`format` is always `"book-nar/manifest"`. `version` is an integer, now `2`.
 
 Adding an optional field keeps the version, so a reader ignores fields it does not know. Removing a
 field or changing what one means is a new version.
+
+What changed from version 1:
+
+- `narrator` is the book's default voice, not the voice of every sentence. It reads the narration
+  and every line whose speaker has no voice.
+- `voices` is new: every other voice the book uses. It is empty for a book with speakers off.
+- A sentence spoken whole in another voice has `voice` and `speaker`, and a sentence spoken in more
+  than one voice has `parts`.
+
+A book with speakers off has the same manifest as in version 1 apart from `version` and an empty
+`voices`.
 
 ## Example
 
@@ -21,7 +33,7 @@ Shortened: one chapter, with only its first paragraph shown.
 ```json
 {
   "format": "book-nar/manifest",
-  "version": 1,
+  "version": 2,
   "book": {
     "title": "Moby-Dick; or, The Whale",
     "author": "Herman Melville",
@@ -36,6 +48,16 @@ Shortened: one chapter, with only its first paragraph shown.
     "model": "Qwen3-TTS-12Hz-1.7B-Base",
     "mode": "icl"
   },
+  "voices": [
+    {
+      "id": "8c1d4e7a2b9f03d6c5e8a1b4f7d0c3e6a9b2d5f8e1c4a7b0d3f6e9c2a5b8d1e4",
+      "characters": ["Elijah"],
+      "description": "A ragged old sailor with a hoarse voice, ...",
+      "reference_audio": "voices/8c1d4e7a2b9f03d6c5e8a1b4f7d0c3e6a9b2d5f8e1c4a7b0d3f6e9c2a5b8d1e4.wav",
+      "reference_text": "The tide waits for no man, ...",
+      "design_model": "Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+    }
+  ],
   "audio": {"codec": "opus", "container": "ogg", "bitrate_kbps": 32, "channels": 1},
   "chapters": [
     {
@@ -53,6 +75,7 @@ Shortened: one chapter, with only its first paragraph shown.
           "end_s": 2.88,
           "sentences": [
             {"id": "c019.p001.s001", "text": "“Shipmates, have ye shipped in that ship?”", "words": 7,
+             "voice": "8c1d4e7a2b9f03d6c5e8a1b4f7d0c3e6a9b2d5f8e1c4a7b0d3f6e9c2a5b8d1e4", "speaker": "Elijah",
              "start_s": 0.0, "end_s": 2.88}
           ]
         }
@@ -62,6 +85,22 @@ Shortened: one chapter, with only its first paragraph shown.
 }
 ```
 
+A sentence spoken in three parts, `c004.p099.s001` of *A Tale of Two Cities*, in a complete chapter
+(`L` stands for Mr. Lorry's voice `id`):
+
+```json
+{"id": "c004.p099.s001",
+ "text": "“I hope,” said Mr. Lorry, after another pause of feeble sympathy and humility, “that you accompany Miss Manette to France?”",
+ "words": 20, "start_s": 612.4, "end_s": 619.71,
+ "parts": [
+   {"text": "“I hope,”", "voice": "L", "speaker": "Mr. Lorry", "start_s": 612.4, "end_s": 613.15},
+   {"text": " said Mr. Lorry, after another pause of feeble sympathy and humility, ", "voice": null,
+    "speaker": null, "start_s": 613.15, "end_s": 616.98},
+   {"text": "“that you accompany Miss Manette to France?”", "voice": "L", "speaker": "Mr. Lorry",
+    "start_s": 616.98, "end_s": 619.71}
+ ]}
+```
+
 ## Fields
 
 ### Top level
@@ -69,9 +108,10 @@ Shortened: one chapter, with only its first paragraph shown.
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `"book-nar/manifest"`. |
-| `version` | integer | The format version, now `1`. |
+| `version` | integer | The format version, now `2`. |
 | `book` | object | The book. |
-| `narrator` | object | The voice that reads it. |
+| `narrator` | object | The book's default voice. |
+| `voices` | array | Every other voice that speaks a sentence or part of the book, in the order the book first uses them. |
 | `audio` | object | How every chapter file is encoded. |
 | `chapters` | array | Every chapter of the book, in book order, front matter included. |
 
@@ -86,14 +126,28 @@ Shortened: one chapter, with only its first paragraph shown.
 
 ### `narrator`
 
+The book's default voice. It reads the narration, except where a character with a voice narrates,
+and every line whose speaker has no voice.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `description` | string | The description the voice was designed from. |
-| `reference_audio` | string | The reference clip every sentence copies the voice from, as a path relative to the book's folder. |
+| `reference_audio` | string | The reference clip the voice is copied from, as a path relative to the book's folder. |
 | `reference_text` | string | The exact words spoken in the reference clip. |
 | `design_model` | string | The model that designed the voice and spoke the reference clip. |
-| `model` | string | The model that speaks the sentences. |
-| `mode` | string | How `model` copies the voice: `"icl"` uses the reference clip and its text. |
+| `model` | string | The model that speaks the sentences, in this voice and in every voice of `voices`. |
+| `mode` | string | How `model` copies a voice: `"icl"` uses the reference clip and its text. |
+
+### A voice
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The voice's ID: the SHA-256 hex digest of the UTF-8 bytes of its clip's SHA-256 hex digest, a newline, and `reference_text`. |
+| `characters` | array of strings | The names of the characters given this voice. |
+| `description` | string | The description the voice was designed from. |
+| `reference_audio` | string | The reference clip the voice is copied from, as a path relative to the book's folder. |
+| `reference_text` | string | The exact words spoken in the reference clip. |
+| `design_model` | string | The model that designed the voice and spoke the reference clip. |
 
 ### `audio`
 
@@ -117,9 +171,10 @@ Shortened: one chapter, with only its first paragraph shown.
 | `front_matter` | boolean | True for the book's front matter, such as a title page or contents, which is not narrated unless asked for. |
 | `paragraphs` | array | The chapter's paragraphs in order. |
 
-`file`, `duration_s` and the offsets of the chapter's paragraphs and sentences appear together or not
-at all. A chapter that is not yet narrated or encoded, or whose file no longer matches its sentences,
-has `complete: false` and none of them; its paragraphs and sentences are still listed.
+`file`, `duration_s` and the offsets of the chapter's paragraphs, sentences and parts appear together
+or not at all. A chapter that is not yet narrated or encoded, or whose file no longer matches its
+sentences, has `complete: false` and none of them; its paragraphs, sentences and parts are still
+listed.
 
 ### A paragraph
 
@@ -139,6 +194,23 @@ has `complete: false` and none of them; its paragraphs and sentences are still l
 | `words` | integer | Its word count: the text split on whitespace. |
 | `start_s` | number | Where its speech starts in the chapter's file. Only when the chapter is `complete`. |
 | `end_s` | number | Where its speech ends. Only when the chapter is `complete`. |
+| `voice` | string | The `id` of the voice in `voices` that speaks the whole sentence. Only for a sentence spoken whole in a voice other than the narrator's. |
+| `speaker` | string or null | The name of the character whose line or narration the sentence is, or null. Only with `voice`. |
+| `parts` | array | The sentence's parts in order. Only for a sentence spoken in more than one voice. |
+
+A sentence spoken whole in the narrator's voice has none of `voice`, `speaker` and `parts`.
+
+### A part
+
+A part is a stretch of a sentence in one voice. Neighboring text in one voice is one part.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `text` | string | The text it speaks. A sentence's parts joined in order are its `text`. |
+| `voice` | string or null | The `id` of the voice in `voices` that speaks it, or null for the narrator's voice. |
+| `speaker` | string or null | The name of the character whose line or narration it is. Null for the book's narrator, a line whose speaker is not known, and a part whose text belongs to more than one speaker. |
+| `start_s` | number | Where its speech starts in the chapter's file. Only when the chapter is `complete`. |
+| `end_s` | number | Where its speech ends. Only when the chapter is `complete`. |
 
 ## IDs
 
@@ -154,6 +226,10 @@ Offsets are seconds from the start of the decoded audio of the chapter's file, r
 millisecond. They mark speech only. Between two sentences of a paragraph the file has 0.3 s of
 silence, and between paragraphs 0.8 s; no offset covers a gap. The file starts with the first
 sentence and ends with the last, so the last sentence's `end_s` equals `duration_s`.
+
+A sentence's parts follow one another with no gap. The first part's `start_s` is the sentence's
+`start_s`, each part's `end_s` is the next part's `start_s`, and the last part's `end_s` is the
+sentence's `end_s`.
 
 Ogg Opus files carry a pre-skip, so offsets count from the first decoded sample after it, as a
 decoder that honors the pre-skip delivers them. book-nar checks each file's decoded length against
