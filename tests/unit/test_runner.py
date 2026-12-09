@@ -247,6 +247,24 @@ class Runner(unittest.TestCase):
         wait_for(lambda: r.status()["state"] == "paused", timeout=2)
         self.assertEqual(self.commands, [])
 
+    def test_a_listed_elite_without_threads_neither_holds_the_job_nor_shows_as_guarded(self):
+        listing = mock.patch("booknar.guard.list_processes",
+                             lambda: [("python.exe", 12), (guard.ELITE, 0)])
+        listing.start()
+        self.addCleanup(listing.stop)
+        self.queue.add("typee")
+        self.workers = [Worker(hold=True)]
+        r = runner.Runner(self.queue, config=config(dict(CONFIG, guarded_programs=[guard.ELITE])),
+                          start=self.start, gpu_memory=lambda: (16303, 2403),
+                          finisher=lambda *a, **kw: (lambda chapter: True), echo=None)
+        self.addCleanup(r.close, 5)
+        r.run()
+        r.start()
+        wait_for(lambda: r.status()["progress"] is not None)
+        status = r.status()
+        self.assertEqual((status["state"], status["guarded"]), ("running", []))
+        self.assertEqual(self.books(), ["typee"])
+
     def test_the_running_job_cannot_be_removed_but_another_can(self):
         self.queue.add("typee")
         self.queue.add("moby-dick")

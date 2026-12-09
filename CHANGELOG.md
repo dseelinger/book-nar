@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Fixed: `narrate`, `serve` and voice design no longer wait forever for Elite Dangerous after it has
+  closed while Windows still lists `EliteDangerous64.exe` as a process with no threads. A guarded
+  program counts as running only while one of its processes has at least one thread.
 - Fixed: narration no longer slows to a quarter of its speed or less when the GPU's memory fills,
   as it did in chapter 7 of Moby-Dick after a 46-second sentence. The worker caps PyTorch at the
   card's free memory less 1,000 MB and prints the cap when the model loads; a batch that would need

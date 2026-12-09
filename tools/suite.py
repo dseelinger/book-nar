@@ -3,7 +3,7 @@
 `/pre-release` runs this and `tools/release.py` refuses a HEAD without the stamp. Integration tests
 run under the voices venv (read-only, see AGENTS.md) and are refused while Elite Dangerous runs.
 
-Exit codes: 0 passed, 1 failed, 2 Elite Dangerous is running.
+Exit codes: 0 passed, 1 failed, 2 Elite Dangerous is running or the check for it failed.
 """
 
 import glob
@@ -11,19 +11,16 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from booknar import guard  # noqa: E402
+
 STAMP_NAME = "book-nar-suite-passed"
 VOICES_PYTHON = r"C:\dev\the-heavens-declare\data\spikes\voices\venv\Scripts\python.exe"
-ELITE = "EliteDangerous64.exe"
+ELITE = guard.ELITE
 
 
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
-
-
-def elite_running():
-    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {ELITE}", "/NH"],
-                         capture_output=True, text=True).stdout
-    return ELITE.lower() in out.lower()
 
 
 def run(label, python, folder, extra_env):
@@ -43,9 +40,15 @@ def main():
         print("suite: FAILED (unit)", file=sys.stderr)
         return 1
     integration = os.path.join("tests", "integration")
-    if glob.glob(os.path.join(integration, "**", "test_*.py"), recursive=True) and elite_running():
-        print(f"suite: {ELITE} is running; integration tests not started", file=sys.stderr)
-        return 2
+    if glob.glob(os.path.join(integration, "**", "test_*.py"), recursive=True):
+        try:
+            found = guard.running([ELITE])
+        except OSError as e:
+            print(f"suite: {e}; integration tests not started", file=sys.stderr)
+            return 2
+        if found:
+            print(f"suite: {ELITE} is running; integration tests not started", file=sys.stderr)
+            return 2
     hf_home = os.path.abspath(".hf-home")
     os.makedirs(hf_home, exist_ok=True)
     env = {"HF_HOME": hf_home, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",

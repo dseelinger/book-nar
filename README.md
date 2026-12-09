@@ -92,7 +92,10 @@ card's memory in use. Before the model loads, the worker caps PyTorch at the car
 
 `narrate` loads the model in a child process and watches it. Qwen cannot share the GPU with the
 programs in `guarded_programs`, `EliteDangerous64.exe` by default, so before starting that process it
-checks for them with one `tasklist` call, and while any of them runs it waits, checking every 30 s.
+checks for them with one Windows process snapshot (`CreateToolhelp32Snapshot`), and while any of them
+runs it waits, checking every 30 s. A program counts as running while one of its processes has at
+least one thread; a process that Windows still lists after the program closed, with no threads, does
+not.
 When one starts mid-run, the child process stops before its next batch and exits, which frees all of
 its GPU memory, and a new one starts once none is running. `guarded_programs: []` watches nothing.
 With `--on-elite stop`, `narrate` exits with code 3 instead of waiting. `narrate` refuses a
