@@ -17,7 +17,7 @@ import os
 import subprocess
 import tempfile
 
-from booknar import atomic, clips, narration
+from booknar import atomic, clips, narration, parts
 
 AUDIO = "audio"
 RECORD = "encoded.json"
@@ -33,7 +33,7 @@ CHANNELS = 1
 TOLERANCE_S = 0.1
 SETTINGS = {"sentence_gap_s": SENTENCE_GAP_S, "paragraph_gap_s": PARAGRAPH_GAP_S, "codec": CODEC,
             "container": CONTAINER, "bitrate_kbps": BITRATE_KBPS, "channels": CHANNELS}
-HASHED = ("text_sha", "narrator_sha", "samples", "sample_rate", "seed", "made_at")
+HASHED = ("samples", "sample_rate", "seed", "made_at")
 
 
 class EncodeError(ValueError):
@@ -49,23 +49,23 @@ def relative_file(chapter):
 
 
 def finished(book_dir, chapter, narrator_sha):
-    """The done records of the chapter's sentences in book order, or None while any is pending."""
+    """The done records of the chapter's parts in book order, or None while any is pending."""
     folder = os.path.join(book_dir, narration.WORK, chapter["id"])
     done = narration.read_done(os.path.join(folder, narration.DONE))
+    voice = {"narrator_hash": narrator_sha}
     records = []
-    for p in chapter["paragraphs"]:
-        for s in p["sentences"]:
-            record = done.get(s["id"])
-            if not narration.is_done(s, record, narrator_sha, narration.clip_path(folder, s["id"], record, EXTENSION)):
-                return None
-            records.append(record)
+    for _, wanted in parts.expected(chapter, voice):
+        found = narration.done_records(folder, wanted, done, EXTENSION)
+        if found is None:
+            return None
+        records.extend(found)
     return records
 
 
 def input_hash(chapter, records):
-    ids = [s["id"] for p in chapter["paragraphs"] for s in p["sentences"]]
-    parts = [[sid, *(record.get(k) for k in HASHED)] for sid, record in zip(ids, records, strict=True)]
-    data = json.dumps({"settings": SETTINGS, "clips": parts}, separators=(",", ":"), sort_keys=True)
+    rows = [[pid, *parts.identity(record), *(record.get(k) for k in HASHED)]
+            for pid, record in zip(parts.ids(chapter), records, strict=True)]
+    data = json.dumps({"settings": SETTINGS, "clips": rows}, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
@@ -82,24 +82,25 @@ def layout(chapter, records):
         raise EncodeError(f"{chapter['id']}: its clips have sample rates {sorted(rates)}; expected one")
     rate = rates.pop()
     gaps = {"sentence": round(rate * SENTENCE_GAP_S), "paragraph": round(rate * PARAGRAPH_GAP_S)}
-    by_id = dict(zip((s["id"] for p in chapter["paragraphs"] for s in p["sentences"]), records, strict=True))
+    by_id = dict(zip(parts.ids(chapter), records, strict=True))
     position = 0
     paragraphs = []
-    parts = []
+    order = []
     for p in chapter["paragraphs"]:
         sentences = []
         for n, s in enumerate(p["sentences"]):
-            if parts:
+            if order:
                 gap = gaps["sentence" if n else "paragraph"]
-                parts.append(("gap", gap))
+                order.append(("gap", gap))
                 position += gap
-            end = position + by_id[s["id"]]["samples"]
-            sentences.append({"id": s["id"], "start": position, "end": end})
-            parts.append(("clip", s["id"]))
-            position = end
+            start = position
+            for pid in parts.part_ids(s):
+                position += by_id[pid]["samples"]
+                order.append(("clip", pid))
+            sentences.append({"id": s["id"], "start": start, "end": position})
         paragraphs.append({"id": p["id"], "start": sentences[0]["start"], "end": sentences[-1]["end"],
                            "sentences": sentences})
-    return {"sample_rate": rate, "samples": position, "paragraphs": paragraphs, "parts": parts}
+    return {"sample_rate": rate, "samples": position, "paragraphs": paragraphs, "parts": order}
 
 
 def read_record(book_dir, chapter):
@@ -166,7 +167,7 @@ def encode_chapter(book_dir, chapter, records, ffmpeg=None):
                 call(["-y", "-f", "lavfi", "-i", f"anullsrc=r={rate}:cl=mono", "-af", f"atrim=end_sample={value}",
                       "-c:a", "flac", "-sample_fmt", "s16", gaps[value]], f"making {value} samples of silence")
         listing = os.path.join(tmp, "list.txt")
-        by_id = dict(zip((s["id"] for p in chapter["paragraphs"] for s in p["sentences"]), records, strict=True))
+        by_id = dict(zip(parts.ids(chapter), records, strict=True))
         with open(listing, "w", encoding="utf-8", newline="\n") as f:
             f.write("ffconcat version 1.0\n")
             for kind, value in lay["parts"]:

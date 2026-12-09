@@ -105,7 +105,7 @@ class Library:
             record = design.current_narrator(folder)
             facts["has_narrator"] = record is not None
             if record is not None and record.get("narrator_hash"):
-                facts["sentences"]["done"] = design.done_count(folder, record["narrator_hash"], front_matter=False)
+                facts["sentences"]["done"] = design.done_count(folder, record, front_matter=False)
         except OSError:
             whole = False
         except (ValueError, KeyError, TypeError):

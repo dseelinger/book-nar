@@ -33,7 +33,7 @@ import os
 import sys
 import time
 
-from booknar import atomic, book, clips, narrator
+from booknar import atomic, book, clips, narrator, parts
 from booknar.guard import EliteRunning, is_running
 
 if os.name == "nt":
@@ -282,7 +282,7 @@ def eta_text(now, finish):
     return time.strftime("%H:%M" if same_day else "%a %H:%M", at)
 
 
-def plan(b, chapters, book_dir, narrator_sha, extension):
+def plan(b, chapters, book_dir, voice, extension):
     """For each chapter, `(chapter, sentences, pending, redo)`; each sentence is `(book index, sentence)`.
 
     `redo` maps the ID of each pending sentence whose redo is outstanding to the seed to make it with.
@@ -301,11 +301,11 @@ def plan(b, chapters, book_dir, narrator_sha, extension):
         sentences = [(index[s["id"]], s) for p in c["paragraphs"] for s in p["sentences"]]
         pending = []
         redo = {}
-        for i, s in sentences:
-            record = done.get(s["id"])
-            if not is_done(s, record, narrator_sha, clip_path(folder, s["id"], record, extension)):
+        for (i, s), (_, wanted) in zip(sentences, parts.expected(c, voice), strict=True):
+            records = done_records(folder, wanted, done, extension)
+            if records is None:
                 pending.append((i, s))
-            elif outstanding(record, flags.get(s["id"])):
+            elif any(outstanding(r, flags.get(part.id)) for part, r in zip(wanted, records, strict=True)):
                 pending.append((i, s))
                 redo[s["id"]] = next_seed(lines, s["id"])
         result.append((c, sentences, pending, redo))
@@ -316,9 +316,16 @@ def clip_path(folder, sentence_id, record, extension):
     return os.path.join(folder, clip_name(sentence_id, record, extension))
 
 
-def is_done(sentence, record, narrator_sha, clip):
-    return (record is not None and record.get("text_sha") == sentence["sha256"]
-            and record.get("narrator_sha") == narrator_sha and os.path.isfile(clip))
+def done_records(folder, wanted, done, extension):
+    """The done records of the parts `wanted`, or None unless every one is done. `done` maps part IDs
+    to their latest done records."""
+    records = []
+    for part in wanted:
+        record = done.get(part.id)
+        if not parts.is_done(part, record, clip_path(folder, part.id, record, extension)):
+            return None
+        records.append(record)
+    return records
 
 
 def speakable(text):
@@ -377,9 +384,10 @@ def flag(book_dir, sentence_id, extension=clips.FlacWriter.extension, wallclock=
         if sentence is None:
             break
         folder = os.path.join(book_dir, WORK, cid)
-        record = read_done(os.path.join(folder, DONE)).get(sentence_id)
-        if not is_done(sentence, record, voice["narrator_hash"], clip_path(folder, sentence_id, record, extension)):
+        done = read_done(os.path.join(folder, DONE))
+        if done_records(folder, parts.of_sentence(sentence, voice), done, extension) is None:
             raise NarrationError(f"{sentence_id} is not narrated yet")
+        record = done[sentence_id]
         if not isinstance(record.get("seed"), int):
             raise NarrationError(f"{sentence_id}: its done line has no seed; it cannot be flagged")
         JsonLines(os.path.join(folder, REDO)).append({"id": sentence_id, "seed": record.get("seed"),
@@ -410,8 +418,7 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
     b = load_book(book_dir)
     with holding(book_dir, wallclock):
         record, wav = load_narrator(book_dir)
-        narrator_sha = record["narrator_hash"]
-        chapters = plan(b, select(b, numbers), book_dir, narrator_sha, writer.extension)
+        chapters = plan(b, select(b, numbers), book_dir, record, writer.extension)
 
         run_total = sum(len(sentences) for _, sentences, _, _ in chapters)
         run_done = run_total - sum(len(pending) for _, _, pending, _ in chapters)
@@ -459,12 +466,13 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
                     rate = g.sample_rate
                 made_clips = iter(g.clips if g is not None else [])
                 for _, s in group:
+                    (part,) = parts.of_sentence(s, record)
                     silent = not speakable(s["text"])
                     clip = silence(rate) if silent else next(made_clips)
                     named = {"clip": f"{s['id']}.{seed}.{writer.extension}"} if s["id"] in redo else {}
                     atomic.write(clip_path(folder, s["id"], named, writer.extension),
                                  lambda f, clip=clip: writer.write(f, clip, rate))
-                    log.append({"id": s["id"], "text_sha": s["sha256"], "narrator_sha": narrator_sha,
+                    log.append({"id": s["id"], **parts.stamp(part),
                                 "samples": len(clip), "sample_rate": rate, "seed": seed,
                                 "batch": 0 if silent else g.together, "made_at": utc_stamp(wallclock()),
                                 **({"silent": True} if silent else {}), **named})

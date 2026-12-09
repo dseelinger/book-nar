@@ -13,7 +13,7 @@ import os
 import re
 import time
 
-from booknar import atomic, book, clips, narration, narrator
+from booknar import atomic, book, clips, narration, narrator, parts
 
 FORMAT = "booknar-candidate"
 VERSION = 1
@@ -171,9 +171,9 @@ def current_narrator(book_dir):
     return record if isinstance(record, dict) else None
 
 
-def done_count(book_dir, narrator_sha, front_matter=True):
-    """How many of the book's sentences are done with the narrator whose hash is `narrator_sha`;
-    `front_matter` False leaves out the front matter chapters."""
+def done_count(book_dir, voice, front_matter=True):
+    """How many of the book's sentences are done in the narrator `voice`; `front_matter` False leaves
+    out the front matter chapters."""
     b = narration.load_book(book_dir)
     extension = clips.FlacWriter.extension
     count = 0
@@ -182,12 +182,9 @@ def done_count(book_dir, narrator_sha, front_matter=True):
             continue
         work = os.path.join(book_dir, narration.WORK, c["id"])
         done = narration.read_done(os.path.join(work, narration.DONE))
-        for p in c["paragraphs"]:
-            for s in p["sentences"]:
-                record = done.get(s["id"])
-                if record is not None and narration.is_done(
-                        s, record, narrator_sha, narration.clip_path(work, s["id"], record, extension)):
-                    count += 1
+        for _, wanted in parts.expected(c, voice):
+            if narration.done_records(work, wanted, done, extension) is not None:
+                count += 1
     return count
 
 
@@ -201,7 +198,7 @@ def regenerated_by(book_dir, narrator_sha):
     current = current_narrator(book_dir)
     if current is None or current.get("narrator_hash") == narrator_sha:
         return 0
-    return done_count(book_dir, current.get("narrator_hash"))
+    return done_count(book_dir, current)
 
 
 def regenerated(book_dir, seed):
@@ -241,7 +238,7 @@ def view(book_dir):
     generate again."""
     current = current_narrator(book_dir)
     current_sha = current.get("narrator_hash") if current else None
-    done = done_count(book_dir, current_sha) if current_sha else 0
+    done = done_count(book_dir, current) if current_sha else 0
     shown = []
     for r in candidates(book_dir):
         is_current = candidate_hash(r) == current_sha

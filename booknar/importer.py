@@ -2,7 +2,7 @@
 
 import os
 
-from booknar import atomic, book, clips, design, narration
+from booknar import atomic, book, clips, design, narration, parts
 
 
 def import_file(path, book_dir, *, title=None, author=None, source=None, replace=False):
@@ -43,14 +43,11 @@ def generated_again(book_dir, new):
     for c in old["chapters"]:
         folder = os.path.join(book_dir, narration.WORK, c["id"])
         done = narration.read_done(os.path.join(folder, narration.DONE))
-        for p in c["paragraphs"]:
-            for s in p["sentences"]:
-                record = done.get(s["id"])
-                clip = narration.clip_path(folder, s["id"], record, clips.FlacWriter.extension)
-                if not narration.is_done(s, record, voice["narrator_hash"], clip):
-                    continue
-                if s["id"] not in hashes:
-                    gone += 1
-                elif hashes[s["id"]] != s["sha256"]:
-                    changed += 1
+        for s, wanted in parts.expected(c, voice):
+            if narration.done_records(folder, wanted, done, clips.FlacWriter.extension) is None:
+                continue
+            if s["id"] not in hashes:
+                gone += 1
+            elif hashes[s["id"]] != s["sha256"]:
+                changed += 1
     return gone, changed

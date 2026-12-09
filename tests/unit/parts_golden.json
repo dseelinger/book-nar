@@ -1,0 +1,265 @@
+{
+ "complete": {
+  "audio": {
+   "bitrate_kbps": 32,
+   "channels": 1,
+   "codec": "opus",
+   "container": "ogg"
+  },
+  "book": {
+   "author": "A",
+   "language": "en",
+   "source": "S",
+   "title": "T"
+  },
+  "chapters": [
+   {
+    "complete": false,
+    "front_matter": true,
+    "id": "c000",
+    "paragraphs": [
+     {
+      "id": "c000.p001",
+      "sentences": [
+       {
+        "id": "c000.p001.s001",
+        "text": "Title page words.",
+        "words": 3
+       }
+      ]
+     }
+    ],
+    "title": "Front",
+    "words": 3
+   },
+   {
+    "complete": true,
+    "duration_s": 1.831,
+    "file": "audio/001.opus",
+    "front_matter": false,
+    "id": "c001",
+    "paragraphs": [
+     {
+      "end_s": 0.652,
+      "id": "c001.p001",
+      "sentences": [
+       {
+        "end_s": 0.009,
+        "id": "c001.p001.s001",
+        "start_s": 0.0,
+        "text": "One paragraph 1 sentence 1 has words.",
+        "words": 7
+       },
+       {
+        "end_s": 0.326,
+        "id": "c001.p001.s002",
+        "start_s": 0.309,
+        "text": "One paragraph 1 sentence 2 has words.",
+        "words": 7
+       },
+       {
+        "end_s": 0.652,
+        "id": "c001.p001.s003",
+        "start_s": 0.626,
+        "text": "One paragraph 1 sentence 3 has words.",
+        "words": 7
+       }
+      ],
+      "start_s": 0.0
+     },
+     {
+      "end_s": 1.831,
+      "id": "c001.p002",
+      "sentences": [
+       {
+        "end_s": 1.488,
+        "id": "c001.p002.s001",
+        "start_s": 1.452,
+        "text": "One paragraph 2 sentence 1 has words.",
+        "words": 7
+       },
+       {
+        "end_s": 1.831,
+        "id": "c001.p002.s002",
+        "start_s": 1.788,
+        "text": "One paragraph 2 sentence 2 has words.",
+        "words": 7
+       }
+      ],
+      "start_s": 1.452
+     }
+    ],
+    "title": "One",
+    "words": 35
+   },
+   {
+    "complete": false,
+    "front_matter": false,
+    "id": "c002",
+    "paragraphs": [
+     {
+      "id": "c002.p001",
+      "sentences": [
+       {
+        "id": "c002.p001.s001",
+        "text": "Two paragraph 1 sentence 1 has words.",
+        "words": 7
+       },
+       {
+        "id": "c002.p001.s002",
+        "text": "Two paragraph 1 sentence 2 has words.",
+        "words": 7
+       },
+       {
+        "id": "c002.p001.s003",
+        "text": "Two paragraph 1 sentence 3 has words.",
+        "words": 7
+       },
+       {
+        "id": "c002.p001.s004",
+        "text": "Two paragraph 1 sentence 4 has words.",
+        "words": 7
+       }
+      ]
+     }
+    ],
+    "title": "Two",
+    "words": 28
+   }
+  ],
+  "format": "book-nar/manifest",
+  "narrator": {
+   "description": "Warm.",
+   "design_model": "VoiceDesign",
+   "mode": "icl",
+   "model": "Base",
+   "reference_audio": "narrator/narrator.wav",
+   "reference_text": "The reference words."
+  },
+  "version": 1
+ },
+ "incomplete": {
+  "audio": {
+   "bitrate_kbps": 32,
+   "channels": 1,
+   "codec": "opus",
+   "container": "ogg"
+  },
+  "book": {
+   "author": "A",
+   "language": "en",
+   "source": "S",
+   "title": "T"
+  },
+  "chapters": [
+   {
+    "complete": false,
+    "front_matter": true,
+    "id": "c000",
+    "paragraphs": [
+     {
+      "id": "c000.p001",
+      "sentences": [
+       {
+        "id": "c000.p001.s001",
+        "text": "Title page words.",
+        "words": 3
+       }
+      ]
+     }
+    ],
+    "title": "Front",
+    "words": 3
+   },
+   {
+    "complete": false,
+    "front_matter": false,
+    "id": "c001",
+    "paragraphs": [
+     {
+      "id": "c001.p001",
+      "sentences": [
+       {
+        "id": "c001.p001.s001",
+        "text": "One paragraph 1 sentence 1 has words.",
+        "words": 7
+       },
+       {
+        "id": "c001.p001.s002",
+        "text": "One paragraph 1 sentence 2 has words.",
+        "words": 7
+       },
+       {
+        "id": "c001.p001.s003",
+        "text": "One paragraph 1 sentence 3 has words.",
+        "words": 7
+       }
+      ]
+     },
+     {
+      "id": "c001.p002",
+      "sentences": [
+       {
+        "id": "c001.p002.s001",
+        "text": "One paragraph 2 sentence 1 has words.",
+        "words": 7
+       },
+       {
+        "id": "c001.p002.s002",
+        "text": "One paragraph 2 sentence 2 has words.",
+        "words": 7
+       }
+      ]
+     }
+    ],
+    "title": "One",
+    "words": 35
+   },
+   {
+    "complete": false,
+    "front_matter": false,
+    "id": "c002",
+    "paragraphs": [
+     {
+      "id": "c002.p001",
+      "sentences": [
+       {
+        "id": "c002.p001.s001",
+        "text": "Two paragraph 1 sentence 1 has words.",
+        "words": 7
+       },
+       {
+        "id": "c002.p001.s002",
+        "text": "Two paragraph 1 sentence 2 has words.",
+        "words": 7
+       },
+       {
+        "id": "c002.p001.s003",
+        "text": "Two paragraph 1 sentence 3 has words.",
+        "words": 7
+       },
+       {
+        "id": "c002.p001.s004",
+        "text": "Two paragraph 1 sentence 4 has words.",
+        "words": 7
+       }
+      ]
+     }
+    ],
+    "title": "Two",
+    "words": 28
+   }
+  ],
+  "format": "book-nar/manifest",
+  "narrator": {
+   "description": "Warm.",
+   "design_model": "VoiceDesign",
+   "mode": "icl",
+   "model": "Base",
+   "reference_audio": "narrator/narrator.wav",
+   "reference_text": "The reference words."
+  },
+  "version": 1
+ },
+ "input": "ae4b22b7aa29ffa0f9434aadda85ad10548903cbe8008f27183cdc32ade6c9e3"
+}
