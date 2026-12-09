@@ -17,7 +17,7 @@ from booknar.guard import ELITE
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILE = os.path.join(REPO, "settings.json")
 PROGRAMS = ("python", "ffmpeg")
-FOLDERS = ("base_model", "design_model", "hf_home", "books")
+FOLDERS = ("base_model", "design_model", "speakers_model", "hf_home", "books")
 FILES = ("pip_wheel",)
 DEFAULTS = {"hf_home": ".hf-home", "books": "books", "ffmpeg": "ffmpeg", "guarded_programs": [ELITE]}
 
@@ -115,6 +115,10 @@ class Settings:
     @property
     def design_model(self):
         return self.get("design_model")
+
+    @property
+    def speakers_model(self):
+        return self.get("speakers_model")
 
     @property
     def hf_home(self):

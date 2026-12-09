@@ -185,6 +185,16 @@ while the queue is started, and the queue cannot start while setup runs. Narrati
 `runtime/site-packages`, so the Python that ran setup must have it on its path; the installed Python
 has it through `python313._pth`.
 
+Only books with speakers on need speaker attribution, which runs Gemma 4 12B. Set it up from a
+console with `python -m booknar setup --data <folder> --llm`, which runs narration's steps too when
+they are missing. It installs the packages pinned in `installer/requirements-llm.txt` into
+`runtime-llm/site-packages` and downloads `google/gemma-4-12B-it-qat-q4_0-unquantized` at a pinned
+revision into `models/gemma-4-12B-it-qat-q4_0-unquantized`, then sets `speakers_model` in
+`settings.json`. About 24 GB is downloaded, almost all of it the model, which loads in 4-bit when it
+is used. The disk refusal counts these steps, about 23 GB more on disk. Each step is recorded and
+skipped on the next run as narration's are, and a changed `requirements-llm.txt` reinstalls only
+`runtime-llm`. Setup without `--llm`, and **Set up narration**, neither install nor ask for them.
+
 **Library**, the first view, has a card for each book in the books folder. Each card has one status
 line and the actions for that status:
 

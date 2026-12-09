@@ -51,11 +51,17 @@ class FakeRun:
         raise AssertionError(f"unexpected command {command}")
 
     def kinds(self):
-        return ["card" if c[0] == "nvidia-smi" else "pip" if "install" in c else "download:" + c[-3]
-                for c in self.commands]
+        def kind(c):
+            if c[0] == "nvidia-smi":
+                return "card"
+            if "install" in c:
+                target = os.path.basename(os.path.dirname(c[c.index("--target") + 1]))
+                return "pip" if target == "runtime.tmp" else "pip:" + target.removesuffix(".tmp")
+            return "download:" + c[-3]
+        return [kind(c) for c in self.commands]
 
 
-class Setup(unittest.TestCase):
+class SetupCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -81,6 +87,8 @@ class Setup(unittest.TestCase):
         self.assertEqual([k for k in run.kinds() if k != "card"], [])
         return str(caught.exception)
 
+
+class Setup(SetupCase):
     def test_a_first_run_installs_the_runtime_downloads_both_models_and_writes_the_settings(self):
         run = FakeRun()
         self.assertEqual(self.setup(run), 0)
@@ -122,7 +130,7 @@ class Setup(unittest.TestCase):
         i = run.kinds().index("download:Qwen/Qwen3-TTS-12Hz-1.7B-Base")
         command, env = run.commands[i], run.envs[i]
         self.assertEqual(command[:4], ["C:/py/python.exe", "-B", "-s", "-c"])
-        self.assertEqual(command[-4:], [os.path.join(self.data, "runtime", "site-packages"),
+        self.assertEqual(command[-4:], [json.dumps([os.path.join(self.data, "runtime", "site-packages")]),
                                         "Qwen/Qwen3-TTS-12Hz-1.7B-Base", "fd4b254389122332181a7c3db7f27e918eec64e3",
                                         os.path.join(self.data, "models", "Qwen3-TTS-12Hz-1.7B-Base")])
         for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_ENDPOINT", "PYTHONPATH"):
@@ -259,8 +267,9 @@ class Setup(unittest.TestCase):
 
     def test_too_little_disk_is_refused_before_anything_is_fetched(self):
         message = self.refusal(FakeRun(), disk_usage=lambda path: Usage(0, 0, 10_000 * 1024 * 1024))
+        narration_mb = runtime.RUNTIME_MB + sum(runtime.MODEL_MB[m.name] for m in runtime.MODELS)
         self.assertEqual(message, f"10,000 MB free on the drive of {self.data}; setting up narration needs "
-                                  f"{runtime.RUNTIME_MB + sum(runtime.MODEL_MB.values()):,} MB")
+                                  f"{narration_mb:,} MB")
 
     def test_a_python_other_than_3_13_is_refused(self):
         message = self.refusal(FakeRun(), version=(3, 12))
@@ -280,6 +289,127 @@ class Setup(unittest.TestCase):
         run = FakeRun()
         self.setup(run, pip_wheel=lambda: self.fail("the pip wheel was read"))
         self.assertEqual(run.kinds(), ["card", "download:Qwen/Qwen3-TTS-12Hz-1.7B-Base"])
+
+
+GEMMA = "google/gemma-4-12B-it-qat-q4_0-unquantized"
+QWEN = ["download:Qwen/Qwen3-TTS-12Hz-1.7B-Base", "download:Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"]
+
+
+class LlmSetup(SetupCase):
+    def setUp(self):
+        super().setUp()
+        self.llm_requirements = os.path.join(self.tmp.name, "requirements-llm.txt")
+        self.write_llm_requirements("transformers==5 --hash=sha256:" + "c" * 64)
+
+    def write_llm_requirements(self, text):
+        with open(self.llm_requirements, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+    def llm_setup(self, run, **kwargs):
+        return self.setup(run, llm_requirements=self.llm_requirements, **kwargs)
+
+    def test_an_empty_folder_gets_both_runtimes_all_three_models_and_the_speakers_model_setting(self):
+        run = FakeRun()
+        self.assertEqual(self.llm_setup(run), 0)
+        self.assertEqual(run.kinds(), ["card", "pip", *QWEN, "pip:runtime-llm", "download:" + GEMMA])
+        self.assertEqual(runtime.read_record(os.path.join(self.data, "runtime-llm", "installed.json")),
+                         {"requirements_sha256": runtime.requirements_sha256(self.llm_requirements)})
+        self.assertTrue(os.path.isfile(os.path.join(self.data, "runtime-llm", "site-packages", "torch",
+                                                    "__init__.py")))
+        folder = os.path.join(self.data, "models", "gemma-4-12B-it-qat-q4_0-unquantized")
+        self.assertEqual(runtime.read_record(os.path.join(folder, "installed.json")),
+                         {"repo": GEMMA, "revision": "b6ed86275a6a5735884e208bfed95b445a684ca2"})
+        config = settings.Settings(os.path.join(self.data, "settings.json"))
+        self.assertEqual(config.speakers_model, folder)
+        self.assertEqual(config.base_model, os.path.join(self.data, "models", "Qwen3-TTS-12Hz-1.7B-Base"))
+        self.assertEqual(runtime.pending(self.data, self.requirements, self.llm_requirements), [])
+        self.assertIn("narration and speaker attribution are set up", self.out.getvalue())
+
+    def test_a_second_run_skips_every_step(self):
+        self.llm_setup(FakeRun())
+        run = FakeRun()
+        self.llm_setup(run, pip_wheel=lambda: self.fail("the pip wheel was read"))
+        self.assertEqual(run.commands, [])
+        self.assertIn("nothing to install", self.out.getvalue())
+
+    def test_a_changed_llm_requirements_file_reinstalls_only_the_llm_runtime(self):
+        self.llm_setup(FakeRun())
+        narration_record = runtime.read_record(os.path.join(self.data, "runtime", "installed.json"))
+        self.write_llm_requirements("transformers==6 --hash=sha256:" + "d" * 64)
+        run = FakeRun()
+        self.llm_setup(run)
+        self.assertEqual(run.kinds(), ["card", "pip:runtime-llm"])
+        self.assertEqual(runtime.read_record(os.path.join(self.data, "runtime-llm", "installed.json")),
+                         {"requirements_sha256": runtime.requirements_sha256(self.llm_requirements)})
+        self.assertEqual(runtime.read_record(os.path.join(self.data, "runtime", "installed.json")), narration_record)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "runtime-llm.old")))
+
+    def test_with_narration_set_up_it_installs_only_the_llm_steps(self):
+        self.setup(FakeRun())
+        run = FakeRun()
+        self.llm_setup(run)
+        self.assertEqual(run.kinds(), ["card", "pip:runtime-llm", "download:" + GEMMA])
+
+    def test_without_llm_the_llm_steps_are_never_pending_and_speakers_model_is_not_written(self):
+        self.setup(FakeRun())
+        self.assertEqual(runtime.pending(self.data, self.requirements), [])
+        self.assertEqual(runtime.pending(self.data, self.requirements, self.llm_requirements),
+                         ["runtime-llm", "gemma-4-12B-it-qat-q4_0-unquantized"])
+        run = FakeRun()
+        self.setup(run)
+        self.assertEqual(run.commands, [])
+        self.assertFalse(settings.Settings(os.path.join(self.data, "settings.json")).has("speakers_model"))
+
+    def test_gemma_downloads_with_the_llm_runtime_ahead_of_narrations_and_only_its_weights_and_text(self):
+        run = FakeRun()
+        self.llm_setup(run)
+        command = run.commands[run.kinds().index("download:" + GEMMA)]
+        self.assertEqual(command[:4], ["C:/py/python.exe", "-B", "-s", "-c"])
+        self.assertEqual(json.loads(command[5]), ["*.json", "*.safetensors", "*.jinja", "*.txt"])
+        self.assertEqual(json.loads(command[6]), runtime.llm_path(self.data))
+        self.assertEqual(command[-3:], [GEMMA, "b6ed86275a6a5735884e208bfed95b445a684ca2",
+                                        os.path.join(self.data, "models", "gemma-4-12B-it-qat-q4_0-unquantized")])
+        qwen = run.commands[run.kinds().index(QWEN[0])]
+        self.assertIsNone(json.loads(qwen[5]))
+        self.assertEqual(json.loads(qwen[6]), [os.path.join(self.data, "runtime", "site-packages")])
+
+    def test_the_llm_path_puts_the_llm_runtime_ahead_of_narrations(self):
+        self.assertEqual(runtime.llm_path("D:/data"), [os.path.join("D:/data", "runtime-llm", "site-packages"),
+                                                       os.path.join("D:/data", "runtime", "site-packages")])
+
+    def test_too_little_disk_for_the_llm_steps_is_refused_counting_them(self):
+        self.setup(FakeRun())
+        need = runtime.RUNTIME_LLM_MB + runtime.MODEL_MB["gemma-4-12B-it-qat-q4_0-unquantized"]
+        enough_for_narration = Usage(0, 0, 15_000 * 1024 * 1024)
+        message = self.refusal(FakeRun(), llm_requirements=self.llm_requirements,
+                               disk_usage=lambda path: enough_for_narration)
+        self.assertEqual(message, f"15,000 MB free on the drive of {self.data}; setting up speaker attribution "
+                                  f"needs {need:,} MB")
+        self.assertGreater(need, 22_000)
+
+    def test_a_python_other_than_3_13_is_refused_when_only_the_llm_runtime_is_to_be_installed(self):
+        self.setup(FakeRun())
+        message = self.refusal(FakeRun(), llm_requirements=self.llm_requirements, version=(3, 12))
+        self.assertEqual(message, "setup needs Python 3.13; C:/py/python.exe is 3.12")
+
+    def test_a_run_killed_between_the_renames_gets_its_llm_runtime_back(self):
+        self.llm_setup(FakeRun())
+        folder = os.path.join(self.data, "runtime-llm")
+        os.replace(folder, folder + ".old")
+        os.makedirs(os.path.join(folder + ".tmp", "site-packages"))
+        run = FakeRun()
+        self.llm_setup(run)
+        self.assertEqual(run.commands, [])
+        self.assertFalse(os.path.exists(folder + ".old"))
+        self.assertFalse(os.path.exists(folder + ".tmp"))
+
+    def test_a_failed_llm_install_keeps_narrations_runtime_and_leaves_no_llm_runtime(self):
+        self.setup(FakeRun())
+        with self.assertRaises(runtime.SetupError):
+            self.llm_setup(FakeRun(pip_code=1))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "runtime-llm")))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "runtime-llm.tmp")))
+        self.assertEqual(runtime.pending(self.data, self.requirements), [])
 
 
 class PipWheel(unittest.TestCase):
@@ -330,6 +460,32 @@ class Requirements(unittest.TestCase):
         self.assertEqual(len(names), len(pins))
         self.assertTrue({"qwen-tts", "torch", "torchaudio", "soundfile", "librosa", "huggingface-hub"} <= names)
         self.assertFalse({"gradio", "onnxruntime", "sox"} & names)
+
+    @staticmethod
+    def pins(path):
+        with open(path, encoding="utf-8") as f:
+            lines = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        return lines, {re.match(r"[a-z0-9-]+", line).group(0): line.split()[0].partition("==")[2]
+                       for line in lines if not line.startswith("--")}
+
+    def test_the_llm_runtime_pins_only_what_narrations_lacks_or_pins_otherwise_each_to_one_sha256(self):
+        lines, llm = self.pins(runtime.REQUIREMENTS_LLM)
+        _, narration = self.pins(runtime.REQUIREMENTS)
+        self.assertEqual([line for line in lines if line.startswith("--")],
+                         ["--index-url https://pypi.org/simple", "--only-binary :all:"])
+        pins = [line for line in lines if not line.startswith("--")]
+        for line in pins:
+            with self.subTest(line=line):
+                self.assertRegex(line, r"\A[a-z0-9-]+==\S+ --hash=sha256:[0-9a-f]{64}\Z")
+        self.assertEqual(len(llm), len(pins))
+        for name, version in llm.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(narration.get(name), version)
+        self.assertEqual({k: llm[k] for k in ("transformers", "huggingface-hub", "tokenizers", "kernels",
+                                              "bitsandbytes")},
+                         {"transformers": "5.27.0", "huggingface-hub": "2.6.0", "tokenizers": "0.23.3",
+                          "kernels": "0.19.1", "bitsandbytes": "0.50.2"})
+        self.assertFalse({"torch", "torchaudio", "compressed-tensors"} & set(llm))
 
 
 class FakeProcess:
@@ -395,6 +551,13 @@ class Job(unittest.TestCase):
     def test_the_panel_does_not_show_when_every_step_is_recorded(self):
         self.record_everything()
         self.assertFalse(self.job(FakeProcess([])).status()["needed"])
+
+    def test_the_panel_never_counts_the_llm_steps(self):
+        self.record_everything()
+        status = self.job(FakeProcess([])).status()
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "runtime-llm")))
+        self.assertEqual(status["pending"], [])
+        self.assertFalse(status["needed"])
 
     def test_the_panel_does_not_show_when_the_settings_name_both_models_elsewhere(self):
         config = self.settings(base_model="elsewhere/base", design_model="elsewhere/design")
@@ -508,12 +671,21 @@ class Command(unittest.TestCase):
                 json.dump({"python": "python"}, f)
             args = cli.parser().parse_args(["--settings", file, "setup", "--data", tmp])
             err = io.StringIO()
-            with mock.patch.object(runtime, "setup", lambda data, pip_wheel: pip_wheel()), \
+            with mock.patch.object(runtime, "setup", lambda data, pip_wheel, **kwargs: pip_wheel()), \
                     mock.patch("sys.stderr", err):
                 self.assertEqual(cli.run_setup(args), 1)
             self.assertEqual(err.getvalue(), f"booknar: {file}: no \"pip_wheel\" setting; "
                                              f"setup runs pip from the wheel it names\n")
         self.assertIs(args.run, cli.run_setup)
+
+    def test_setup_with_llm_passes_the_llm_requirements_and_without_it_none(self):
+        for argv, expected in (([], None), (["--llm"], runtime.REQUIREMENTS_LLM)):
+            with self.subTest(argv=argv):
+                args = cli.parser().parse_args(["setup", "--data", "D:/book-nar", *argv])
+                calls = []
+                with mock.patch.object(runtime, "setup", lambda data, **kwargs: calls.append(kwargs) or 0):
+                    self.assertEqual(cli.run_setup(args), 0)
+                self.assertEqual(calls[0]["llm_requirements"], expected)
 
     def test_settings_update_writes_every_key_once_and_reload_reads_the_file_again(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -2,6 +2,7 @@
   "python": "C:\\path\\to\\venv\\Scripts\\python.exe",
   "base_model": "C:\\path\\to\\Qwen3-TTS-12Hz-1.7B-Base",
   "design_model": "C:\\path\\to\\Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+  "speakers_model": "C:\\path\\to\\gemma-4-12B-it-qat-q4_0-unquantized",
   "hf_home": ".hf-home",
   "books": "books",
   "ffmpeg": "ffmpeg",

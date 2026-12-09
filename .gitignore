@@ -241,6 +241,9 @@ books/
 /runtime/
 /runtime.tmp/
 /runtime.old/
+/runtime-llm/
+/runtime-llm.tmp/
+/runtime-llm.old/
 /models/
 /pip-cache/
 /hf-home/

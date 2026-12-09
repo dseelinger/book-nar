@@ -79,6 +79,8 @@ def parser():
     stp = commands.add_parser("setup", help="install narration's packages and models into a data folder")
     stp.add_argument("--data", required=True, help="the data folder; its settings.json is pointed at what is "
                                                    "installed")
+    stp.add_argument("--llm", action="store_true", help="also install the language model runtime and Gemma 4, "
+                                                       "which books with speakers on need (about 24 GB)")
     stp.set_defaults(run=run_setup)
 
     lch = commands.add_parser("launch", help="start serve if it is not running and open the page in a window")
@@ -222,7 +224,8 @@ def run_setup(args):
 
     config = settings.Settings(args.settings)
     try:
-        return runtime.setup(args.data, pip_wheel=lambda: runtime.pip_wheel_of(config))
+        return runtime.setup(args.data, pip_wheel=lambda: runtime.pip_wheel_of(config),
+                             llm_requirements=runtime.REQUIREMENTS_LLM if args.llm else None)
     except runtime.SetupError as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 1

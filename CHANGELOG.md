@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+- Added: `python -m booknar setup --data <folder> --llm` also sets up speaker attribution: it installs
+  the language model packages into `runtime-llm` and downloads Gemma 4 12B (about 24 GB) into
+  `models/`, and sets `speakers_model` in the folder's `settings.json`. Only books with speakers on
+  need it. Setup without `--llm` is unchanged and never asks for it.
+
 - Changed: `manifest.json` is now version 2, for every book. `narrator` is the book's default voice,
   and a new `voices` list names every other voice the book uses and the characters given it. A
   sentence spoken whole in another voice has `voice` and `speaker`; a sentence spoken in several

@@ -1,20 +1,24 @@
-"""`setup`: installs narration's runtime and models into a data folder, and `SetupJob`, which runs
-it for the server.
+"""`setup`: installs narration's runtime and models into a data folder, and with `llm_requirements`
+the language model runtime and Gemma; `SetupJob`, which runs narration's setup for the server.
 
 The data folder holds:
 
 - `runtime/site-packages`, installed by pip from `installer/requirements.txt`, and
   `runtime/installed.json` with that file's SHA-256
+- `runtime-llm/site-packages` and its `installed.json`, the same from `installer/requirements-llm.txt`:
+  the packages a language model needs that narration's runtime lacks or pins at other versions. A
+  process that loads one puts `llm_path(data)` ahead of everything else on `sys.path`
 - `models/<name>/`, a pinned Hugging Face revision, and `models/<name>/installed.json` with its repo
   and revision
 - `pip-cache/` and `hf-home/`, kept between runs so a stopped run continues its downloads, and
   `tmp/`, pip's temporary folder during an install
-- `settings.json`, given `python`, `base_model`, `design_model` and `hf_home`
+- `settings.json`, given `python`, `base_model`, `design_model` and `hf_home`, and `speakers_model`
+  when the language model is set up
 - `setup.lock`, held while a setup runs
 
-A step whose record matches is skipped. A runtime is installed into `runtime.tmp` with its record
-and renamed into place, so `runtime` is whole or absent. Nothing here imports a runtime package:
-`needed` reads only the records.
+A step whose record matches is skipped. A runtime is installed into `<name>.tmp` with its record
+and renamed into place, so it is whole or absent. Nothing here imports a runtime package: `needed`
+reads only the records.
 """
 
 import hashlib
@@ -30,7 +34,9 @@ from collections import namedtuple
 from booknar import atomic, engine, gpu, narration, settings
 
 REQUIREMENTS = os.path.join(settings.REPO, "installer", "requirements.txt")
+REQUIREMENTS_LLM = os.path.join(settings.REPO, "installer", "requirements-llm.txt")
 RUNTIME = "runtime"
+RUNTIME_LLM = "runtime-llm"
 SITE = "site-packages"
 RECORD = "installed.json"
 MODELS_FOLDER = "models"
@@ -39,15 +45,23 @@ HF_HOME = "hf-home"
 TMP = "tmp"
 SETTINGS = "settings.json"
 LOCK = "setup.lock"
-PYTHON = (3, 13)  # the wheels in requirements.txt are cp313
+PYTHON = (3, 13)  # the wheels in both requirements files are cp313
 
-Model = namedtuple("Model", "name repo revision key")
+# `patterns`, when given, are the only files downloaded.
+Model = namedtuple("Model", "name repo revision key patterns", defaults=(None,))
 MODELS = (
     Model(engine.BASE_MODEL_NAME, "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
           "fd4b254389122332181a7c3db7f27e918eec64e3", "base_model"),
     Model(engine.DESIGN_MODEL_NAME, "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
           "5ecdb67327fd37bb2e042aab12ff7391903235d3", "design_model"),
 )
+# Loaded in NF4 with bitsandbytes; the folder holds the unquantized bfloat16 weights.
+SPEAKERS = Model("gemma-4-12B-it-qat-q4_0-unquantized", "google/gemma-4-12B-it-qat-q4_0-unquantized",
+                 "b6ed86275a6a5735884e208bfed95b445a684ca2", "speakers_model",
+                 ("*.json", "*.safetensors", "*.jinja", "*.txt"))
+LLM_MODELS = (SPEAKERS,)
+# Set for a process that loads a language model: otherwise `kernels` downloads code when it loads.
+LLM_ENV = {"USE_HUB_KERNELS": "NO"}
 
 CARD_QUERY = ["nvidia-smi", "--query-gpu=name,driver_version,compute_cap,memory.total",
               "--format=csv,noheader,nounits"]
@@ -61,11 +75,17 @@ MIN_MEMORY_MB = gpu.REQUIRED_FREE_MB[2]
 # Disk each step needs, in MB, measured from the voices venv: the installed packages with their
 # bytecode (3,720) and the wheels pip keeps in its cache (2,127); each model folder.
 RUNTIME_MB = 3720 + 2127
-MODEL_MB = {engine.BASE_MODEL_NAME: 4545, engine.DESIGN_MODEL_NAME: 4521}
+# Measured from a `setup --llm` install: runtime-llm's packages without bytecode (311) and its wheels
+# in pip's cache (66).
+RUNTIME_LLM_MB = 311 + 66
+MODEL_MB = {engine.BASE_MODEL_NAME: 4545, engine.DESIGN_MODEL_NAME: 4521, SPEAKERS.name: 22843}
 
-DOWNLOAD = ("import sys; sys.path.insert(0, sys.argv[1]); "
+# argv: the patterns as JSON (null for every file), the path entries as JSON, the repo, the revision
+# and the folder.
+DOWNLOAD = ("import json, sys; sys.path[:0] = json.loads(sys.argv[2]); "
             "from huggingface_hub import snapshot_download; "
-            "snapshot_download(sys.argv[2], revision=sys.argv[3], local_dir=sys.argv[4])")
+            "snapshot_download(sys.argv[3], revision=sys.argv[4], local_dir=sys.argv[5], "
+            "allow_patterns=json.loads(sys.argv[1]))")
 # Variables that would send pip or Hugging Face elsewhere, or load other code.
 DROPPED = ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE",
            "HF_ENDPOINT", "HF_HUB_ENABLE_HF_TRANSFER")
@@ -96,21 +116,39 @@ def model_folder(data, model):
     return os.path.join(data, MODELS_FOLDER, model.name)
 
 
-def pending(data, requirements=REQUIREMENTS):
-    """The steps whose record is missing or out of date: `RUNTIME` and the names of the models."""
-    steps = []
-    record = read_record(os.path.join(data, RUNTIME, RECORD))
-    if record is None or record.get("requirements_sha256") != requirements_sha256(requirements):
-        steps.append(RUNTIME)
-    for model in MODELS:
-        record = read_record(os.path.join(model_folder(data, model), RECORD))
-        if record is None or record.get("repo") != model.repo or record.get("revision") != model.revision:
-            steps.append(model.name)
+def site_packages(data, name=RUNTIME):
+    return os.path.join(data, name, SITE)
+
+
+def llm_path(data):
+    """The `sys.path` entries, in order, that a process loading a language model puts ahead of the
+    rest before any import."""
+    return [site_packages(data, RUNTIME_LLM), site_packages(data, RUNTIME)]
+
+
+def _stale_runtime(data, name, requirements):
+    record = read_record(os.path.join(data, name, RECORD))
+    return record is None or record.get("requirements_sha256") != requirements_sha256(requirements)
+
+
+def _stale_model(data, model):
+    record = read_record(os.path.join(model_folder(data, model), RECORD))
+    return record is None or record.get("repo") != model.repo or record.get("revision") != model.revision
+
+
+def pending(data, requirements=REQUIREMENTS, llm_requirements=None):
+    """The steps whose record is missing or out of date: `RUNTIME` and the names of the models, then,
+    with `llm_requirements`, `RUNTIME_LLM` and the names of the language models."""
+    steps = [RUNTIME] if _stale_runtime(data, RUNTIME, requirements) else []
+    steps += [m.name for m in MODELS if _stale_model(data, m)]
+    if llm_requirements is not None:
+        steps += [RUNTIME_LLM] if _stale_runtime(data, RUNTIME_LLM, llm_requirements) else []
+        steps += [m.name for m in LLM_MODELS if _stale_model(data, m)]
     return steps
 
 
 def needed(data, requirements=REQUIREMENTS):
-    """Whether a setup step is to run. Reads only the records."""
+    """Whether a narration setup step is to run. Reads only the records."""
     return bool(pending(data, requirements))
 
 
@@ -183,11 +221,15 @@ def card_refusal(run=subprocess.run):
 
 def disk_refusal(data, steps, disk_usage=shutil.disk_usage):
     """Why the data folder's drive has too little free space for `steps`, or None."""
-    need = sum(RUNTIME_MB if step == RUNTIME else MODEL_MB[step] for step in steps)
+    sizes = {RUNTIME: RUNTIME_MB, RUNTIME_LLM: RUNTIME_LLM_MB, **MODEL_MB}
+    need = sum(sizes[step] for step in steps)
     free = disk_usage(data).free // (1024 * 1024)
     if free >= need:
         return None
-    return f"{free:,} MB free on the drive of {data}; setting up narration needs {need:,} MB"
+    llm = {RUNTIME_LLM, *(m.name for m in LLM_MODELS)}
+    what = ("speaker attribution" if set(steps) <= llm else
+            "narration and speaker attribution" if llm & set(steps) else "narration")
+    return f"{free:,} MB free on the drive of {data}; setting up {what} needs {need:,} MB"
 
 
 def remove_tree(path):
@@ -200,16 +242,17 @@ def remove_tree(path):
 
 
 def tidy(data):
-    """Clears what a killed run left: a partial `runtime.tmp`, pip's `tmp`, and a `runtime.old` that
-    was being replaced, which is put back when `runtime` is missing."""
-    runtime = os.path.join(data, RUNTIME)
-    remove_tree(runtime + ".tmp")
+    """Clears what a killed run left: pip's `tmp`, and for each runtime a partial `<name>.tmp` and a
+    `<name>.old` that was being replaced, which is put back when the runtime is missing."""
     remove_tree(os.path.join(data, TMP))
-    if os.path.isdir(runtime + ".old"):
-        if os.path.isdir(runtime):
-            remove_tree(runtime + ".old")
-        else:
-            os.replace(runtime + ".old", runtime)
+    for name in (RUNTIME, RUNTIME_LLM):
+        runtime = os.path.join(data, name)
+        remove_tree(runtime + ".tmp")
+        if os.path.isdir(runtime + ".old"):
+            if os.path.isdir(runtime):
+                remove_tree(runtime + ".old")
+            else:
+                os.replace(runtime + ".old", runtime)
 
 
 def child_env(environ=None, **extra):
@@ -218,10 +261,11 @@ def child_env(environ=None, **extra):
     return env
 
 
-def install_runtime(data, *, python, pip_wheel, requirements=REQUIREMENTS, run=subprocess.run, environ=None):
-    """Installs the packages into `runtime.tmp`, records the requirements' hash there and renames it
-    to `runtime`. On failure `runtime.tmp` is removed and any previous `runtime` is left as it was."""
-    runtime = os.path.join(data, RUNTIME)
+def install_runtime(data, *, python, pip_wheel, requirements=REQUIREMENTS, run=subprocess.run, environ=None,
+                    name=RUNTIME):
+    """Installs the packages into `<name>.tmp`, records the requirements' hash there and renames it
+    to `<name>`. On failure `<name>.tmp` is removed and any previous `<name>` is left as it was."""
+    runtime = os.path.join(data, name)
     temp = runtime + ".tmp"
     digest = requirements_sha256(requirements)
     scratch = os.path.join(data, TMP)
@@ -248,26 +292,29 @@ def install_runtime(data, *, python, pip_wheel, requirements=REQUIREMENTS, run=s
     remove_tree(runtime + ".old")
 
 
-def download_model(data, model, *, python, run=subprocess.run, environ=None):
-    """Downloads `model`'s revision into its folder with the installed runtime, then records it."""
+def download_model(data, model, *, python, run=subprocess.run, environ=None, path=None):
+    """Downloads `model`'s revision into its folder with the packages on `path`, by default the
+    narration runtime's, then records it."""
     folder = model_folder(data, model)
     record = os.path.join(folder, RECORD)
     if os.path.exists(record):
         os.remove(record)
     os.makedirs(folder, exist_ok=True)
-    site = os.path.join(data, RUNTIME, SITE)
+    sites = json.dumps(path or [site_packages(data)])
+    patterns = json.dumps(list(model.patterns) if model.patterns else None)
     env = child_env(environ, HF_HOME=os.path.join(data, HF_HOME), HF_HUB_DISABLE_TELEMETRY="1")
-    r = run([python, "-B", "-s", "-c", DOWNLOAD, site, model.repo, model.revision, folder], env=env)
+    r = run([python, "-B", "-s", "-c", DOWNLOAD, patterns, sites, model.repo, model.revision, folder], env=env)
     if r.returncode != 0:
         raise SetupError(f"the download of {model.repo} exited {r.returncode}")
     atomic.write_json(record, {"repo": model.repo, "revision": model.revision})
 
 
-def write_settings(data, python, say=print):
-    """Points `<data>/settings.json` at the runtime's Python and the models, keeping its other keys."""
+def write_settings(data, python, say=print, llm=False):
+    """Points `<data>/settings.json` at the runtime's Python and the models, and with `llm` at the
+    language models, keeping its other keys."""
     config = settings.Settings(os.path.join(data, SETTINGS))
-    values = {"python": python, "hf_home": HF_HOME,
-              **{m.key: os.path.join(MODELS_FOLDER, m.name) for m in MODELS}}
+    models = MODELS + LLM_MODELS if llm else MODELS
+    values = {"python": python, "hf_home": HF_HOME, **{m.key: os.path.join(MODELS_FOLDER, m.name) for m in models}}
     try:
         current = {k: config.stored(k) for k in values}
     except settings.SettingsError:
@@ -277,13 +324,13 @@ def write_settings(data, python, say=print):
         say(f"wrote {config.path}")
 
 
-def setup(data, *, python=sys.executable, pip_wheel, requirements=REQUIREMENTS, run=subprocess.run,
-          disk_usage=shutil.disk_usage, version=sys.version_info[:2], environ=None, clock=time.monotonic,
-          out=None):
-    """Runs the steps that `pending` names, then writes the settings. `pip_wheel()` returns the pip
-    wheel's path or raises `SetupError`; it is called before any step, and only when the runtime is to
-    be installed. Raises `SetupError` with the reason when it refuses or a step fails, and
-    `narration.Held` while another setup runs."""
+def setup(data, *, python=sys.executable, pip_wheel, requirements=REQUIREMENTS, llm_requirements=None,
+          run=subprocess.run, disk_usage=shutil.disk_usage, version=sys.version_info[:2], environ=None,
+          clock=time.monotonic, out=None):
+    """Runs the steps that `pending` names, then writes the settings; `llm_requirements` adds the
+    language model's steps. `pip_wheel()` returns the pip wheel's path or raises `SetupError`; it is
+    called before any step, and only when a runtime is to be installed. Raises `SetupError` with the
+    reason when it refuses or a step fails, and `narration.Held` while another setup runs."""
     out = out or sys.stdout
     data = os.path.abspath(data)
     os.makedirs(data, exist_ok=True)
@@ -293,31 +340,37 @@ def setup(data, *, python=sys.executable, pip_wheel, requirements=REQUIREMENTS, 
 
     with narration.locked(os.path.join(data, LOCK), lambda who: f"{data}: setup is already running in {who}"):
         tidy(data)
-        steps = pending(data, requirements)
+        steps = pending(data, requirements, llm_requirements)
+        runtimes = {RUNTIME, RUNTIME_LLM} & set(steps)
         if not steps:
             say("narration is set up; nothing to install")
         else:
             refusal = card_refusal(run)
-            if refusal is None and RUNTIME in steps and tuple(version) != PYTHON:
+            if refusal is None and runtimes and tuple(version) != PYTHON:
                 refusal = (f"setup needs Python {'.'.join(map(str, PYTHON))}; "
                            f"{python} is {'.'.join(map(str, version))}")
             refusal = refusal or disk_refusal(data, steps, disk_usage)
             if refusal:
                 raise SetupError(refusal)
-            wheel = pip_wheel() if RUNTIME in steps else None
+            wheel = pip_wheel() if runtimes else None
             for number, step in enumerate(steps, 1):
                 began = clock()
                 if step == RUNTIME:
                     say(f"step {number} of {len(steps)}: installing PyTorch and the narration packages")
                     install_runtime(data, python=python, pip_wheel=wheel, requirements=requirements,
                                     run=run, environ=environ)
+                elif step == RUNTIME_LLM:
+                    say(f"step {number} of {len(steps)}: installing the language model packages")
+                    install_runtime(data, python=python, pip_wheel=wheel, requirements=llm_requirements,
+                                    run=run, environ=environ, name=RUNTIME_LLM)
                 else:
-                    model = next(m for m in MODELS if m.name == step)
+                    model = next(m for m in MODELS + LLM_MODELS if m.name == step)
                     say(f"step {number} of {len(steps)}: downloading {model.repo}")
-                    download_model(data, model, python=python, run=run, environ=environ)
+                    download_model(data, model, python=python, run=run, environ=environ,
+                                   path=llm_path(data) if model in LLM_MODELS else None)
                 say(f"step {number} of {len(steps)} done in {clock() - began:,.0f} s")
-        write_settings(data, python, say)
-    say("narration is set up")
+        write_settings(data, python, say, llm=llm_requirements is not None)
+    say("narration and speaker attribution are set up" if llm_requirements is not None else "narration is set up")
     return 0
 
 
