@@ -177,7 +177,7 @@ class Choose(unittest.TestCase):
 
         def write_json(path, obj):
             try:
-                narration.narrate(self.book_dir, open_engine=lambda wav, ref: engine.FakeEngine(),
+                narration.narrate(self.book_dir, open_engine=lambda: engine.FakeEngine(),
                                   writer=clips.WavWriter(), elite_running=lambda: False, out=io.StringIO())
             except narration.NarrationError as e:
                 refused.append(e)

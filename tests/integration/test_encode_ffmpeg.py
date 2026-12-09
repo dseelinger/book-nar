@@ -25,7 +25,7 @@ class FfmpegEncode(unittest.TestCase):
             f.write(b"RIFF\x04\x00\x00\x00WAVE")
         narrator.import_voice(self.book_dir, wav, ref_text="Hi.", description="d", seed=1, model="m")
         narration.narrate(self.book_dir, writer=clips.FlacWriter(), elite_running=lambda: False,
-                          open_engine=lambda w, r: engine.FakeEngine(sample_rate=RATE, seconds_per_word=0.2),
+                          open_engine=lambda: engine.FakeEngine(sample_rate=RATE, seconds_per_word=0.2),
                           report=lambda *a: None)
 
     def test_a_chapter_decodes_to_its_clips_plus_gaps_and_the_manifest_ends_there(self):

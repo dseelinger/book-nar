@@ -80,11 +80,16 @@ and writes `narrator.json` beside it:
 Narrate a book's pending sentences with Qwen3-TTS on the GPU, in batches of 8 (`--batch`). Without
 `--chapters`, every chapter but the front matter is narrated; `--chapters` takes numbers and ranges
 such as `19`, `19,21` or `1-5`. Each sentence becomes `books/moby-dick/work/c019/c019.p003.s001.flac`
-with a line in that chapter's `done.jsonl`. A rerun generates only sentences that are not done, or
-whose text or narrator has changed. One progress line is printed per batch and recorded in
-`books/moby-dick/runs/`, with PyTorch's peak allocated and reserved GPU memory for the batch and the
-card's memory in use. Before the model loads, the worker caps PyTorch at the card's free memory less
-1,000 MB and prints the cap; a batch that would need more is made again one sentence at a time:
+with a line in that chapter's `done.jsonl`. With speakers on, a sentence with speech in it can be
+spoken in parts, the narration in one voice and each quotation in its speaker's: `c004.p099.s001`
+becomes `c004.p099.s001.part1.flac`, `.part2.flac` and `.part3.flac`, and a batch can hold parts in
+several voices. A chapter that waits for its speakers is skipped, and the first line printed says how
+many wait. A rerun generates only the parts that are not done, or whose text or voice has changed;
+changing one character's voice generates only that character's parts again. One progress line is
+printed per batch and recorded in `books/moby-dick/runs/`, with PyTorch's peak allocated and reserved
+GPU memory for the batch and the card's memory in use. Before the model loads, the worker checks the
+clip of every voice the run will use, then caps PyTorch at the card's free memory less 1,000 MB and
+prints the cap; a batch that would need more is made again one part at a time:
 
 ```powershell
 .\run.ps1 narrate --book books/moby-dick --chapters 19
@@ -116,7 +121,7 @@ would fit:
 `--min-free-mb` replaces the figure from the table, and a batch above 8 needs it.
 
 When every sentence of a chapter is done, `narrate` joins its clips with 0.3 s of silence between
-sentences and 0.8 s between paragraphs and encodes them with ffmpeg (the `ffmpeg` setting, with libopus) as mono
+sentences and 0.8 s between paragraphs, and a sentence's parts with none added, and encodes them with ffmpeg (the `ffmpeg` setting, with libopus) as mono
 Opus at 32 kbps: chapter 19 becomes `books/moby-dick/audio/019.opus`. It then writes
 `books/moby-dick/manifest.json`, which lists every chapter, paragraph and sentence with where each
 sentence starts and ends in its chapter's file. [docs/manifest.md](docs/manifest.md) documents the

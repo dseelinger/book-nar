@@ -23,6 +23,7 @@ def build(book_dir, *, model):
     """The manifest object. `model` names the model that speaks the sentences."""
     b = narration.load_book(book_dir)
     voice, _ = narration.load_narrator(book_dir)
+    resolver = narration.resolver(book_dir, voice)
     return {
         "format": FORMAT,
         "version": VERSION,
@@ -37,12 +38,12 @@ def build(book_dir, *, model):
         },
         "audio": {"codec": encode.CODEC, "container": encode.CONTAINER, "bitrate_kbps": encode.BITRATE_KBPS,
                   "channels": encode.CHANNELS},
-        "chapters": [_chapter(book_dir, c, voice["narrator_hash"]) for c in b["chapters"]],
+        "chapters": [_chapter(book_dir, c, resolver) for c in b["chapters"]],
     }
 
 
-def _chapter(book_dir, chapter, narrator_sha):
-    records = encode.finished(book_dir, chapter, narrator_sha)
+def _chapter(book_dir, chapter, resolver):
+    records = encode.finished(book_dir, chapter, resolver)
     complete = records is not None and encode.is_current(book_dir, chapter, records)
     entry = {"id": chapter["id"], "title": chapter["title"]}
     if not complete:

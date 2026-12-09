@@ -25,19 +25,15 @@ class Part(NamedTuple):
     voice: dict
 
 
-def part_ids(sentence):
-    """The IDs of the sentence's parts, in the order they are spoken."""
-    return [sentence["id"]]
-
-
-def ids(chapter):
-    """The IDs of every part of the chapter, in book order."""
-    return [i for p in chapter["paragraphs"] for s in p["sentences"] for i in part_ids(s)]
+def sentence_id(part_id):
+    """The ID of the sentence that the part `part_id` belongs to."""
+    head, _, tail = part_id.rpartition(".")
+    return head if tail.startswith("part") and tail[4:].isdigit() else part_id
 
 
 def of_sentence(sentence, voice):
-    """The sentence's parts, spoken by `voice`."""
-    return [Part(i, sentence["text"], sentence["sha256"], voice) for i in part_ids(sentence)]
+    """The sentence as one part, spoken by `voice`."""
+    return [Part(sentence["id"], sentence["text"], sentence["sha256"], voice)]
 
 
 def expected(chapter, voice):

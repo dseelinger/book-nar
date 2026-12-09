@@ -399,7 +399,7 @@ class Narrating(Worker):
     def lines(self):
         out = []
         try:
-            narration.narrate(self.book_dir, open_engine=lambda wav, ref_text: self.engine,
+            narration.narrate(self.book_dir, open_engine=lambda: self.engine,
                               writer=clips.WavWriter(), elite_running=lambda: [], batch=self.batch,
                               pause_requested=self.pause_asked.is_set,
                               report=lambda kind, text, record: out.append(
@@ -420,11 +420,11 @@ class Held(engine.FakeEngine):
         super().__init__(sample_rate=8000)
         self.generating, self.release = threading.Event(), threading.Event()
 
-    def generate(self, texts, seed):
+    def generate(self, texts, seed, voices):
         if not self.calls:
             self.generating.set()
             self.release.wait(5)
-        return super().generate(texts, seed)
+        return super().generate(texts, seed, voices)
 
 
 class DesignGoesFirst(unittest.TestCase):

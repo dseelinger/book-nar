@@ -12,8 +12,8 @@ from tests.unit.test_web import FakeRunner, headers
 class SeededLength(engine.FakeEngine):
     """Adds `seed % 7` hundredths of a second to every clip, so a new seed changes a clip's length."""
 
-    def generate(self, texts, seed):
-        g = super().generate(texts, seed)
+    def generate(self, texts, seed, voices):
+        g = super().generate(texts, seed, voices)
         extra = round(seed % 7 * 0.01 * self.sample_rate)
         return g._replace(clips=[array.array("f", bytes(4 * (len(c) + extra))) for c in g.clips])
 
@@ -22,7 +22,7 @@ class RedoBook(Book):
     def narrate(self, **kw):
         self.engine = SeededLength(sample_rate=RATE)
         kw.setdefault("report", lambda *a: None)
-        return narration.narrate(self.book_dir, open_engine=lambda wav, ref: self.engine, writer=FlacNamedWav(),
+        return narration.narrate(self.book_dir, open_engine=lambda: self.engine, writer=FlacNamedWav(),
                                  elite_running=lambda: False, **kw)
 
     def generated(self):

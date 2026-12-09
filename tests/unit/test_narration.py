@@ -31,10 +31,10 @@ class Midway(engine.FakeEngine):
         super().__init__(**kw)
         self.during = during
 
-    def generate(self, texts, seed):
+    def generate(self, texts, seed, voices):
         if self.during and len(self.calls) == 1:
             self.during()
-        return super().generate(texts, seed)
+        return super().generate(texts, seed, voices)
 
 
 class Clock:
@@ -72,7 +72,7 @@ class Narration(unittest.TestCase):
         self.opened = 0
         self.out = io.StringIO()
 
-        def open_engine(wav, ref_text):
+        def open_engine():
             self.opened += 1
             return self.engine
 
@@ -277,7 +277,7 @@ class Narration(unittest.TestCase):
         """Narrates `book_dir` from inside a running `narrate`: `(made or the Held raised, engines opened)`."""
         opened = []
 
-        def open_engine(wav, ref_text):
+        def open_engine():
             opened.append(1)
             return engine.FakeEngine(sample_rate=8000)
 

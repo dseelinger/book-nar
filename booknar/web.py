@@ -496,11 +496,11 @@ class Api:
         title = next((b["title"] for b in books if b["book"] == name), name)
         data = design.view(folder)
         return js(200, dict(data, book=name, title=title, jobs=queued, active=view["active"],
-                            reuse=self.reusable(folder, name, books, data["done"])))
+                            reuse=self.reusable(folder, name, books, data["again"])))
 
-    def reusable(self, folder, name, books, done):
+    def reusable(self, folder, name, books, again):
         """`{"book", "title", "current", "regenerate"}` for each other book with a narrator, by title.
-        `done` is how many sentences are done with this book's narrator."""
+        `again` is how many sentences another narrator would generate again."""
         record = design.current_narrator(folder)
         current = record.get("narrator_hash") if record else None
         found = []
@@ -515,7 +515,7 @@ class Api:
                 continue
             same = current is not None and other.get("narrator_hash") == current
             found.append({"book": b["book"], "title": b["title"], "current": same,
-                          "regenerate": 0 if same else done})
+                          "regenerate": 0 if same else again})
         return found
 
     def idle_folder(self, name):

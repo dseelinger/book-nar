@@ -1,13 +1,14 @@
 """Encodes a finished chapter into `<book>/audio/<number>.opus`, such as `audio/019.opus` for `c019`.
 
-A chapter is finished when every one of its sentences is done (see `narration`). Its clips are joined
-in book order with 0.3 s of silence between the sentences of a paragraph and 0.8 s between
-paragraphs, and ffmpeg encodes them as mono Opus at 32 kbps in an Ogg file. The file is renamed into
-place only when it decodes to within 0.1 s of the clips plus the gaps.
+A chapter is finished when every part of its sentences is done (see `narration`). Its clips are
+joined in book order: a sentence's parts with no gap, sentences of a paragraph with 0.3 s of silence
+between them and paragraphs with 0.8 s, and ffmpeg encodes them as mono Opus at 32 kbps in an Ogg
+file. The file is renamed into place only when it decodes to within 0.1 s of the clips plus the gaps.
 
 After the rename, `work/<chapter id>/encoded.json` records the input hash: the SHA-256 of the
-settings and of each sentence's ID and done record, in order. A chapter's file is current when that
-hash matches the hash of its done records now. Imports no audio library; ffmpeg is the program the
+settings and of each part's ID and done record, in order. The settings include `part_gap_s` only for
+a chapter with a sentence in more than one part. A chapter's file is current when that hash matches
+the hash of its done records now. Imports no audio library; ffmpeg is the program the
 caller names, `ffmpeg` on PATH by default.
 """
 
@@ -26,6 +27,7 @@ VERSION = 1
 EXTENSION = clips.FlacWriter.extension
 SENTENCE_GAP_S = 0.3
 PARAGRAPH_GAP_S = 0.8
+PART_GAP_S = 0
 CODEC = "opus"
 CONTAINER = "ogg"
 BITRATE_KBPS = 32
@@ -48,13 +50,13 @@ def relative_file(chapter):
     return f"{AUDIO}/{file_name(chapter)}"
 
 
-def finished(book_dir, chapter, narrator_sha):
-    """The done records of the chapter's parts in book order, or None while any is pending."""
+def finished(book_dir, chapter, resolver):
+    """The done records of the chapter's parts in book order, as `resolver`, a `parts.Resolver`, gives
+    them, or None while any is pending. Each record's `id` is its part's ID."""
     folder = os.path.join(book_dir, narration.WORK, chapter["id"])
     done = narration.read_done(os.path.join(folder, narration.DONE))
-    voice = {"narrator_hash": narrator_sha}
     records = []
-    for _, wanted in parts.expected(chapter, voice):
+    for _, wanted in narration.resolve(resolver, chapter).sentences:
         found = narration.done_records(folder, wanted, done, EXTENSION)
         if found is None:
             return None
@@ -62,10 +64,32 @@ def finished(book_dir, chapter, narrator_sha):
     return records
 
 
+def by_sentence(chapter, records):
+    """The records of each sentence of the chapter, in book order. Raises EncodeError unless `records`
+    are the parts of the chapter's sentences, in order."""
+    grouped = []
+    for record in records:
+        sid = parts.sentence_id(record["id"])
+        if grouped and grouped[-1][0] == sid:
+            grouped[-1][1].append(record)
+        else:
+            grouped.append((sid, [record]))
+    if [sid for sid, _ in grouped] != [s["id"] for p in chapter["paragraphs"] for s in p["sentences"]]:
+        raise EncodeError(f"{chapter['id']}: the records are not the parts of its sentences in order")
+    return [found for _, found in grouped]
+
+
+def settings(chapter, records):
+    """The hashed settings: `SETTINGS`, with `part_gap_s` when a sentence has more than one part."""
+    if any(len(found) > 1 for found in by_sentence(chapter, records)):
+        return {**SETTINGS, "part_gap_s": PART_GAP_S}
+    return SETTINGS
+
+
 def input_hash(chapter, records):
-    rows = [[pid, *parts.identity(record), *(record.get(k) for k in HASHED)]
-            for pid, record in zip(parts.ids(chapter), records, strict=True)]
-    data = json.dumps({"settings": SETTINGS, "clips": rows}, separators=(",", ":"), sort_keys=True)
+    rows = [[record["id"], *parts.identity(record), *(record.get(k) for k in HASHED)] for record in records]
+    data = json.dumps({"settings": settings(chapter, records), "clips": rows}, separators=(",", ":"),
+                      sort_keys=True)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
@@ -74,15 +98,16 @@ def layout(chapter, records):
 
     Returns `{"sample_rate", "samples", "paragraphs", "parts"}`: each paragraph is
     `{"id", "start", "end", "sentences": [{"id", "start", "end"}]}`, and `parts` lists the file's
-    contents in order as `("clip", sentence id)` or `("gap", samples)`. Raises EncodeError when the
-    clips have more than one sample rate.
+    contents in order as `("clip", part id)` or `("gap", samples)`. A sentence's parts follow one
+    another with no gap; it starts where its first part starts and ends where its last part ends.
+    Raises EncodeError when the clips have more than one sample rate.
     """
     rates = {record["sample_rate"] for record in records}
     if len(rates) != 1:
         raise EncodeError(f"{chapter['id']}: its clips have sample rates {sorted(rates)}; expected one")
     rate = rates.pop()
     gaps = {"sentence": round(rate * SENTENCE_GAP_S), "paragraph": round(rate * PARAGRAPH_GAP_S)}
-    by_id = dict(zip(parts.ids(chapter), records, strict=True))
+    grouped = iter(by_sentence(chapter, records))
     position = 0
     paragraphs = []
     order = []
@@ -94,9 +119,9 @@ def layout(chapter, records):
                 order.append(("gap", gap))
                 position += gap
             start = position
-            for pid in parts.part_ids(s):
-                position += by_id[pid]["samples"]
-                order.append(("clip", pid))
+            for record in next(grouped):
+                position += record["samples"]
+                order.append(("clip", record["id"]))
             sentences.append({"id": s["id"], "start": start, "end": position})
         paragraphs.append({"id": p["id"], "start": sentences[0]["start"], "end": sentences[-1]["end"],
                            "sentences": sentences})
@@ -167,7 +192,7 @@ def encode_chapter(book_dir, chapter, records, ffmpeg=None):
                 call(["-y", "-f", "lavfi", "-i", f"anullsrc=r={rate}:cl=mono", "-af", f"atrim=end_sample={value}",
                       "-c:a", "flac", "-sample_fmt", "s16", gaps[value]], f"making {value} samples of silence")
         listing = os.path.join(tmp, "list.txt")
-        by_id = dict(zip(parts.ids(chapter), records, strict=True))
+        by_id = {record["id"]: record for record in records}
         with open(listing, "w", encoding="utf-8", newline="\n") as f:
             f.write("ffconcat version 1.0\n")
             for kind, value in lay["parts"]:
@@ -199,11 +224,12 @@ def update(book_dir, *, ids=None, force=False, ffmpeg=None):
     with `force`. `ids` limits it to those chapter IDs. Returns `(chapter, layout)` for each encoded."""
     b = narration.load_book(book_dir)
     narrator_record, _ = narration.load_narrator(book_dir)
+    resolver = narration.resolver(book_dir, narrator_record)
     encoded = []
     for chapter in b["chapters"]:
         if ids is not None and chapter["id"] not in ids:
             continue
-        records = finished(book_dir, chapter, narrator_record["narrator_hash"])
+        records = finished(book_dir, chapter, resolver)
         if records is None or (not force and is_current(book_dir, chapter, records)):
             continue
         encoded.append((chapter, encode_chapter(book_dir, chapter, records, ffmpeg)))

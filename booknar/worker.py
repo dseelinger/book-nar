@@ -69,7 +69,7 @@ def main(argv=None):
             elite_running=lambda: guard.running(programs),
             report=lambda kind, text, record: emit(kind, text=text, record=record),
             pause_requested=(lambda: os.path.exists(pause_file)) if pause_file else None,
-            open_engine=lambda wav, ref_text: opened(engine.QwenEngine.load(wav, ref_text, model_path=args.model)))
+            open_engine=lambda: opened(engine.QwenEngine.load(model_path=args.model)))
     except EliteRunning as e:
         print(f"booknar: {e}", file=sys.stderr, flush=True)
         return 3

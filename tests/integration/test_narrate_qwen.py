@@ -29,7 +29,7 @@ class QwenNarration(unittest.TestCase):
         made = narration.narrate(
             self.book_dir, numbers={19}, batch=2, limit=3, writer=clips.FlacWriter(),
             elite_running=guard.elite_running,
-            open_engine=lambda wav, ref_text: engine.QwenEngine.load(wav, ref_text, model_path=engine.BASE_MODEL))
+            open_engine=lambda: engine.QwenEngine.load(model_path=engine.BASE_MODEL))
         self.assertEqual(made, 3)
         folder = os.path.join(self.book_dir, "work", "c019")
         done = narration.read_done(os.path.join(folder, "done.jsonl"))

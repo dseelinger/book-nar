@@ -68,7 +68,8 @@ def version(book_dir, chapter_id):
 
 
 def flagged(book_dir, chapter_id):
-    """The IDs of the chapter's sentences shown as flagged, in book order."""
+    """The IDs of the chapter's sentences shown as flagged, in book order: those with a part shown as
+    flagged."""
     folder = os.path.join(book_dir, narration.WORK, chapter_id)
     redo = narration.read_done(os.path.join(folder, narration.REDO))
     if not redo:
@@ -78,22 +79,25 @@ def flagged(book_dir, chapter_id):
     if c is None:
         return []
     voice, _ = narration.load_narrator(book_dir)
-    records = encode.finished(book_dir, c, voice["narrator_hash"])
+    resolver = narration.resolver(book_dir, voice)
+    records = encode.finished(book_dir, c, resolver)
     current = records is not None and encode.is_current(book_dir, c, records)
     encoded_ns = mtime_ns(os.path.join(book_dir, encode.AUDIO, encode.file_name(c)))
     done = narration.read_done(os.path.join(folder, narration.DONE))
-    shown = []
-    for s in (s for p in c["paragraphs"] for s in p["sentences"]):
-        line, record = redo.get(s["id"]), done.get(s["id"])
-        if line is None or record is None:
-            continue
-        if narration.outstanding(record, line):
-            shown.append(s["id"])
-        elif not current and str(record.get("made_at", "")) >= str(line.get("flagged_at", "")):
-            clip_ns = mtime_ns(narration.clip_path(folder, s["id"], record, encode.EXTENSION))
-            if clip_ns is not None and (encoded_ns is None or clip_ns > encoded_ns):
-                shown.append(s["id"])
-    return shown
+    return [s["id"] for s, wanted in narration.resolve(resolver, c).sentences
+            if any(_shown(folder, redo.get(part.id), done.get(part.id), current, encoded_ns) for part in wanted)]
+
+
+def _shown(folder, line, record, current, encoded_ns):
+    """True when the part whose redo line is `line` and done record is `record` is shown as flagged."""
+    if line is None or record is None:
+        return False
+    if narration.outstanding(record, line):
+        return True
+    if not current and str(record.get("made_at", "")) >= str(line.get("flagged_at", "")):
+        clip_ns = mtime_ns(narration.clip_path(folder, record["id"], record, encode.EXTENSION))
+        return clip_ns is not None and (encoded_ns is None or clip_ns > encoded_ns)
+    return False
 
 
 def mtime_ns(path):

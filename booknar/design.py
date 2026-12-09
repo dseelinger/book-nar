@@ -171,13 +171,14 @@ def current_narrator(book_dir):
     return record if isinstance(record, dict) else None
 
 
-def done_count(book_dir, voice, front_matter=True):
-    """How many of the book's sentences are done in the narrator `voice`; `front_matter` False leaves
-    out the front matter chapters."""
+def done_counts(book_dir, voice, front_matter=True):
+    """`(done, in_voice)`: how many of the book's sentences are done, `voice` being the book's
+    narrator, and how many of those have a part in that voice. `front_matter` False leaves out the
+    front matter chapters."""
     b = narration.load_book(book_dir)
     extension = clips.FlacWriter.extension
     resolver = parts.Resolver(book_dir, voice)
-    count = 0
+    done_n = in_voice = 0
     for c in b["chapters"]:
         if c["front_matter"] and not front_matter:
             continue
@@ -185,8 +186,15 @@ def done_count(book_dir, voice, front_matter=True):
         done = narration.read_done(os.path.join(work, narration.DONE))
         for _, wanted in resolver.chapter(c).sentences:
             if narration.done_records(work, wanted, done, extension) is not None:
-                count += 1
-    return count
+                done_n += 1
+                in_voice += any(p.voice["narrator_hash"] == voice["narrator_hash"] for p in wanted)
+    return done_n, in_voice
+
+
+def done_count(book_dir, voice, front_matter=True):
+    """How many of the book's sentences are done, `voice` being the book's narrator; `front_matter`
+    False leaves out the front matter chapters."""
+    return done_counts(book_dir, voice, front_matter)[0]
 
 
 def candidate_hash(record):
@@ -195,11 +203,12 @@ def candidate_hash(record):
 
 def regenerated_by(book_dir, narrator_sha):
     """How many sentences would be generated again if the narrator whose hash is `narrator_sha` became
-    the book's: those done with the current narrator, or none when that is the current one."""
+    the book's: the done sentences with a part in the current narrator's voice, or none when that is
+    the current one."""
     current = current_narrator(book_dir)
     if current is None or current.get("narrator_hash") == narrator_sha:
         return 0
-    return done_count(book_dir, current)
+    return done_counts(book_dir, current)[1]
 
 
 def regenerated(book_dir, seed):
@@ -234,20 +243,21 @@ def choose(book_dir, seed):
 
 
 def view(book_dir):
-    """The Voice page's data: the current narrator, how many sentences are done with it, and every
-    candidate with its length, whether it is the narrator, and how many sentences choosing it would
-    generate again."""
+    """The Voice page's data: the current narrator, how many sentences are done with it, how many of
+    those another narrator would generate again (`again`), and every candidate with its length,
+    whether it is the narrator, and how many sentences choosing it would generate again."""
     current = current_narrator(book_dir)
     current_sha = current.get("narrator_hash") if current else None
-    done = done_count(book_dir, current) if current_sha else 0
+    done, again = done_counts(book_dir, current) if current_sha else (0, 0)
     shown = []
     for r in candidates(book_dir):
         is_current = candidate_hash(r) == current_sha
         shown.append({"seed": r["seed"], "description": r["description"], "ref_text": r["ref_text"],
                       "language": r["language"], "model": r["model"], "made_at": r.get("made_at"),
                       "duration_s": round(r["samples"] / r["sample_rate"], 2), "current": is_current,
-                      "regenerate": 0 if is_current else done})
+                      "regenerate": 0 if is_current else again})
     narrator_view = None
     if current:
         narrator_view = {k: current.get(k) for k in ("description", "ref_text", "seed", "model")}
-    return {"narrator": narrator_view, "done": done, "candidates": shown, "languages": list(LANGUAGES)}
+    return {"narrator": narrator_view, "done": done, "again": again, "candidates": shown,
+            "languages": list(LANGUAGES)}

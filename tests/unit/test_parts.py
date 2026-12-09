@@ -57,7 +57,7 @@ def encode_first_chapter(book_dir, voice, input_sha=None):
     """Records chapter c001 as encoded, with `input_sha` or else the hash the code computes. Returns the
     chapter and its done records."""
     c = narration.load_book(book_dir)["chapters"][1]
-    records = encode.finished(book_dir, c, voice["narrator_hash"])
+    records = encode.finished(book_dir, c, parts.Resolver(book_dir, voice))
     write(os.path.join(book_dir, encode.AUDIO, encode.file_name(c)), b"OggS")
     atomic.write_json(os.path.join(book_dir, "work", c["id"], encode.RECORD), {
         "format": encode.FORMAT, "version": encode.VERSION, "file": encode.relative_file(c),
@@ -90,7 +90,6 @@ class Expected(Fixture):
         self.assertEqual([s for s, _ in found], sentences)
         for s, wanted in found:
             self.assertEqual(wanted, [parts.Part(s["id"], s["text"], s["sha256"], self.voice)])
-        self.assertEqual(parts.ids(c), [s["id"] for s in sentences])
 
     def test_a_part_is_done_when_its_record_has_its_text_and_voice_and_its_clip_exists(self):
         s = self.first_sentence()
@@ -115,10 +114,10 @@ class Expected(Fixture):
 
 class Unchanged(Fixture):
     def pending(self, number):
-        ((_, _, pending, redo),) = narration.plan(self.book, [self.book["chapters"][number]], self.book_dir,
-                                                  self.voice, "flac")
-        self.assertEqual(redo, {})
-        return [s["id"] for _, s in pending]
+        (planned,) = narration.plan(self.book, [self.book["chapters"][number]], self.book_dir,
+                                    parts.Resolver(self.book_dir, self.voice), "flac")
+        self.assertEqual(planned.redo, {})
+        return [part.id for _, _, part in planned.pending]
 
     def test_every_sentence_of_a_narrated_book_is_still_done(self):
         self.assertEqual(self.pending(0), ["c000.p001.s001"])
@@ -147,7 +146,8 @@ class Unchanged(Fixture):
     def test_the_layout_places_each_clip_between_the_gaps(self):
         c, records = encode_first_chapter(self.book_dir, self.voice)
         lay = encode.layout(c, records)
-        self.assertEqual([v for k, v in lay["parts"] if k == "clip"], parts.ids(c))
+        self.assertEqual([v for k, v in lay["parts"] if k == "clip"],
+                         [s["id"] for p in c["paragraphs"] for s in p["sentences"]])
         self.assertEqual(lay["samples"], sum(r["samples"] for r in records) + 3 * 2400 + 6400)
 
     def test_replacing_a_book_counts_done_sentences_that_go_or_change(self):

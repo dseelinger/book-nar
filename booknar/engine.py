@@ -1,7 +1,8 @@
-"""Speech engines. `generate(texts, seed)` returns a `Generated`: one mono float clip per text.
-`memory()` returns the GPU memory figures for the last `generate` call, in MB, as a dict.
+"""Speech engines. `generate(texts, seed, voices)` returns a `Generated`: one mono float clip per text,
+each spoken in the `Voice` at its position in `voices`. `memory()` returns the GPU memory figures for
+the last `generate` call, in MB, as a dict.
 
-`QwenEngine` imports torch and qwen_tts only in `load`. `FakeEngine` is stdlib, for tests.
+`QwenEngine` imports torch and qwen_tts only in `load` and `prompt`. `FakeEngine` is stdlib, for tests.
 `QwenDesigner` and `FakeDesigner` make narrator voices from a description.
 
 `BASE_MODEL` and `DESIGN_MODEL` are the default settings file's `base_model` and `design_model`,
@@ -24,38 +25,39 @@ def __getattr__(name):
         return settings.Settings().get(name.lower())
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-# clips: one per text, in order; together: how many sentences each model call generated.
+# clips: one per text, in order; together: how many texts each model call generated.
 Generated = namedtuple("Generated", "clips sample_rate together")
+# hash: the voice's `narrator_hash`; wav: the path of its reference clip; ref_text: the words spoken in it.
+Voice = namedtuple("Voice", "hash wav ref_text")
 
 
-def in_batch_or_singly(texts, call, out_of_memory, recover):
-    """`call(texts)`; if that raises `out_of_memory`, `recover()` and then `call([text])` for each.
+def in_batch_or_singly(items, call, out_of_memory, recover):
+    """`call(items)`; if that raises `out_of_memory`, `recover()` and then `call([item])` for each.
 
     Returns `(clips, together)`.
     """
     try:
-        return call(texts), len(texts)
+        return call(items), len(items)
     except out_of_memory:
         recover()
-    return [call([text])[0] for text in texts], 1
+    return [call([item])[0] for item in items], 1
 
 
 class QwenEngine:
     """`cap` is `(cap MB, free MB, total MB)`: PyTorch's memory cap and the card's memory when it was set."""
 
-    def __init__(self, model, prompt, torch, cap=None):
+    def __init__(self, model, torch, cap=None):
         self._model = model
-        self._prompt = prompt
         self._torch = torch
+        self._prompts = {}  # voice hash to its voice-clone prompt item
         self.cap = cap
 
     @classmethod
-    def load(cls, narrator_wav, ref_text, model_path):
+    def load(cls, model_path):
         """Caps PyTorch at the card's free memory, with what this process already holds, less
         `gpu.CAP_MARGIN_MB`, so a batch that does not fit raises OutOfMemoryError instead of spilling
-        into system RAM. Then loads the Base model on `cuda:0` and builds the voice-clone prompt from
-        the narrator clip. Raises OSError when too little memory is free."""
-        import soundfile as sf
+        into system RAM. Then loads the Base model on `cuda:0`. Raises OSError when too little memory
+        is free."""
         import torch
         from qwen_tts import Qwen3TTSModel
         mb = 1 << 20
@@ -68,18 +70,26 @@ class QwenEngine:
         torch.cuda.set_per_process_memory_fraction(fraction, 0)
         model = Qwen3TTSModel.from_pretrained(model_path, device_map="cuda:0", dtype=torch.bfloat16,
                                               attn_implementation="sdpa")
-        audio, sr = sf.read(narrator_wav, dtype="float32")
-        prompt = model.create_voice_clone_prompt(ref_audio=(audio, sr), ref_text=ref_text,
-                                                 x_vector_only_mode=False)
-        return cls(model, prompt, torch, cap=(cap_mb, free, total))
+        return cls(model, torch, cap=(cap_mb, free, total))
 
-    def generate(self, texts, seed):
+    def prompt(self, voice):
+        """The voice-clone prompt item for `voice`, built from its clip on first use and kept."""
+        if voice.hash not in self._prompts:
+            import soundfile as sf
+            audio, sr = sf.read(voice.wav, dtype="float32")
+            (self._prompts[voice.hash],) = self._model.create_voice_clone_prompt(
+                ref_audio=(audio, sr), ref_text=voice.ref_text, x_vector_only_mode=False)
+        return self._prompts[voice.hash]
+
+    def generate(self, texts, seed, voices):
         torch = self._torch
         rates = set()
+        items = list(zip(texts, [self.prompt(v) for v in voices], strict=True))
 
         def call(group):
             wavs, sr = self._model.generate_voice_clone(
-                text=group, language=[LANGUAGE] * len(group), voice_clone_prompt=self._prompt * len(group))
+                text=[t for t, _ in group], language=[LANGUAGE] * len(group),
+                voice_clone_prompt=[p for _, p in group])
             rates.add(sr)
             return wavs
 
@@ -89,7 +99,7 @@ class QwenEngine:
 
         torch.cuda.reset_peak_memory_stats()
         torch.manual_seed(seed)
-        clips, together = in_batch_or_singly(list(texts), call, torch.OutOfMemoryError, recover)
+        clips, together = in_batch_or_singly(items, call, torch.OutOfMemoryError, recover)
         if len(rates) != 1:
             raise RuntimeError(f"the model returned sample rates {sorted(rates)}")
         return Generated(clips, rates.pop(), together)
@@ -156,16 +166,21 @@ class FakeDesigner:
 
 
 class FakeEngine:
-    """Silence, `seconds_per_word` long per word. Records each call as `(texts, seed)` in `calls`."""
+    """Silence, `seconds_per_word` long per word. Records each call as `(texts, seed)` in `calls`, and
+    the hashes of its voices, in order, in `voices`."""
 
     def __init__(self, sample_rate=24000, seconds_per_word=0.01):
         self.sample_rate = sample_rate
         self.seconds_per_word = seconds_per_word
         self.calls = []
+        self.voices = []
 
-    def generate(self, texts, seed):
-        texts = list(texts)
+    def generate(self, texts, seed, voices):
+        texts, voices = list(texts), list(voices)
+        if len(voices) != len(texts):
+            raise ValueError(f"{len(texts)} texts but {len(voices)} voices")
         self.calls.append((texts, seed))
+        self.voices.append([v.hash for v in voices])
         clips = [array.array("f", bytes(4 * round(len(t.split()) * self.seconds_per_word * self.sample_rate)))
                  for t in texts]
         return Generated(clips, self.sample_rate, len(texts))

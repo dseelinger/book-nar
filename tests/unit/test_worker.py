@@ -35,7 +35,7 @@ class Worker(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         fake = fake or engine.FakeEngine()
         with mock.patch("booknar.guard.running", running), \
-                mock.patch.object(engine.QwenEngine, "load", lambda wav, ref_text, model_path: fake), \
+                mock.patch.object(engine.QwenEngine, "load", lambda model_path: fake), \
                 mock.patch.object(clips, "FlacWriter", clips.WavWriter), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = worker.main(["--book", self.book_dir, "--batch", "2", "--model", "m", *extra])
@@ -45,10 +45,10 @@ class Worker(unittest.TestCase):
         pause_file = os.path.join(self.tmp.name, "pause")
 
         class PausingEngine(engine.FakeEngine):
-            def generate(self, texts, seed):
+            def generate(self, texts, seed, voices):
                 if not self.calls:
                     open(pause_file, "w").close()
-                return super().generate(texts, seed)
+                return super().generate(texts, seed, voices)
 
         code, messages, err = self.run_worker([False] * 4, extra=["--pause-file", pause_file], fake=PausingEngine())
         self.assertEqual(code, worker.PAUSED)
@@ -98,7 +98,7 @@ class Worker(unittest.TestCase):
         self.assertEqual(messages[1]["record"], {"cap_mb": 13336, "free_mb": 14336, "total_mb": 16303})
 
     def test_too_little_free_memory_for_the_cap_exits_one_with_the_reason(self):
-        def refuse(wav, ref_text, model_path):
+        def refuse(model_path):
             raise OSError("400 MB free on the GPU; narration leaves 1,000 MB of it to other programs and needs more")
 
         out, err = io.StringIO(), io.StringIO()

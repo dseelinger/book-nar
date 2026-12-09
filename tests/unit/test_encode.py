@@ -5,7 +5,7 @@ import unittest
 import wave
 from unittest import mock
 
-from booknar import atomic, book, clips, encode, engine, manifest, narration, narrator
+from booknar import atomic, book, clips, encode, engine, manifest, narration, narrator, parts
 
 RATE = 8000
 SENTENCE_GAP = 2400  # 0.3 s at 8 kHz
@@ -88,7 +88,7 @@ class Book(unittest.TestCase):
                               model="VoiceDesign")
 
     def narrate(self, **kw):
-        return narration.narrate(self.book_dir, open_engine=lambda wav, ref: engine.FakeEngine(sample_rate=RATE),
+        return narration.narrate(self.book_dir, open_engine=lambda: engine.FakeEngine(sample_rate=RATE),
                                  writer=FlacNamedWav(), elite_running=lambda: False,
                                  report=lambda *a: None, **kw)
 
@@ -103,8 +103,8 @@ class Book(unittest.TestCase):
         return narration.load_book(self.book_dir)["chapters"][int(cid[1:])]
 
     def records(self, cid):
-        sha = narration.load_narrator(self.book_dir)[0]["narrator_hash"]
-        return encode.finished(self.book_dir, self.chapter(cid), sha)
+        voice = narration.load_narrator(self.book_dir)[0]
+        return encode.finished(self.book_dir, self.chapter(cid), parts.Resolver(self.book_dir, voice))
 
     def redo(self, sid, made_at="2030-01-01T00:00:00Z"):
         """Appends a new done line for `sid`, as a regenerated clip would."""

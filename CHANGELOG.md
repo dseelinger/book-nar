@@ -8,6 +8,16 @@
 
 ## Unreleased
 
+- Added: with speakers on, `narrate` speaks a sentence with speech in it in parts: the narration in one
+  voice and each quotation in its speaker's voice, such as `c004.p099.s001.part1.flac` to `.part3.flac`
+  for Mr. Lorry's line in chapter 4 of A Tale of Two Cities. A batch can mix voices. The chapter's file
+  joins a sentence's parts with no silence added, so it plays as one sentence. A rerun generates only
+  the parts whose text or voice changed, so giving one character a new voice keeps every other part. A
+  chapter that waits for its speakers is skipped, and the plan line says how many wait. Flagging a
+  sentence flags each of its parts. A voice whose clip is missing or altered stops the run before the
+  model loads. Changing the narrator counts only the sentences with a part in the narrator's voice.
+  A book with speakers off narrates and encodes as before, and keeps every clip and chapter file.
+
 - Added: **Find a book**, a third tab on **Add a book**, searches Project Gutenberg's catalog by title or
   author and sorts by title, author or release date. **Add** downloads the book's EPUB and imports it as an
   upload is, with the source `Project Gutenberg #<number>`. A book that Gutenberg does not list as public
