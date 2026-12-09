@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Changed: the header of the `serve` page (Library, Now playing, Add a book, Quit) stays at the top of
+  the window while the page scrolls, on every view, and so does any message under it. On Now playing
+  the book's title and author stay with it, and the chapter list sits below them.
 - Fixed: a sentence with no letter or digit, such as the row of dashes between the memorial tablets
   in chapter 7 of Moby-Dick, no longer stalls narration for about ten minutes and leaves a long clip
   of noise. It is not sent to the model; its clip is 0.4 s of silence, so the line reads as a pause

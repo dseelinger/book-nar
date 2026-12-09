@@ -37,6 +37,17 @@ body {
   line-height: 1.45;
 }
 
+html { scroll-padding-top: var(--top, 0px); }
+
+/* --top is the pinned area's height, set by app.js. */
+.top {
+  display: flow-root;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+
 header {
   display: flex;
   flex-wrap: wrap;
@@ -78,7 +89,7 @@ main { max-width: 72rem; padding: 0.5rem 1.25rem 3rem; }
 .view:not(#library) { max-width: 56rem; }
 
 #notice {
-  margin: 0.75rem 1.25rem 0;
+  margin: 0.75rem 1.25rem;
   padding: 0.5rem 0.75rem;
   border-left: 3px solid var(--danger);
   background: var(--panel);
@@ -248,7 +259,7 @@ select {
 }
 
 .view#listen { max-width: 72rem; }
-.listen-title { font-size: 1.1rem; overflow-wrap: anywhere; }
+.listen-title { margin: 0; padding: 1rem 1.25rem 0.5rem; font-size: 1.1rem; overflow-wrap: anywhere; }
 #listen-author { font-weight: 400; color: var(--muted); }
 .listen {
   display: grid;
@@ -265,8 +276,9 @@ select {
 .chapter-list {
   display: block;
   position: sticky;
-  top: 1rem;
-  max-height: calc(100vh - 2rem);
+  top: calc(var(--top, 0px) + 1rem);
+  /* Fits between the pinned area and main's bottom padding, so the end of the page never pushes it under. */
+  max-height: calc(100vh - var(--top, 0px) - 4rem);
   overflow: auto;
   padding: 1rem;
 }

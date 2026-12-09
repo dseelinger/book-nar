@@ -467,6 +467,7 @@ function showView(name, book) {
     tab.setAttribute("aria-pressed", String(tab.dataset.view === name));
   }
   for (const view of document.querySelectorAll(".view")) view.hidden = view.id !== name;
+  showListenHead();
   history.replaceState(null, "", name === "library" ? location.pathname
     : name === "voice" && book ? `#voice/${book}` : `#${name}`);
   if (name !== "voice") stopSample();
@@ -481,7 +482,15 @@ function openListen(book) {
   showView("listen", book);
 }
 
+// The pinned book title, shown on Now playing once a book is open.
+function showListenHead() {
+  $("listen-head").hidden = $("listen").hidden || !$("listen-title").textContent;
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  const top = $("top");
+  new ResizeObserver(() => document.documentElement.style.setProperty("--top", `${top.offsetHeight}px`))
+    .observe(top);
   for (const tab of document.querySelectorAll(".tab")) tab.onclick = () => showView(tab.dataset.view);
   $("start").onclick = () => change(() => api("POST", "/api/start"));
   $("pause").onclick = () => change(() => api("POST", "/api/pause"));
@@ -732,6 +741,7 @@ function showBook() {
   const contents = listen.contents;
   $("listen-title").textContent = contents ? contents.title : "";
   $("listen-author").textContent = contents && contents.author ? `· ${contents.author}` : "";
+  showListenHead();
   $("listen-body").hidden = !contents;
   $("listen-text").hidden = !listen.chapter;
   const at = neighbors();
