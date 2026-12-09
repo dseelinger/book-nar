@@ -12,6 +12,20 @@ REQUIRED_FREE_MB = {2: 6500, 4: 7800, 6: 9200, 8: 10500}
 # Free MB a voice design job needs: batch 2's figure. One 7 s candidate peaked at 4,223 MB allocated.
 DESIGN_FREE_MB = REQUIRED_FREE_MB[2]
 
+# MB of the card's free memory the narration worker leaves outside PyTorch's cap.
+CAP_MARGIN_MB = 1000
+
+
+def memory_cap(free_mb, total_mb, held_mb=0, margin_mb=CAP_MARGIN_MB):
+    """`(cap MB, fraction of total_mb)` for `torch.cuda.set_per_process_memory_fraction`: the free
+    memory, plus `held_mb` that this process's PyTorch already reserved, less `margin_mb`. The
+    fraction is a float. Raises ValueError when nothing is left."""
+    cap = min(free_mb + held_mb, total_mb) - margin_mb
+    if cap <= 0:
+        raise ValueError(f"{free_mb:,} MB free on the GPU; narration leaves {margin_mb:,} MB of it to "
+                         f"other programs and needs more")
+    return cap, float(cap / total_mb)
+
 
 def parse_memory(output):
     """`(total, used)` MB from the first line of `nvidia-smi` CSV output. Raises ValueError."""

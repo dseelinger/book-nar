@@ -1,7 +1,8 @@
 """The narration worker, `python -m booknar.worker`: the process `narrate` starts to load the model.
 
-It narrates in-process and prints one JSON line per message, each with a `booknar` key: `"plan"` and
-`"batch"` (with `text` and `record`), then `"done"` (with `made`). Exit codes: 0 done, 1 refused or
+It narrates in-process and prints one JSON line per message, each with a `booknar` key: `"plan"`,
+`"memory"` once the model has loaded, and `"batch"` (each with `text` and `record`), then `"done"`
+(with `made`). Exit codes: 0 done, 1 refused or
 failed, 3 a guarded program is running, 4 paused.
 
 With `--pause-file`, the worker exits with 4 before its next batch once that file exists.
@@ -46,6 +47,16 @@ def emit(kind, **fields):
     print(json.dumps({MARK: kind, **fields}, ensure_ascii=False), flush=True)
 
 
+def opened(loaded):
+    """Emits a `"memory"` message naming the engine's memory cap, when it has one, and returns it."""
+    cap = getattr(loaded, "cap", None)
+    if cap is not None:
+        cap_mb, free_mb, total_mb = cap
+        emit("memory", text=f"PyTorch capped at {cap_mb:,} MB: {free_mb:,} MB of the GPU's {total_mb:,} MB "
+                            f"were free", record={"cap_mb": cap_mb, "free_mb": free_mb, "total_mb": total_mb})
+    return loaded
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     from booknar import clips, engine, guard
@@ -58,7 +69,7 @@ def main(argv=None):
             elite_running=lambda: guard.running(programs),
             report=lambda kind, text, record: emit(kind, text=text, record=record),
             pause_requested=(lambda: os.path.exists(pause_file)) if pause_file else None,
-            open_engine=lambda wav, ref_text: engine.QwenEngine.load(wav, ref_text, model_path=args.model))
+            open_engine=lambda wav, ref_text: opened(engine.QwenEngine.load(wav, ref_text, model_path=args.model)))
     except EliteRunning as e:
         print(f"booknar: {e}", file=sys.stderr, flush=True)
         return 3

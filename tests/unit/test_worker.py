@@ -88,6 +88,28 @@ class Worker(unittest.TestCase):
         self.run_worker([False] * 4, watched=watched)
         self.assertEqual(watched[0], [guard.ELITE])
 
+    def test_an_engine_with_a_memory_cap_is_named_once_before_the_first_batch(self):
+        fake = engine.FakeEngine()
+        fake.cap = (13336, 14336, 16303)
+        code, messages, _ = self.run_worker([False] * 4, fake=fake)
+        self.assertEqual(code, 0)
+        self.assertEqual([m["booknar"] for m in messages], ["plan", "memory", "batch", "batch", "batch", "done"])
+        self.assertEqual(messages[1]["text"], "PyTorch capped at 13,336 MB: 14,336 MB of the GPU's 16,303 MB were free")
+        self.assertEqual(messages[1]["record"], {"cap_mb": 13336, "free_mb": 14336, "total_mb": 16303})
+
+    def test_too_little_free_memory_for_the_cap_exits_one_with_the_reason(self):
+        def refuse(wav, ref_text, model_path):
+            raise OSError("400 MB free on the GPU; narration leaves 1,000 MB of it to other programs and needs more")
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("booknar.guard.running", lambda programs: []), \
+                mock.patch.object(engine.QwenEngine, "load", refuse), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = worker.main(["--book", self.book_dir, "--batch", "2", "--model", "m"])
+        self.assertEqual(code, 1)
+        self.assertIn("400 MB free on the GPU", err.getvalue())
+        self.assertEqual([json.loads(line)["booknar"] for line in out.getvalue().splitlines()], ["plan"])
+
     def test_a_refused_book_exits_one_with_a_message(self):
         os.remove(os.path.join(self.book_dir, book.FILE))
         code, messages, err = self.run_worker([False])

@@ -83,7 +83,8 @@ such as `19`, `19,21` or `1-5`. Each sentence becomes `books/moby-dick/work/c019
 with a line in that chapter's `done.jsonl`. A rerun generates only sentences that are not done, or
 whose text or narrator has changed. One progress line is printed per batch and recorded in
 `books/moby-dick/runs/`, with PyTorch's peak allocated and reserved GPU memory for the batch and the
-card's memory in use:
+card's memory in use. Before the model loads, the worker caps PyTorch at the card's free memory less
+1,000 MB and prints the cap; a batch that would need more is made again one sentence at a time:
 
 ```powershell
 .\run.ps1 narrate --book books/moby-dick --chapters 19

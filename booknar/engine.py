@@ -41,23 +41,37 @@ def in_batch_or_singly(texts, call, out_of_memory, recover):
 
 
 class QwenEngine:
-    def __init__(self, model, prompt, torch):
+    """`cap` is `(cap MB, free MB, total MB)`: PyTorch's memory cap and the card's memory when it was set."""
+
+    def __init__(self, model, prompt, torch, cap=None):
         self._model = model
         self._prompt = prompt
         self._torch = torch
+        self.cap = cap
 
     @classmethod
     def load(cls, narrator_wav, ref_text, model_path):
-        """Loads the Base model on `cuda:0` and builds the voice-clone prompt from the narrator clip."""
+        """Caps PyTorch at the card's free memory, with what this process already holds, less
+        `gpu.CAP_MARGIN_MB`, so a batch that does not fit raises OutOfMemoryError instead of spilling
+        into system RAM. Then loads the Base model on `cuda:0` and builds the voice-clone prompt from
+        the narrator clip. Raises OSError when too little memory is free."""
         import soundfile as sf
         import torch
         from qwen_tts import Qwen3TTSModel
+        mb = 1 << 20
+        free, total = (round(b / mb) for b in torch.cuda.mem_get_info(0))
+        held = round(torch.cuda.memory_reserved(0) / mb)
+        try:
+            cap_mb, fraction = gpu.memory_cap(free, total, held_mb=held)
+        except ValueError as e:
+            raise OSError(str(e)) from None
+        torch.cuda.set_per_process_memory_fraction(fraction, 0)
         model = Qwen3TTSModel.from_pretrained(model_path, device_map="cuda:0", dtype=torch.bfloat16,
                                               attn_implementation="sdpa")
         audio, sr = sf.read(narrator_wav, dtype="float32")
         prompt = model.create_voice_clone_prompt(ref_audio=(audio, sr), ref_text=ref_text,
                                                  x_vector_only_mode=False)
-        return cls(model, prompt, torch)
+        return cls(model, prompt, torch, cap=(cap_mb, free, total))
 
     def generate(self, texts, seed):
         torch = self._torch

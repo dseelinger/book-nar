@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Fixed: narration no longer slows to a quarter of its speed or less when the GPU's memory fills,
+  as it did in chapter 7 of Moby-Dick after a 46-second sentence. The worker caps PyTorch at the
+  card's free memory less 1,000 MB and prints the cap when the model loads; a batch that would need
+  more is made one sentence at a time.
 - Changed: the header of the `serve` page (Library, Now playing, Add a book, Quit) stays at the top of
   the window while the page scrolls, on every view, and so does any message under it. On Now playing
   the book's title and author stay with it, and the chapter list sits below them.
