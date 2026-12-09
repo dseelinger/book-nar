@@ -334,6 +334,38 @@ class Narration(unittest.TestCase):
         self.assertIn(f"by process {os.getpid()}, since ", seen[0])
         self.assertIsNone(narration.holder(self.book_dir))
 
+    def with_chapter_one(self, paragraphs):
+        self.chapters = [FRONT, {"index": 1, "title": "One", "paragraphs": paragraphs}]
+        self.write_book()
+
+    def test_a_wordless_sentence_is_not_sent_to_the_model_and_its_clip_is_a_short_silence(self):
+        self.with_chapter_one([["Before the line."], ["————————"], ["After the line.", "* * *", "Last words."]])
+        self.assertEqual(self.run_narrate(batch=8), 5)
+        self.assertEqual(self.engine.calls, [(["Before the line.", "After the line.", "Last words."], 1235)])
+        done = narration.read_done(os.path.join(self.book_dir, "work", "c001", "done.jsonl"))
+        self.assertEqual(sorted(done), self.sentence_ids("c001"))
+        for sid in ("c001.p002.s001", "c001.p003.s002"):
+            self.assertEqual((done[sid]["silent"], done[sid]["samples"], done[sid]["sample_rate"], done[sid]["batch"]),
+                             (True, round(narration.WORDLESS_S * 8000), 8000, 0))
+            with wave.open(os.path.join(self.book_dir, "work", "c001", f"{sid}.wav")) as w:
+                self.assertEqual((w.getnframes(), w.getframerate()), (round(narration.WORDLESS_S * 8000), 8000))
+        self.assertNotIn("silent", done["c001.p003.s001"])
+        self.assertEqual(done["c001.p003.s001"]["samples"], round(3 * 0.01 * 8000))
+
+    def test_a_batch_of_only_wordless_sentences_calls_no_model_once_a_clip_gives_the_rate(self):
+        self.with_chapter_one([["Before the line."], ["————————"], ["After the line."]])
+        self.assertEqual(self.run_narrate(batch=1), 3)
+        self.assertEqual(self.generated(), ["Before the line.", "After the line."])
+        self.assertEqual(self.done_ids("c001"), self.sentence_ids("c001"))
+
+    def test_a_wordless_batch_stays_pending_until_a_clip_gives_the_rate_and_the_rerun_makes_it(self):
+        self.with_chapter_one([["————————"], ["After the line."]])
+        self.assertEqual(self.run_narrate(batch=1), 1)
+        self.assertEqual(self.done_ids("c001"), ["c001.p002.s001"])
+        self.assertEqual(self.run_narrate(batch=1), 1)
+        self.assertEqual(self.engine.calls, [])
+        self.assertEqual(self.done_ids("c001"), self.sentence_ids("c001"))
+
 
 class Chapters(unittest.TestCase):
     def test_numbers_and_ranges_are_parsed(self):

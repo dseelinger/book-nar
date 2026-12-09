@@ -15,11 +15,17 @@ the sentence stays done and is pending too. It is generated alone, with a seed o
 in its done lines, into `<sentence id>.<seed>.<extension>`, and its done record names that file in
 `clip`. The earlier clip is kept.
 
+A sentence with no letter or digit, such as a row of dashes between sections, is not sent to the
+model, which never ends a clip for it. Its clip is `WORDLESS_S` of silence at the sample rate of the
+model's clips, and its done record has `silent` true. While no clip of this run or of the book gives
+that rate, a batch of only such sentences stays pending.
+
 One `narrate` at a time holds a book: it takes an OS byte-range lock on `<book>/work/narrating.lock`,
 which the OS releases when the holder exits or is killed. The holder writes its PID and start time
 into the file for the refusal message.
 """
 
+import array
 import contextlib
 import hashlib
 import json
@@ -42,6 +48,7 @@ DONE = "done.jsonl"
 REDO = "redo.jsonl"
 LOCK = "narrating.lock"
 LOCK_AT = 1 << 20  # Windows locks are mandatory: the locked byte lies past the text so others can read it.
+WORDLESS_S = 0.4
 
 
 class NarrationError(ValueError):
@@ -314,6 +321,25 @@ def is_done(sentence, record, narrator_sha, clip):
             and record.get("narrator_sha") == narrator_sha and os.path.isfile(clip))
 
 
+def speakable(text):
+    """True when `text` has a letter or a digit for the model to read."""
+    return any(ch.isalnum() for ch in text)
+
+
+def silence(sample_rate):
+    return array.array("f", bytes(4 * round(WORDLESS_S * sample_rate)))
+
+
+def known_rate(book_dir, chapters):
+    """The sample rate of the last done record in the chapters, or None."""
+    rate = None
+    for c in chapters:
+        for record in read_lines(os.path.join(book_dir, WORK, c["id"], DONE)):
+            if isinstance(record.get("sample_rate"), int):
+                rate = record["sample_rate"]
+    return rate
+
+
 def groups(pending, batch, redo):
     """`(group, seed)` for each model call, in book order. A sentence in `redo` is alone, with its seed;
     the others go in runs of up to `batch`, seeded 1234 plus the book-order index of the first."""
@@ -411,28 +437,38 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
         made = words = 0
         audio_s = 0.0
         started = None
+        rate = known_rate(book_dir, b["chapters"])
         for c, chapter_done, pending, redo in work:
             folder = os.path.join(book_dir, WORK, c["id"])
             log = JsonLines(os.path.join(folder, DONE))
             chapter_total = sum(len(p["sentences"]) for p in c["paragraphs"])
             for group, seed in groups(pending, batch, redo):
                 guard(elite_running, pause_requested)
+                spoken = [s["text"] for _, s in group if speakable(s["text"])]
+                if not spoken and rate is None:
+                    continue
                 if started is None:
                     started = clock()
                 t = clock()
-                g = engine.generate([s["text"] for _, s in group], seed)
+                g = engine.generate(spoken, seed) if spoken else None
                 make_s = clock() - t
-                memory = engine.memory()
-                if len(g.clips) != len(group):
-                    raise RuntimeError(f"the engine returned {len(g.clips)} clips for {len(group)} sentences")
-                for (_, s), clip in zip(group, g.clips):
+                memory = engine.memory() if spoken else {}
+                if g is not None:
+                    if len(g.clips) != len(spoken):
+                        raise RuntimeError(f"the engine returned {len(g.clips)} clips for {len(spoken)} sentences")
+                    rate = g.sample_rate
+                made_clips = iter(g.clips if g is not None else [])
+                for _, s in group:
+                    silent = not speakable(s["text"])
+                    clip = silence(rate) if silent else next(made_clips)
                     named = {"clip": f"{s['id']}.{seed}.{writer.extension}"} if s["id"] in redo else {}
                     atomic.write(clip_path(folder, s["id"], named, writer.extension),
-                                 lambda f, clip=clip: writer.write(f, clip, g.sample_rate))
+                                 lambda f, clip=clip: writer.write(f, clip, rate))
                     log.append({"id": s["id"], "text_sha": s["sha256"], "narrator_sha": narrator_sha,
-                                "samples": len(clip), "sample_rate": g.sample_rate, "seed": seed,
-                                "batch": g.together, "made_at": utc_stamp(wallclock()), **named})
-                    audio_s += len(clip) / g.sample_rate
+                                "samples": len(clip), "sample_rate": rate, "seed": seed,
+                                "batch": 0 if silent else g.together, "made_at": utc_stamp(wallclock()),
+                                **({"silent": True} if silent else {}), **named})
+                    audio_s += len(clip) / rate
                 made += len(group)
                 words += sum(s["words"] for _, s in group)
                 chapter_done += len(group)
@@ -444,7 +480,7 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
                 finish = now + remaining / wps if wps else now
                 line = {"at": utc_stamp(now), "chapter": c["id"], "title": c["title"],
                         "first": group[0][1]["id"], "last": group[-1][1]["id"], "sentences": len(group),
-                        "seed": seed, "batch": g.together, "make_s": round(make_s, 3),
+                        "seed": seed, "batch": g.together if g else 0, "make_s": round(make_s, 3),
                         "chapter_done": chapter_done, "chapter_total": chapter_total,
                         "run_done": run_done, "run_total": run_total,
                         "x_realtime": round(audio_s / elapsed, 3), "words_per_second": round(wps, 2),

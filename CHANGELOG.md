@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Fixed: a sentence with no letter or digit, such as the row of dashes between the memorial tablets
+  in chapter 7 of Moby-Dick, no longer stalls narration for about ten minutes and leaves a long clip
+  of noise. It is not sent to the model; its clip is 0.4 s of silence, so the line reads as a pause
+  between the paragraphs around it.
 - Fixed: **Set up narration** no longer shows on the `serve` page when the settings file names both
   `base_model` and `design_model` as existing folders that setup did not install, as in a checkout
   set up by hand. Setup now refuses settings with no `pip_wheel`, or with one that is not a file,
