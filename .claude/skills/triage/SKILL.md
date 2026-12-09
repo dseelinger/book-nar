@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Read the open book-nar GitHub issues that are ready to be implemented and report a build order — what to do next, the model and effort each issue is worth, and the few that are worth a code review. Writes the grid to .claude/triage-state.json for /issue-worker. Reports only; files, labels and starts nothing. Use when the user invokes /triage, or says "what should I work on", "triage the issues", "what's next".
+description: Read the open book-nar GitHub issues that are ready to be implemented and report a build order — what to do next, the model and effort each issue is worth, and the few that are worth a code review. Writes the grid to .claude/triage-state.json for /implement. Reports only; files, labels and starts nothing. Use when the user invokes /triage, or says "what should I work on", "triage the issues", "what's next".
 ---
 
 # Triage
@@ -47,10 +47,10 @@ line `Fixes #N`. An eligible issue with a needed issue that is not done is **wai
 
 ## The size each issue names
 
-`/new-issue` and `/architect` end each body with `Size: /issue-worker, Sonnet, medium effort.`
+`/new-issue` and `/architect` end each body with `Size: /implement, Sonnet, medium effort.`
 
 ```bash
-gh issue list --state open --limit 300 --json number,body --jq '.[] | .number as $n | [.body | scan("(?mi)^.*(?:^[-* ]*Size:|/issue-worker).*$")] | map(select(test("(?i)opus|sonnet|haiku"))) | first // empty | . as $l | capture("(?i)(?<m>opus|sonnet|haiku).*?[^a-z](?<e>xhigh|low|medium|high|max)([^a-z]|$)") | "\($n): \(.m | ascii_downcase) \(.e | ascii_downcase)\(if ($l | test("(?i)opus advisor|advisor[^.]*opus")) then " opus" else "" end)"'
+gh issue list --state open --limit 300 --json number,body --jq '.[] | .number as $n | [.body | scan("(?mi)^.*(?:^[-* ]*Size:|/issue-worker|/implement).*$")] | map(select(test("(?i)opus|sonnet|haiku"))) | first // empty | . as $l | capture("(?i)(?<m>opus|sonnet|haiku).*?[^a-z](?<e>xhigh|low|medium|high|max)([^a-z]|$)") | "\($n): \(.m | ascii_downcase) \(.e | ascii_downcase)\(if ($l | test("(?i)opus advisor|advisor[^.]*opus")) then " opus" else "" end)"'
 ```
 
 An issue that prints nothing is sized from **Model and effort**. An issue that prints a size uses it,
@@ -144,7 +144,7 @@ No preamble, no restating the rules.
 ## Save the grid
 
 After the report, write the same rows to `.claude/triage-state.json` in the main checkout with the
-Write tool (the path is `$(git rev-parse --show-toplevel)/.claude/triage-state.json`). `/issue-worker`
+Write tool (the path is `$(git rev-parse --show-toplevel)/.claude/triage-state.json`). `/implement`
 reads it for the size and the review. The file is not tracked.
 
 ```json

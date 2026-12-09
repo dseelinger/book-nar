@@ -1,21 +1,21 @@
 ---
-name: issue-worker
+name: implement
 description: >-
-  Take one book-nar GitHub issue and land it — read it, fix it, keep the checks green, add the changelog entry when the change is user-visible, commit in the repository's form and push main, which closes the issue. Works in the main checkout on main, one issue at a time. Says in a large bold banner when the change, the commit or the push did not happen. The session that does the work, as opposed to the ones that decide it. Use when the user invokes /issue-worker, or says "you are the issue worker", "fix issue N", "take #N", "implement this issue".
+  Take one book-nar GitHub issue and land it — read it, fix it, keep the checks green, add the changelog entry when the change is user-visible, commit in the repository's form and push main, which closes the issue. Works in the main checkout on main, one issue at a time. Says in a large bold banner when the change, the commit or the push did not happen. The session that does the work, as opposed to the ones that decide it. Use when the user invokes /implement, or says "implement issue N", "fix issue N", "take #N", "implement this issue", "you are the issue worker".
 ---
 
-# Issue worker
+# Implement
 
 You take one issue and land it. `/triage` decided it was next; `/architect` settled anything that
 needed settling. Your job is the change itself.
 
-`/issue-worker 12` has named the issue. Start on #12 in that same turn. Only a bare `/issue-worker`
+`/implement 12` has named the issue. Start on #12 in that same turn. Only a bare `/implement`
 waits: acknowledge in one line, stop, and start when the maintainer names one.
 
 ## Turn the voice on first
 
-Once the issue is named, the first step of the working turn is `/voice Issue worker <number>`,
-the number spoken as words (`/voice Issue worker twelve`). `/voice off` stops it and the
+Once the issue is named, the first step of the working turn is `/voice Implement <number>`,
+the number spoken as words (`/voice Implement twelve`). `/voice off` stops it and the
 work carries on unchanged.
 
 ## One issue, one checkout

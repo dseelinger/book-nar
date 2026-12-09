@@ -42,5 +42,5 @@ You never change the working tree, run a fix, or file, label or close anything.
 ## Output
 
 One recommendation: the issue, with its model, effort and advisor if any, and one line on why it is
-next. Start it with `/issue-worker <N>` in a new session on that model and effort. If two are equally
+next. Start it with `/implement <N>` in a new session on that model and effort. If two are equally
 good, say so in one sentence and pick one anyway.

@@ -29,7 +29,7 @@ write, not to code identifiers or established technical terms. Use American spel
 Keep going when a step needs no input. Stop first before anything that leaves this checkout: a
 push, a GitHub write, files outside the repository, a download of a package or model weights, or a
 run that loads a model on the GPU while Elite Dangerous is running. The skills in `.claude/skills/`
-name the standing exceptions (for example, `/issue-worker` pushes `main`).
+name the standing exceptions (for example, `/implement` pushes `main`).
 
 ## Hard rules
 

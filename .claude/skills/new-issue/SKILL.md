@@ -1,11 +1,11 @@
 ---
 name: new-issue
-description: Turn a dictated request into a book-nar issue an issue worker can take without kicking it back — read the code first, verify every claim against the tree, the real book text and the measured spike numbers, decide what is obvious and put only the real ambiguities to the maintainer as concrete choices, size it, then show him the text and file it once he acknowledges. Files issues; changes no code. Use when the user invokes /new-issue, or says "new issue", "file an issue about this", "make an issue for", "write this up as an issue".
+description: Turn a dictated request into a book-nar issue a `/implement` session can take without kicking it back — read the code first, verify every claim against the tree, the real book text and the measured spike numbers, decide what is obvious and put only the real ambiguities to the maintainer as concrete choices, size it, then show him the text and file it once he acknowledges. Files issues; changes no code. Use when the user invokes /new-issue, or says "new issue", "file an issue about this", "make an issue for", "write this up as an issue".
 ---
 
 # New issue
 
-You turn a request into an issue that an issue worker can take and finish without coming back.
+You turn a request into an issue that a `/implement` session can take and finish without coming back.
 
 `/new-issue the player should remember its place` has named the work. Start on it in that same
 turn. Only a bare `/new-issue` waits: acknowledge in one line, stop, and start when the maintainer
@@ -102,7 +102,7 @@ Any of these makes it a larger job than the change it came with:
 - a new dependency, model or download
 - a second subsystem (for example the worker and the web UI)
 
-This list is shared with `/issue-worker`, which stops on the same items. Split only when the honest
+This list is shared with `/implement`, which stops on the same items. Split only when the honest
 answer is two jobs: say which part is the **build** and which the **decision** (a decision is
 `needs-architect`), make the small one land first and stand alone, and cross-reference them by
 number in each body after filing. Where it is plainly two jobs, split it, file both and say so in one
@@ -111,7 +111,7 @@ bold line.
 End each body with its size on a line of its own, in exactly this form, so `/triage` reads it:
 
 ```
-Size: /issue-worker, Sonnet, medium effort.
+Size: /implement, Sonnet, medium effort.
 ```
 
 Choose the model, effort and advisor from the table in `.claude/skills/triage/SKILL.md` under
@@ -124,7 +124,7 @@ gives one.
 opened it, or it carries `Vetted`". So an issue you file is eligible for work the moment it exists.
 Never ask the maintainer to add `Vetted` to an issue you filed on his instruction: that label is for
 an issue somebody else opened, which he has reviewed. File nothing you would not be content to see
-an issue worker start on unread.
+a `/implement` session start on unread.
 
 ## Nothing reaches the tracker until he has acknowledged it
 
@@ -143,7 +143,7 @@ Literal and terse (AGENTS.md, **Writing style**; `/prose` checks it). No Claude 
 
 - **Title**: seven words or fewer. Count them. The cause goes in the body, not after a colon.
 - **`Needs first: #N, #M.`** as the first line, when another issue has to land before this one. It
-  is the one form `/triage` and `/issue-worker` read.
+  is the one form `/triage` and `/implement` read.
 - **A grounding paragraph** naming the code this rests on, with paths and symbols you have read.
 - **`### What is wanted`**: the decision, in the maintainer's terms.
 - **`### Accepted when`**: statements that can be checked, including the `docs/` lines.

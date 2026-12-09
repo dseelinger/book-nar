@@ -20,7 +20,7 @@ Where no single issue is in front of you, `/voice Architect`. `/voice off` stops
 
 Your input is usually an issue labelled `needs-architect` ("Needs a pass through /architect before
 it can be built"). Your output is a **settled decision** and the **build issues it should spawn**,
-each small enough for an issue worker to take with a model and an effort, and specific enough that it
+each small enough for a `/implement` session to take with a model and an effort, and specific enough that it
 does not come back. Say which can be done in parallel and which must follow another. Each build
 issue's body ends with a `Size:` line in the form `/new-issue` gives.
 
