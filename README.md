@@ -95,6 +95,27 @@ prints the cap; a batch that would need more is made again one part at a time:
 .\run.ps1 narrate --book books/moby-dick --chapters 19
 ```
 
+`speakers` finds who speaks each quotation of a book with speakers on, and who narrates each stretch
+of a chapter, with Gemma 4 12B on the GPU. It needs the speaker attribution setup (`setup --llm`,
+below, about 24 GB to download) and reads the language model's packages from the folder that holds
+the settings file. Each
+chapter is sent to Gemma alone, with its paragraphs and quotations numbered, and the answer is written
+to `books/moby-dick/speakers/c019.json`; a quotation Gemma cannot place has no speaker, and is read in
+the narration voice. Without `--chapters`, every chapter but the front matter is attributed. A rerun
+skips every chapter whose text has not changed. A chapter attributed with an older prompt or model is
+kept, and the first line printed counts them; `--again` runs them too. Lines you assigned yourself are
+never changed. A book with speakers off is left alone. A chapter too long for the card's memory, such
+as chapter 33 of The Count of Monte Cristo on a 16 GB card, is reported as not attributed and keeps
+waiting for its speakers, and the run carries on. It takes about an hour for A Tale of Two
+Cities; chapter 4 took 91 s. Like `narrate`, it waits out the guarded programs, or exits with code 3
+with `--on-elite stop`, and needs 12,600 MB free on the card to start. It checks for them before
+each chapter, so when one starts mid-chapter, Gemma keeps the GPU until that chapter is done. Adding a narration
+job in **Library** for a book whose chapters wait for their speakers puts a speakers job ahead of it:
+
+```powershell
+.\run.ps1 speakers --book books/moby-dick --chapters 19
+```
+
 `narrate` loads the model in a child process and watches it. Qwen cannot share the GPU with the
 programs in `guarded_programs`, `EliteDangerous64.exe` by default, so before starting that process it
 checks for them with one Windows process snapshot (`CreateToolhelp32Snapshot`), and while any of them

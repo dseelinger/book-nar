@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import atomic, book, jobs
+from booknar import atomic, book, cast, jobs, speakers
 
 
 def write_book(folder, title="Moby-Dick"):
@@ -131,6 +131,71 @@ class Queue(unittest.TestCase):
         self.assertEqual([b["book"] for b in found], ["moby-dick", "typee"])
         self.assertEqual([(c["number"], c["title"], c["sentences"], c["front_matter"]) for c in found[0]["chapters"]],
                          [(0, "Front", 1, True), (1, "Loomings", 2, False), (2, "The Carpet-Bag", 1, False)])
+
+
+
+class SpeakersJobs(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "books")
+        self.moby = os.path.join(self.root, "moby-dick")
+        write_book(self.moby)
+        write_book(os.path.join(self.root, "typee"), title="Typee")
+        cast.set_speakers(self.moby, True)
+        self.q = jobs.Queue(self.root)
+
+    def queued(self, q=None):
+        return [(j["id"], jobs.kind(j), j["book"], j.get("chapters")) for j in (q or self.q).jobs()]
+
+    def attribute(self, number):
+        with open(os.path.join(self.moby, book.FILE), encoding="utf-8") as f:
+            chapter = json.load(f)["chapters"][number]
+        atomic.write_json(cast.speakers_path(self.moby, chapter["id"]), speakers.record(
+            chapter, speakers.identity("gemma"), {}, [], "2026-12-10T02:14:00Z"))
+
+    def test_a_speakers_job_goes_directly_ahead_of_the_books_narration_job(self):
+        self.q.add("typee")
+        job = self.q.add("moby-dick", "1-2", 4)
+        self.assertEqual(self.queued(jobs.Queue(self.root)), [
+            (1, jobs.NARRATE, "typee", None), (2, jobs.SPEAKERS, "moby-dick", "1-2"),
+            (3, jobs.NARRATE, "moby-dick", "1-2")])
+        self.assertEqual(job["id"], 3)
+        self.assertEqual(self.q.jobs()[1], {"id": 2, "kind": "speakers", "book": "moby-dick", "title": "Moby-Dick",
+                                            "chapters": "1-2"})
+
+    def test_no_speakers_job_is_added_while_a_queued_one_selects_every_chapter_that_waits(self):
+        self.q.add("moby-dick")
+        self.q.add("moby-dick", "2")
+        self.assertEqual([k for _, k, _, _ in self.queued()], [jobs.SPEAKERS, jobs.NARRATE, jobs.NARRATE])
+
+    def test_a_queued_speakers_job_for_fewer_chapters_does_not_stop_a_new_one(self):
+        self.q.add("moby-dick", "1")
+        self.q.add("moby-dick")
+        self.assertEqual(self.queued(), [(1, jobs.SPEAKERS, "moby-dick", "1"), (2, jobs.NARRATE, "moby-dick", "1"),
+                                         (3, jobs.SPEAKERS, "moby-dick", None), (4, jobs.NARRATE, "moby-dick", None)])
+
+    def test_no_speakers_job_is_added_for_a_book_with_speakers_off_or_its_chapters_ready(self):
+        self.q.add("typee")
+        cast.set_speakers(self.moby, False)
+        self.q.add("moby-dick")
+        cast.set_speakers(self.moby, True)
+        self.attribute(1)
+        self.q.add("moby-dick", "1")
+        self.assertEqual([k for _, k, _, _ in self.queued()], [jobs.NARRATE] * 3)
+        self.q.add("moby-dick", "1-2")
+        self.assertEqual([k for _, k, _, _ in self.queued()][3:], [jobs.SPEAKERS, jobs.NARRATE])
+
+    def test_front_matter_does_not_wait_for_speakers_unless_named(self):
+        self.attribute(1)
+        self.attribute(2)
+        self.q.add("moby-dick")
+        self.assertEqual([k for _, k, _, _ in self.queued()], [jobs.NARRATE])
+
+    def test_a_design_job_goes_ahead_of_a_speakers_job(self):
+        self.q.add("moby-dick")
+        self.q.add_design("typee", "A calm voice", "One two three four five.", "English", 1)
+        self.assertEqual([k for _, k, _, _ in self.queued()], [jobs.DESIGN, jobs.SPEAKERS, jobs.NARRATE])
 
 
 if __name__ == "__main__":

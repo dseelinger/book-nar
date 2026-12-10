@@ -134,15 +134,20 @@ def holding(book_dir, wallclock=time.time):
 
 def holder(book_dir, now=time.time):
     """The refusal message while another handle holds the book's narration lock, else None. Creates nothing."""
+    return lock_holder(os.path.join(book_dir, WORK, LOCK), lambda who: _held_message(book_dir, who), now)
+
+
+def lock_holder(path, refusal, now=time.time):
+    """`refusal(who)` while another handle holds the lock file at `path`, else None. Creates nothing."""
     try:
-        fd = _open_lock(os.path.join(book_dir, WORK, LOCK), create=False)
+        fd = _open_lock(path, create=False)
     except FileNotFoundError:
         return None
     try:
         if _try_lock(fd):
             _unlock(fd)
             return None
-        return _held_message(book_dir, _who(fd, now()))
+        return refusal(_who(fd, now()))
     finally:
         os.close(fd)
 

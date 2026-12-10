@@ -9,7 +9,8 @@ import time
 import unittest
 from unittest import mock
 
-from booknar import atomic, book, clips, engine, gpu, guard, jobs, narration, narrator, runner, settings, supervisor
+from booknar import (atomic, book, cast, clips, engine, gpu, guard, jobs, narration, narrator, runner, runtime, settings,
+                     supervisor)
 from tests.unit.test_jobs import write_book
 from tests.unit.test_narration import FRONT, chapter
 
@@ -671,6 +672,99 @@ class Log(unittest.TestCase):
         for part in ("one\n", "two", " halves\n\n", "three\r\nfour\nfive"):
             log.write(part)
         self.assertEqual(log.tail(), ["two halves", "three", "four"])
+
+
+
+def chapter_line(n, total):
+    record = {"chapter": f"c00{n}", "title": "T", "quotations": 3, "unattributed": 0, "run_done": n,
+              "run_total": total}
+    return json.dumps({"booknar": "chapter", "text": f"c00{n} T", "record": record})
+
+
+class SpeakersJobs(unittest.TestCase):
+    design = DesignGoesFirst.design
+
+    def setUp(self):
+        Runner.setUp(self)
+        cast.set_speakers(os.path.join(self.root, "moby-dick"), True)
+        self.running_at_start = []
+
+    def start(self, command):
+        self.running_at_start.append(jobs.Queue(self.root).running)
+        self.commands.append(command)
+        return self.workers[len(self.commands) - 1]
+
+    def runner(self, gpu_memory=lambda: (16303, 2403)):
+        r = runner.Runner(self.queue, config=config(dict(CONFIG, speakers_model=r"D:\models\gemma")),
+                          start=self.start, elite_running=lambda: self.elite, gpu_memory=gpu_memory,
+                          finisher=lambda *a, **kw: (lambda chapter: True), echo=None)
+        self.addCleanup(r.close, 5)
+        r.run()
+        return r
+
+    def modules(self):
+        return [c[c.index("-m") + 1].removeprefix("booknar.") for c in self.commands]
+
+    def test_a_speakers_job_runs_the_speakers_worker_then_the_narration_job(self):
+        self.queue.add("moby-dick", "1")
+        self.workers = [Worker(batches=0, extra=[chapter_line(1, 1)]), Worker()]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: not self.queue.jobs() and r.status()["state"] == "idle")
+        self.assertEqual(self.modules(), ["speakers_worker", "worker"])
+        command = self.commands[0]
+        self.assertEqual(command[:5], [CONFIG["python"], "-B", "-S", "-m", "booknar.speakers_worker"])
+        self.assertEqual(command[command.index("--model") + 1], r"D:\models\gemma")
+        self.assertEqual(json.loads(command[command.index("--path") + 1]), runtime.llm_path(r"D:\booknar"))
+        self.assertEqual(command[command.index("--chapters") + 1], "1")
+        self.assertEqual(command[command.index("--guarded") + 1], '["a.exe"]')
+        self.assertNotIn("--again", command)
+        log = r.status()["log"]
+        self.assertIn("job 1: Moby-Dick (moby-dick), attribute speakers in chapters 1", log)
+        self.assertIn("attributed 1 chapters", log)
+
+    def test_a_speakers_job_shows_its_chapters_done_as_the_jobs_count(self):
+        self.queue.add("moby-dick")
+        self.workers = [Worker(batches=0, hold=True, extra=[chapter_line(1, 2)])]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: (r.status()["plan"] or {}).get("run_done") == 1)
+        self.assertEqual(r.status()["plan"]["run_total"], 2)
+        r.stop()
+
+    def test_a_speakers_job_does_not_start_on_a_stopped_queue(self):
+        self.queue.add("moby-dick")
+        self.workers = [Worker(batches=0)]
+        r = self.runner()
+        self.design(r, "typee")
+        wait_for(lambda: len(self.queue.jobs()) == 2 and r.status()["state"] == "idle")
+        time.sleep(0.2)
+        self.assertEqual(self.modules(), ["design_worker"])
+        self.assertEqual([jobs.kind(j) for j in self.queue.jobs()], [jobs.SPEAKERS, jobs.NARRATE])
+        self.assertFalse(self.queue.running)
+
+    def test_a_design_job_pauses_a_running_speakers_job_which_runs_again_after_it(self):
+        self.queue.add("moby-dick")
+        self.workers = [Worker(batches=0, hold=True, extra=[chapter_line(1, 3)]), Worker(batches=0),
+                        Worker(batches=0), Worker()]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: (r.status()["plan"] or {}).get("run_done") == 1)
+        self.design(r, "typee")
+        wait_for(lambda: not self.queue.jobs() and r.status()["state"] == "idle")
+        self.assertEqual((self.workers[0].paused, self.workers[0].stopped), (True, False))
+        self.assertEqual(self.modules(), ["speakers_worker", "design_worker", "speakers_worker", "worker"])
+        self.assertEqual(self.commands[2], self.commands[0])
+        self.assertEqual(self.running_at_start, [True, True, True, True])
+
+    def test_a_speakers_job_needs_the_speakers_figure_free_on_the_card(self):
+        self.queue.add("moby-dick")
+        r = self.runner(gpu_memory=lambda: (16303, 5000))
+        r.start()
+        wait_for(lambda: r.status()["state"] == "failed")
+        self.assertEqual(r.status()["error"], f"booknar: 11,303 MB free on the GPU; speaker attribution needs "
+                                              f"{gpu.SPEAKERS_FREE_MB:,} MB")
+        self.assertEqual(self.commands, [])
 
 
 if __name__ == "__main__":

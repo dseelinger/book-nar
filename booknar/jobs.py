@@ -1,19 +1,22 @@
 """The narration queue, `<books>/queue.json`: jobs in the order they run, and whether the queue is started.
-A new design job goes ahead of the narration jobs.
+A new design job goes ahead of the narration and speakers jobs.
 
 A narration job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the book's folder
 relative to the books folder, with `/` separators, `chapters` a `--chapters` value or None, and
 `batch` a batch size, or None for one chosen from the card's free memory at each worker start. A
 design job is `{"id", "kind": "design", "book", "title", "description", "ref_text", "language",
-"seeds"}`. A job without `kind` is a narration job. Every change is written through a temporary file
-and a rename.
+"seeds"}`. A speakers job is `{"id", "kind": "speakers", "book", "title", "chapters"}`. A job without
+`kind` is a narration job. A narration job added for a book with speakers on, one of whose chapters
+waits for its speakers, gets a speakers job for the same chapters directly ahead of it, unless the
+book's queued speakers jobs select every such chapter. Every change is written through a temporary
+file and a rename.
 """
 
 import json
 import os
 import threading
 
-from booknar import atomic, book, design, gpu, narration
+from booknar import atomic, book, cast, design, gpu, narration
 
 FORMAT = "booknar-queue"
 VERSION = 1
@@ -21,6 +24,7 @@ FILE = "queue.json"
 MAX_BATCH = max(gpu.REQUIRED_FREE_MB)
 NARRATE = "narrate"
 DESIGN = "design"
+SPEAKERS = "speakers"
 
 
 class QueueError(ValueError):
@@ -33,6 +37,14 @@ def kind(job):
 
 class NotFound(QueueError):
     pass
+
+
+def _chapter_ids(b, chapters):
+    """The IDs of the chapters a `--chapters` value selects, or none when it no longer fits the book."""
+    try:
+        return {c["id"] for c in narration.select(b, narration.parse_chapters(chapters) if chapters else None)}
+    except (narration.NarrationError, ValueError):
+        return set()
 
 
 def _copy(job):
@@ -116,12 +128,21 @@ class Queue:
             raise QueueError("chapters must be text such as 19, 19,21 or 1-5")
         chapters = chapters.strip() if chapters and chapters.strip() else None
         rel = self.resolve(folder.strip())
+        book_dir = os.path.join(self.root, *rel.split("/"))
         try:
-            b = narration.load_book(os.path.join(self.root, *rel.split("/")))
-            narration.select(b, narration.parse_chapters(chapters) if chapters else None)
+            b = narration.load_book(book_dir)
+            selected = narration.select(b, narration.parse_chapters(chapters) if chapters else None)
+            waiting = ({c["id"] for c in selected if cast.read_speakers(book_dir, c) is None}
+                       if cast.is_on(cast.read(book_dir)) else set())
         except (narration.NarrationError, OSError, ValueError) as e:
             raise QueueError(str(e)) from None
         with self._lock:
+            covered = set().union(*(_chapter_ids(b, j["chapters"]) for j in self._jobs
+                                    if kind(j) == SPEAKERS and j["book"] == rel))
+            if waiting - covered:
+                self._jobs.append({"id": self._next, "kind": SPEAKERS, "book": rel, "title": b["title"],
+                                   "chapters": chapters})
+                self._next += 1
             job = {"id": self._next, "book": rel, "title": b["title"], "chapters": chapters, "batch": batch}
             self._jobs.append(job)
             self._next += 1
@@ -129,7 +150,7 @@ class Queue:
             return dict(job)
 
     def add_design(self, folder, description, ref_text, language, count=3):
-        """Adds a design job for `count` candidates, ahead of the first narration job, and returns it.
+        """Adds a design job for `count` candidates, ahead of the first narration or speakers job, and returns it.
         Its seeds follow every seed used by the book's candidates and its queued design jobs. Raises
         QueueError when refused."""
         if not isinstance(folder, str) or not folder.strip():
@@ -150,7 +171,7 @@ class Queue:
             first = max(used, default=0) + 1
             job = {"id": self._next, "kind": DESIGN, "book": rel, "title": b["title"], "description": description,
                    "ref_text": ref_text, "language": language, "seeds": list(range(first, first + count))}
-            at = next((i for i, j in enumerate(self._jobs) if kind(j) == NARRATE), len(self._jobs))
+            at = next((i for i, j in enumerate(self._jobs) if kind(j) in (NARRATE, SPEAKERS)), len(self._jobs))
             self._jobs.insert(at, job)
             self._next += 1
             self._save()

@@ -23,10 +23,12 @@ class Imports(unittest.TestCase):
         import booknar.narration  # noqa: F401
         import booknar.narrator  # noqa: F401
         import booknar.runner  # noqa: F401
+        import booknar.speakers  # noqa: F401
+        import booknar.speakers_worker  # noqa: F401
         import booknar.supervisor  # noqa: F401
         import booknar.web  # noqa: F401
         import booknar.worker  # noqa: F401
-        for name in ("torch", "numpy", "soundfile", "qwen_tts"):
+        for name in ("torch", "numpy", "soundfile", "qwen_tts", "transformers"):
             self.assertNotIn(name, sys.modules)
 
     def test_serve_listens_on_localhost_port_8470_unless_told_otherwise(self):
@@ -91,6 +93,38 @@ class Commands(unittest.TestCase):
         self.assertIn("EliteDangerous64.exe is running", err)
         running.assert_called_with([guard.ELITE])
         self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work")))
+
+    def test_speakers_runs_the_speakers_worker_from_the_settings_folder_under_supervise(self):
+        self.write_settings(python="python.exe", speakers_model="models/gemma", guarded_programs=["a.exe"])
+        with mock.patch("booknar.supervisor.supervise", return_value=0) as supervise:
+            code, _, _ = self.run_cli("speakers", "--book", self.book_dir, "--chapters", "2", "--again",
+                                      "--on-elite", "stop")
+        self.assertEqual(code, 0)
+        (command,), kw = supervise.call_args
+        data = os.path.dirname(self.settings)
+        self.assertEqual(command[:5], ["python.exe", "-B", "-S", "-m", "booknar.speakers_worker"])
+        self.assertEqual(command[command.index("--model") + 1], os.path.join(data, "models", "gemma"))
+        self.assertEqual(json.loads(command[command.index("--path") + 1]),
+                         [os.path.join(data, "runtime-llm", "site-packages"), os.path.join(data, "runtime", "site-packages")])
+        self.assertEqual(command[command.index("--chapters") + 1], "2")
+        self.assertIn("--again", command)
+        self.assertEqual((kw["min_free_mb"], kw["need_for"], kw["on_elite"], kw["unit"]),
+                         (12600, "speaker attribution", "stop", "chapters"))
+        self.assertIsNone(kw["held"]())
+
+    def test_speakers_with_on_elite_stop_exits_three_while_elite_runs(self):
+        self.write_settings(python="python.exe", speakers_model="models/gemma")
+        with mock.patch("booknar.guard.running", return_value=[guard.ELITE]), \
+                mock.patch("booknar.supervisor.start_process") as start:
+            code, _, err = self.run_cli("speakers", "--book", self.book_dir, "--on-elite", "stop")
+        self.assertEqual(code, 3)
+        self.assertIn("EliteDangerous64.exe is running", err)
+        start.assert_not_called()
+
+    def test_speakers_without_a_speakers_model_setting_exits_one_naming_the_key(self):
+        code, _, err = self.run_cli("speakers", "--book", self.book_dir)
+        self.assertEqual(code, 1)
+        self.assertIn('no "speakers_model" setting', err)
 
     def test_narrate_refuses_a_bad_chapter_list_before_starting_anything(self):
         with mock.patch("booknar.guard.running") as elite:

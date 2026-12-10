@@ -9,22 +9,29 @@ Quit pauses, and then no job starts again.
 Whether the queue is started is kept in the queue file, so a restarted server carries on. A
 narration job whose batch is None gets the largest batch that fits at each worker start.
 
-A design job added through `Runner.add_design` runs at once. A running narration job is paused as
-Pause does it, but the queue stays started and the job runs again after the design jobs. On a
-stopped queue the design jobs run and the runner stops at the first narration job.
+A speakers job runs the speakers worker under the same checks, with the language model's runtime
+from the data folder that holds the settings file, and is held on a stopped queue as a narration
+job is.
+
+A design job added through `Runner.add_design` runs at once. A running narration or speakers job is
+paused as Pause does it, after its batch or chapter, but the queue stays started and the job runs
+again after the design jobs. On a stopped queue the design jobs run and the runner stops at the
+first narration or speakers job.
 """
 
 import collections
 import datetime
+import os
 import sys
 import threading
 import time
 
-from booknar import cli, gpu, guard, jobs, narration, supervisor
+from booknar import cli, gpu, guard, jobs, narration, runtime, speakers, supervisor
 from booknar.settings import Settings, SettingsError
 
 LOG = 40
 PROBE_S = 5
+HELD = (jobs.NARRATE, jobs.SPEAKERS)  # the kinds that wait for a started queue and yield to a design job
 
 
 class Busy(Exception):
@@ -77,6 +84,8 @@ def describe(job):
     if jobs.kind(job) == jobs.DESIGN:
         seeds = job["seeds"]
         return f"{head}, design {len(seeds)} {job['language']} voices, seeds {seeds[0]}-{seeds[-1]}"
+    if jobs.kind(job) == jobs.SPEAKERS:
+        return f"{head}, attribute speakers in chapters {job['chapters'] or 'all'}"
     return f"{head}, chapters {job['chapters'] or 'all'}, batch {job['batch'] or 'automatic'}"
 
 
@@ -140,14 +149,14 @@ class Runner:
             self._go.set()
 
     def add_design(self, folder, description, ref_text, language, count=3):
-        """`Queue.add_design`, and runs the job without waiting for `start`: a running narration job
-        yields to it after its batch."""
+        """`Queue.add_design`, and runs the job without waiting for `start`: a running narration or
+        speakers job yields to it after its batch or chapter."""
         process = None
         with self._lock:
             self._refuse_when_quitting()
             job = self.queue.add_design(folder, description, ref_text, language, count)
             self._go.set()
-            if self._job is not None and self._halt is None and jobs.kind(self._shown) == jobs.NARRATE:
+            if self._job is not None and self._halt is None and jobs.kind(self._shown) in HELD:
                 self.log.write(f"job {self._job}: pausing for voice design\n")
                 self._halt = "yield"
                 self._state = "pausing"
@@ -230,7 +239,7 @@ class Runner:
                 if not self._go.is_set():  # halted since the wait returned
                     continue
                 job = self.queue.first()
-                if job is None or jobs.kind(job) == jobs.NARRATE and not self.queue.running:
+                if job is None or jobs.kind(job) in HELD and not self.queue.running:
                     if job is None:
                         self.queue.set_running(False)
                     self._go.clear()
@@ -285,6 +294,15 @@ class Runner:
                                    start=self._started, sleep=self._sleep, out=self.log, err=self.log,
                                    halt=self._halted, on_message=self._message, unit="candidates",
                                    verb="designed")
+        if jobs.kind(job) == jobs.SPEAKERS:
+            command = supervisor.speakers_command(folder, chapters=job["chapters"], model=config.speakers_model,
+                                                  path=runtime.llm_path(os.path.dirname(config.path)),
+                                                  python=config.python, guarded=config.guarded_programs)
+            return self._supervise(command, batch=1, min_free_mb=gpu.SPEAKERS_FREE_MB,
+                                   need_for="speaker attribution", elite_running=self._check_elite,
+                                   gpu_memory=self._gpu_memory, start=self._started, sleep=self._sleep,
+                                   out=self.log, err=self.log, halt=self._halted, on_message=self._message,
+                                   held=lambda: speakers.holder(folder), unit="chapters", verb="attributed")
         model = self.model or config.base_model
 
         def command(batch):
@@ -341,7 +359,7 @@ class Runner:
         with self._lock:
             if m.get("booknar") == "plan":
                 self._plan = m.get("record")
-            elif m.get("booknar") == "candidate" and isinstance(m.get("record"), dict):
+            elif m.get("booknar") in ("candidate", "chapter", "skipped") and isinstance(m.get("record"), dict):
                 r = m["record"]
                 self._plan = dict(self._plan or {}, run_done=r.get("run_done"), run_total=r.get("run_total"))
             elif m.get("booknar") == "batch":

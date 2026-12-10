@@ -1,0 +1,79 @@
+"""The speakers worker, `python -m booknar.speakers_worker`: the process a speakers run starts to load
+the language model.
+
+It puts the `--path` entries ahead of everything else on `sys.path` and sets `runtime.LLM_ENV` before
+any third-party import. It prints JSON lines as `booknar.worker` does: `"plan"`, `"memory"` once the
+model has loaded, one `"chapter"` per chapter written or `"skipped"` per chapter too long for the
+card (each with `text` and `record`), then `"done"` (with `made`). Exit codes: 0 done, 1 refused or
+failed, 3 a guarded program is running, 4 paused before the next chapter because `--pause-file` exists.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+from booknar import cast, narration, runtime, speakers, worker
+from booknar.guard import EliteRunning
+
+
+def path_list(text):
+    """`--path`: a JSON list of folders."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = None
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a JSON list of folders")
+    return value
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="booknar.speakers_worker", description="Attribute a book's quotations.")
+    p.add_argument("--book", required=True)
+    p.add_argument("--model", required=True, help="the language model folder")
+    p.add_argument("--path", type=path_list, default=[],
+                   help="folders to put ahead of the rest of sys.path, as a JSON list")
+    p.add_argument("--chapters")
+    p.add_argument("--again", action="store_true", help="run chapters made with an older prompt or model too")
+    p.add_argument("--guarded", type=worker.program_list,
+                   help="the programs to wait out, as a JSON list (default: Elite Dangerous)")
+    p.add_argument("--pause-file", help="pause before the next chapter once this file exists")
+    return p
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    from booknar import guard
+    missing = [folder for folder in args.path if not os.path.isdir(folder)]
+    if missing:
+        print(f"booknar: {missing[0]}: not found; run `python -m booknar setup --data <folder> --llm`",
+              file=sys.stderr, flush=True)
+        return 1
+    sys.path[:0] = args.path
+    os.environ.update(runtime.LLM_ENV)
+    pause_file = args.pause_file
+    programs = list(guard.DEFAULT) if args.guarded is None else args.guarded
+    try:
+        numbers = narration.parse_chapters(args.chapters) if args.chapters else None
+        made = speakers.attribute(
+            args.book, model_folder=args.model, numbers=numbers, again=args.again,
+            open_model=lambda: worker.opened(speakers.GemmaModel.load(args.model)),
+            elite_running=lambda: guard.running(programs),
+            pause_requested=(lambda: os.path.exists(pause_file)) if pause_file else None,
+            report=lambda kind, text, record: worker.emit(kind, text=text, record=record))
+    except EliteRunning as e:
+        print(f"booknar: {e}", file=sys.stderr, flush=True)
+        return 3
+    except narration.Paused as e:
+        print(f"booknar: {e}", file=sys.stderr, flush=True)
+        return worker.PAUSED
+    except (speakers.SpeakersError, cast.CastError, narration.NarrationError, OSError) as e:
+        print(f"booknar: {e}", file=sys.stderr, flush=True)
+        return 1
+    worker.emit("done", made=made)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

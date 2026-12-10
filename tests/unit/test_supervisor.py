@@ -2,6 +2,7 @@ import io
 import json
 import subprocess
 import unittest
+from unittest import mock
 
 from booknar import gpu, guard, supervisor
 
@@ -378,6 +379,26 @@ class Readings(unittest.TestCase):
                          ("1", "1", r"D:\hf"))
         self.assertTrue(env["PYTHONPATH"].startswith(supervisor.REPO))
         self.assertTrue(env["PYTHONPATH"].endswith("x"))
+
+    def test_the_speakers_worker_runs_isolated_with_the_llm_path_given_as_json(self):
+        path = [r"D:\data;x\runtime-llm\site-packages", r"D:\data;x\runtime\site-packages"]
+        command = supervisor.speakers_command("books/b", model="m", path=path, chapters="1-3", again=True,
+                                              python=r"D:\py\python.exe", guarded=["a.exe"])
+        self.assertEqual(command[:5], [r"D:\py\python.exe", "-B", "-S", "-m", "booknar.speakers_worker"])
+        self.assertEqual(json.loads(command[command.index("--path") + 1]), path)
+        self.assertEqual(command[command.index("--chapters") + 1], "1-3")
+        self.assertIn("--again", command)
+        self.assertEqual(command[-2:], ["--guarded", '["a.exe"]'])
+        self.assertNotIn("--again", supervisor.speakers_command("b", model="m", path=[], python="py", guarded=[]))
+
+    def test_each_attributed_chapter_counts_as_one_made(self):
+        lines = [json.dumps({"booknar": "chapter", "text": f"c00{n}", "record": {"run_done": n}}) for n in (1, 2)]
+        process = mock.Mock()
+        process.lines.return_value = iter(lines)
+        process.wait.return_value = 0
+        out = io.StringIO()
+        self.assertEqual(supervisor.run_worker(process, out), (0, [], 2))
+        self.assertEqual(out.getvalue(), "c001\nc002\n")
 
     def test_an_empty_guarded_list_reaches_the_worker_as_an_empty_list(self):
         command = supervisor.design_command("books/b", description="d", ref_text="r", language="English",

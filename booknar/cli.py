@@ -52,6 +52,17 @@ def parser():
                      help="free GPU memory needed to start, in MB; default: from the batch size")
     nar.set_defaults(run=run_narrate)
 
+    spk = commands.add_parser("speakers", help="find who speaks each quotation of a book with speakers on, "
+                                               "with Gemma 4")
+    spk.add_argument("--book", required=True, help="the book's folder, holding book.json and cast.json")
+    spk.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; "
+                                        "default: every chapter but front matter")
+    spk.add_argument("--again", action="store_true",
+                     help="also run chapters attributed with an older prompt or model")
+    spk.add_argument("--on-elite", choices=("wait", "stop"), default="wait",
+                     help="while a guarded program runs: wait for it to exit and carry on (default), or stop")
+    spk.set_defaults(run=run_speakers)
+
     enc = commands.add_parser("encode", help="encode finished chapters to <book>/audio/ and write the manifest")
     enc.add_argument("--book", required=True, help="the book's folder, holding book.json and work/")
     enc.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; default: every chapter")
@@ -134,6 +145,23 @@ def run_narrate(args):
                                 on_elite=args.on_elite, elite_running=lambda: guard.running(programs),
                                 gpu_memory=gpu.memory, start=lambda c: supervisor.start_process(c, hf_home),
                                 finish=finish, held=lambda: narration.holder(args.book))
+
+
+def run_speakers(args):
+    from booknar import gpu, guard, runtime, speakers, supervisor
+
+    if args.chapters:
+        narration.parse_chapters(args.chapters)
+    config = settings.Settings(args.settings)
+    programs = config.guarded_programs
+    hf_home = config.hf_home
+    command = supervisor.speakers_command(args.book, model=config.speakers_model, chapters=args.chapters,
+                                          again=args.again, path=runtime.llm_path(os.path.dirname(config.path)),
+                                          python=config.python, guarded=programs)
+    return supervisor.supervise(command, batch=1, min_free_mb=gpu.SPEAKERS_FREE_MB, need_for="speaker attribution",
+                                on_elite=args.on_elite, elite_running=lambda: guard.running(programs),
+                                gpu_memory=gpu.memory, start=lambda c: supervisor.start_process(c, hf_home),
+                                held=lambda: speakers.holder(args.book), unit="chapters", verb="attributed")
 
 
 def finisher(book_dir, chapters, model, out=None, err=None, ffmpeg="ffmpeg"):

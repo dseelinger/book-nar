@@ -75,8 +75,10 @@ function showStatus(s) {
   $("book").textContent = s.job ? s.job.title : "";
   const active = ["running", "waiting", "pausing", "stopping"].includes(s.state);
   const designing = s.job && s.job.kind === "design";
+  const attributing = s.job && s.job.kind === "speakers";
   $("chapter").textContent = p ? `${p.chapter} ${p.title}`
-    : designing && active ? `designing ${s.job.seeds.length} ${s.job.language} voices` : (active ? "starting" : "");
+    : designing && active ? `designing ${s.job.seeds.length} ${s.job.language} voices`
+    : attributing && active ? "finding who speaks each line" : (active ? "starting" : "");
   $("chapter-count").textContent = p ? `${number(p.chapter_done)} / ${number(p.chapter_total)}` : "–";
   const run = p || s.plan;
   $("run-count").textContent = run ? `${number(run.run_done)} / ${number(run.run_total)}` : "–";
@@ -217,12 +219,15 @@ function showNow(s, q, books) {
 
   const { entry, state, progress } = data;
   const design = data.kind === "design";
+  const speakers = data.kind === "speakers";
   const title = entry ? entry.title : data.title;
   const live = ["running", "waiting", "pausing", "stopping"].includes(state);
   let line = "Narration is paused";
-  if (state === "running") line = design ? `Making voice samples for ${title}` : "Being narrated now";
+  if (state === "running") {
+    line = design ? `Making voice samples for ${title}` : speakers ? "Finding who speaks each line" : "Being narrated now";
+  }
   else if (state === "waiting") line = `Waiting for ${data.guarded.join(" and ") || "a guarded program"} to close`;
-  else if (state === "pausing" || state === "stopping") line = "Pausing after this batch";
+  else if (state === "pausing" || state === "stopping") line = speakers ? "Pausing after this chapter" : "Pausing after this batch";
   else if (state === "failed") line = data.error || "Narration failed";
   $("now-line").textContent = line;
   $("now-line").className = `now-line ${state === "failed" ? "bad" : live ? "warn" : ""}`;
@@ -232,6 +237,9 @@ function showNow(s, q, books) {
   const parts = [];
   if (design) {
     if (!live) parts.push("Voice samples are waiting to be made.");
+  } else if (speakers) {
+    parts.push(live ? "Gemma reads each chapter and names who speaks each line. It takes about a minute a chapter."
+      : "Who speaks each line is waiting to be found.");
   } else {
     if (live && progress) {
       const name = /[.!?]$/.test(progress.title) ? progress.title : `${progress.title}.`;
@@ -244,13 +252,13 @@ function showNow(s, q, books) {
   }
   $("now-chapters").textContent = parts.join(" ");
   const bar = $("now-bar");
-  bar.hidden = design || !entry;
+  bar.hidden = design || speakers || !entry;
   if (!bar.hidden) {
     bar.max = Math.max(entry.sentences.total, 1);
     bar.value = entry.sentences.done;
     bar.title = `${number(entry.sentences.done)} of ${number(entry.sentences.total)} sentences`;
   }
-  $("now-finish").textContent = !design && live && progress && progress.eta_text
+  $("now-finish").textContent = !design && !speakers && live && progress && progress.eta_text
     ? `Finishes about ${progress.eta_text}.` : "";
 
   $("now-listen").hidden = design || !entry || !entry.chapters.complete;

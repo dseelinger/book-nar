@@ -12,6 +12,9 @@ REQUIRED_FREE_MB = {2: 6500, 4: 7800, 6: 9200, 8: 10500}
 # Free MB a voice design job needs: batch 2's figure. One 7 s candidate peaked at 4,223 MB allocated.
 DESIGN_FREE_MB = REQUIRED_FREE_MB[2]
 
+# Free MB a speakers job needs: Gemma 4 12B in NF4 peaked at 11,600 MB allocated on a 6,400-token chapter.
+SPEAKERS_FREE_MB = 11600 + 1000
+
 # MB of the card's free memory the narration worker leaves outside PyTorch's cap.
 CAP_MARGIN_MB = 1000
 

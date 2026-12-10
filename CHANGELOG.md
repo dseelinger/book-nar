@@ -8,6 +8,16 @@
 
 ## Unreleased
 
+- Added: `python -m booknar speakers --book <folder>` runs Gemma 4 on each chapter of a book with
+  speakers on and writes who speaks each quotation and who narrates each stretch to
+  `speakers/<chapter>.json`, which narration then reads. A rerun skips chapters whose text has not
+  changed; a chapter attributed with an older prompt or model runs again only with `--again`, and
+  lines you assigned are never changed. Adding a narration job for such a book puts a speakers job
+  ahead of it in the queue; a voice design job pauses it after its chapter. On chapter 4 of A Tale of
+  Two Cities Gemma named the speaker of all 82 quotations. A chapter too long for the card's memory,
+  such as several in The Count of Monte Cristo, is reported as not attributed and keeps waiting for
+  its speakers.
+
 - Added: `python -m booknar setup --data <folder> --llm` also sets up speaker attribution: it installs
   the language model packages into `runtime-llm` and downloads Gemma 4 12B (about 24 GB) into
   `models/`, and sets `speakers_model` in the folder's `settings.json`. Only books with speakers on
