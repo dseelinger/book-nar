@@ -8,7 +8,8 @@ spans have different speakers. The speaker is not part of a clip's identity.
 
 Without speakers, every sentence has one part, with the sentence's own ID and text, in the book's
 narrator. With speakers on (`cast.py`), each span of a sentence (`quotes.py`) gets a voice, and
-neighboring spans with the same voice join. A sentence left with one span is one part with its own
+neighboring spans with the same voice join. A quotation that runs over several paragraphs is read
+in the voice of the quotation it began with, until a continuation of it is assigned. A sentence left with one span is one part with its own
 ID and text. Otherwise its parts are `<sentence id>.part1`, `.part2`, ..., each with its span's text.
 
 A done record keeps the hash of its text in `text_sha` and the hash of the voice that spoke it in
@@ -92,15 +93,24 @@ class Resolver:
         stretches = sorted((n for n in speakers["narrators"]
                             if isinstance(n, dict) and isinstance(n.get("from"), (str, type(None)))),
                            key=lambda n: n.get("from") or "")
+        paragraphs = {p["id"]: p for p in chapter["paragraphs"]}
+        regions = quotes.carried(chapter["paragraphs"])
+        sources = _sources(chapter["paragraphs"], assigned)
         mark = None
         result = []
         for p in chapter["paragraphs"]:
             mark = cast.current(assigned, p["id"], p, kind="narrator") or mark
             narration = self._narration_voice(p, mark, stretches)
             parsed = quotes.parse(p)
-            lines = {q.id: self._line_voice(q.id, p, assigned, speakers, narration) for q in parsed.quotations}
-            for s, spans in zip(p["sentences"], parsed.sentences, strict=True):
-                voiced = [narration if span.kind == "narration" else lines[span.quotation] for span in spans]
+            region = regions.get(p["id"])
+            source = region.head if region else None  # whose speaker the carried region has
+            for s, spans, placed in zip(p["sentences"], parsed.sentences, quotes.place(parsed), strict=True):
+                voiced = []
+                for start, span in placed:
+                    source = sources.get(span.quotation, source)
+                    said = source if region is not None and start < region.end else span.quotation
+                    voiced.append(narration if said is None else self._line_voice(
+                        said, paragraphs[_paragraph_id(said)], assigned, speakers, p, narration))
                 result.append((s, _join(s, spans, voiced)))
         return Resolved(True, result)
 
@@ -109,11 +119,14 @@ class Resolver:
 
         Each is `{"id", "state"}`. `state` is `"assigned"` (with `character`, a character ID or
         `cast.NARRATOR`), `"proposed"` (with the proposed `name` and its `character`, an ID or None),
-        `"unattributed"` (no proposal and no assignment), or `"pending"` for every quotation while the
-        chapter has no current `speakers/` file. Reads the files whether speakers are on or off.
+        `"continues"` (a continuation with no assignment, with `of`, the quotation whose speaker it
+        takes), `"unattributed"` (no proposal and no assignment), or `"pending"` for every quotation
+        while the chapter has no current `speakers/` file. Reads the files whether speakers are on or
+        off.
         """
         speakers = cast.read_speakers(self.book_dir, chapter)
         assigned = self.assigned() if speakers is not None else {}
+        sources = _sources(chapter["paragraphs"], assigned)
         result = []
         for p in chapter["paragraphs"]:
             for q in quotes.parse(p).quotations:
@@ -124,6 +137,8 @@ class Resolver:
                 name = _proposed(speakers, q.id)
                 if line is not None:
                     result.append({"id": q.id, "state": "assigned", "character": line.get("character")})
+                elif q.id in sources:
+                    result.append({"id": q.id, "state": "continues", "of": sources[q.id]})
                 elif name is not None:
                     found = cast.by_name(self.stored, name) if self.stored is not None else None
                     result.append({"id": q.id, "state": "proposed", "name": name,
@@ -155,12 +170,13 @@ class Resolver:
             found = cast.by_name(self.stored, name)
         return self._character_voice(found, paragraph) or self.voice, _name(found)
 
-    def _line_voice(self, quotation_id, paragraph, assigned, speakers, narration):
-        """`(voice, speaker)` of a quotation, `narration` being the paragraph's narration `(voice,
-        speaker)`. The voice is its assigned character's, else its proposed speaker's, else the
-        narration voice; the speaker is that character's name, or None. A line assigned to
-        `cast.NARRATOR` is `narration`."""
-        line = cast.current(assigned, quotation_id, paragraph)
+    def _line_voice(self, quotation_id, said_in, assigned, speakers, paragraph, narration):
+        """`(voice, speaker)` of text read in `paragraph` as the quotation of paragraph `said_in`,
+        `narration` being `paragraph`'s narration `(voice, speaker)`. The voice is that of the
+        quotation's assigned character, else its proposed speaker, else the narration voice; the
+        speaker is that character's name, or None. A line assigned to `cast.NARRATOR` is
+        `narration`."""
+        line = cast.current(assigned, quotation_id, said_in)
         if line is None:
             found = cast.by_name(self.stored, _proposed(speakers, quotation_id))
         elif line.get("character") == cast.NARRATOR:
@@ -181,6 +197,23 @@ class Resolver:
         if voice_hash not in self._voices:
             self._voices[voice_hash] = cast.read_voice(self.book_dir, voice_hash)
         return self._voices[voice_hash]
+
+
+def _paragraph_id(quotation_id):
+    return quotation_id.rpartition(".")[0]
+
+
+def _sources(paragraphs, assigned):
+    """`{quotation id: the ID of the quotation whose speaker it takes}` for each continuation: the
+    latest one so far in its chain with a current assignment, else the chain's head."""
+    by_id = {p["id"]: p for p in paragraphs}
+    latest = {}
+    result = {}
+    for quotation_id, head in quotes.continuations(paragraphs).items():
+        if cast.current(assigned, quotation_id, by_id[_paragraph_id(quotation_id)]) is not None:
+            latest[head] = quotation_id
+        result[quotation_id] = latest.get(head, head)
+    return result
 
 
 def _proposed(speakers, quotation_id):

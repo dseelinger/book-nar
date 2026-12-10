@@ -7,6 +7,30 @@ def paragraph(pid, *texts):
     return {"id": pid, "sentences": [{"id": f"{pid}.s{i:03d}", "text": t} for i, t in enumerate(texts, 1)]}
 
 
+# Real paragraphs of The Count of Monte Cristo; the long ones are cut short.
+P067 = paragraph("c033.p067", "“I forewarn you, Signor Pastrini, that I shall not believe one word of what you are "
+                 "going to tell us; having told you this, begin.")
+P068 = paragraph("c033.p068", "“Once upon a time\ufeff—”")
+P201 = paragraph("c033.p201", "“ ‘Yes,’ replied Teresa with astonishment; ‘but I was mad to utter such a wish.’")
+P202 = paragraph("c033.p202", "“ ‘And I replied, “Very well, you shall have it.” ’")
+P203 = paragraph("c033.p203", "“ ‘Yes,’ replied the young girl, whose astonishment increased at every word uttered "
+                 "by Luigi, ‘but of course your reply was only to please me.’")
+P220 = paragraph("c033.p220", "“ ‘Luigi Vampa,’ replied the shepherd, with the same air as he would have replied, "
+                 "Alexander, King of Macedon.", "‘And yours?’")
+P221 = paragraph("c033.p221", "“ ‘I,’ said the traveller, ‘am called Sinbad the Sailor.’ ”")
+P222 = paragraph("c033.p222", "Franz d’Épinay started with surprise.")
+OPENING = paragraph("c033.p222", "“Go on.”")  # made up: a paragraph that would continue an open quotation
+P054 = paragraph("c075.p054", "“ ‘The undersigned Louis-Jacques Beaurepaire, lieutenant-colonel of artillery,")
+P055 = paragraph("c075.p055", "“ ‘A note was in consequence addressed to General de Quesnel.",
+                 "“What must be done then?” asked the general.\ufeff—“I have my carriage here,” said the president.")
+P056 = paragraph("c075.p056", "“ ‘ “Have you, then, so much confidence in your servant that you can entrust him "
+                 "with a secret you will not allow me to know?”")
+
+
+def length(p):
+    return sum(len(s["text"]) for s in p["sentences"])
+
+
 def kinds(parsed, sentence=0):
     return [(s.kind, s.quotation) for s in parsed.sentences[sentence]]
 
@@ -82,6 +106,40 @@ class QuotesTest(unittest.TestCase):
         texts = ["Plain.", "“A,” he said, “B.", "C.” D", "(“”)"]
         parsed = quotes.parse(paragraph("c001.p004", *texts))
         self.assertEqual(["".join(s.text for s in spans) for spans in parsed.sentences], texts)
+
+    def test_a_quotation_continues_through_a_nested_quotation(self):
+        chapter = [P201, P202, P203]
+        self.assertEqual(quotes.carried(chapter), {
+            "c033.p202": quotes.Carried("c033.p201.q1", length(P202)),
+            "c033.p203": quotes.Carried("c033.p201.q1", length(P203))})
+        self.assertEqual(quotes.continuations(chapter), {
+            "c033.p202.q1": "c033.p201.q1", "c033.p202.q2": "c033.p201.q1", "c033.p203.q1": "c033.p201.q1"})
+
+    def test_a_paragraph_after_a_closed_quotation_does_not_continue(self):
+        carried = {"c033.p221": quotes.Carried("c033.p220.q1", length(P221))}
+        self.assertEqual(quotes.carried([P220, P221, P222]), carried)
+        self.assertEqual(quotes.carried([P220, P221, OPENING]), carried)
+
+    def test_narration_after_an_inner_closing_mark_is_in_the_carried_region(self):
+        chapter = [P054, P055, P056]
+        regions = quotes.carried(chapter)
+        self.assertEqual(regions["c075.p055"], quotes.Carried("c075.p054.q1", length(P055)))
+        president = "".join(s["text"] for s in P055["sentences"]).index("said the president")
+        self.assertLess(president, regions["c075.p055"].end)
+        self.assertEqual(regions["c075.p056"].head, "c075.p054.q1")
+        self.assertEqual(set(quotes.continuations(chapter).values()), {"c075.p054.q1"})
+
+    def test_a_missing_closing_mark_makes_the_next_quotation_a_continuation(self):
+        self.assertEqual(quotes.continuations([P067, P068]), {"c033.p068.q1": "c033.p067.q1"})
+
+    def test_a_chapters_first_paragraph_does_not_continue(self):
+        self.assertEqual(quotes.carried([P203]), {})
+
+    def test_a_quotation_opened_after_the_carried_region_is_its_own_head(self):
+        chapter = [paragraph("c001.p001", "“One"), paragraph("c001.p002", "“two,” he said. “Three"),
+                   paragraph("c001.p003", "“four.”")]
+        self.assertEqual(quotes.continuations(chapter),
+                         {"c001.p002.q1": "c001.p001.q1", "c001.p003.q1": "c001.p002.q2"})
 
 
 if __name__ == "__main__":

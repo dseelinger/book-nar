@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- Changed: with speakers on, a quotation that runs over several paragraphs, such as the story Signor
+  Pastrini tells in chapter 33 of The Count of Monte Cristo, is read in one voice, that of the
+  speaker where it began, its narration and the lines it quotes included. Assigning a line in a later paragraph
+  changes the voice from there to the end of the quotation. Clips already made in another voice for
+  these paragraphs are made again.
+
 - Changed: long chapters, such as chapter 33 of The Count of Monte Cristo, are now attributed in
   parts of whole paragraphs, each with some earlier paragraphs for context. Before, such a chapter ran
   the GPU out of memory and was left without speakers.

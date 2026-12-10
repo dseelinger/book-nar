@@ -348,5 +348,88 @@ class Cast(unittest.TestCase):
         self.assertEqual(shelf.view(queue)["books"][0]["sentences"]["done"], DONE)
 
 
+# Real paragraphs of The Count of Monte Cristo; the long ones are cut short.
+STORY = [
+    ["“ ‘Yes,’ replied Teresa with astonishment; ‘but I was mad to utter such a wish.’"],
+    ["“ ‘And I replied, “Very well, you shall have it.” ’"],
+    ["“ ‘Yes,’ replied the young girl, ", "‘but of course your reply was only to please me.’"],
+]
+PRESIDENT = [
+    ["“ ‘The undersigned Louis-Jacques Beaurepaire, lieutenant-colonel of artillery,"],
+    ["“ ‘A note was in consequence addressed to General de Quesnel.",
+     "“What must be done then?” asked the general.\ufeff—“I have my carriage here,” said the president."],
+]
+
+
+class ContinuedQuotations(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+
+    def make(self, paragraphs, proposed):
+        """A book of one chapter, c000, with speakers on, characters Pastrini (k1) and Vampa (k2),
+        and `proposed` as the speaker stage's names."""
+        self.book_dir = os.path.join(self.root, "books", "story")
+        b = book.from_chapters_json(
+            {"frontMatter": False, "chapters": [{"index": 0, "title": "One", "paragraphs": paragraphs}]},
+            title="T", author="A", source="S", source_sha256="0" * 64)
+        atomic.write_json(os.path.join(self.book_dir, book.FILE), b)
+        self.voice = narrator.import_voice(self.book_dir, wav(self.root, "narrator.wav"), ref_text="Words.",
+                                           description="Warm.", seed=7, model="VoiceDesign")
+        self.voices = {}
+        for name in ("Pastrini", "Vampa"):
+            character = cast.add_character(self.book_dir, name)
+            self.voices[name] = cast.give_voice(self.book_dir, character, wav(self.root, f"{name}.wav"),
+                                                ref_text=f"{name} speaks.", description=name, seed=1,
+                                                model="VoiceDesign")
+        cast.set_speakers(self.book_dir, True)
+        self.chapter = narration.load_book(self.book_dir)["chapters"][0]
+        atomic.write_json(cast.speakers_path(self.book_dir, "c000"), {
+            "format": "booknar-speakers", "version": 1, "chapter": "c000", "chapter_sha": self.chapter["sha256"],
+            "input_sha": "i", "lines": {q: {"speaker": n} for q, n in proposed.items()}, "narrators": []})
+
+    def parts_of(self):
+        """`[(voice hash, speaker), ...]` for the parts of each paragraph."""
+        found = {}
+        for s, ps in parts.Resolver(self.book_dir, self.voice).chapter(self.chapter).sentences:
+            found.setdefault(s["id"].rsplit(".", 1)[0], []).extend((p.voice["narrator_hash"], p.speaker) for p in ps)
+        return list(found.values())
+
+    def read_by(self, name):
+        return self.voices[name], name
+
+    def test_a_continued_quotation_is_read_as_the_proposal_for_its_head(self):
+        self.make(STORY, {"c000.p001.q1": "Pastrini", "c000.p002.q2": "Vampa", "c000.p003.q1": "Vampa"})
+        pastrini = self.read_by("Pastrini")
+        self.assertEqual(self.parts_of(), [[pastrini], [pastrini], [pastrini] * 2])
+
+    def test_an_assigned_head_changes_the_voice_of_the_whole_chain(self):
+        self.make(STORY, {"c000.p001.q1": "Pastrini"})
+        cast.assign_line(self.book_dir, "c000.p001.q1", "k2")
+        vampa = self.read_by("Vampa")
+        self.assertEqual(self.parts_of(), [[vampa], [vampa], [vampa] * 2])
+
+    def test_an_assigned_continuation_changes_its_voice_and_the_voice_of_those_after_it(self):
+        self.make(STORY, {"c000.p001.q1": "Pastrini"})
+        cast.assign_line(self.book_dir, "c000.p002.q2", "k2")
+        pastrini, vampa = self.read_by("Pastrini"), self.read_by("Vampa")
+        self.assertEqual(self.parts_of(), [[pastrini], [pastrini, vampa], [vampa] * 2])
+
+    def test_narration_inside_a_carried_region_is_read_in_the_chains_voice(self):
+        self.make(PRESIDENT, {"c000.p001.q1": "Pastrini", "c000.p002.q2": "Vampa"})
+        pastrini = self.read_by("Pastrini")
+        self.assertEqual(self.parts_of(), [[pastrini], [pastrini] * 2])
+
+    def test_a_continuation_is_listed_with_the_quotation_whose_speaker_it_takes(self):
+        self.make(STORY, {"c000.p001.q1": "Pastrini", "c000.p002.q1": "Vampa"})
+        cast.assign_line(self.book_dir, "c000.p002.q2", "k2")
+        lines = parts.Resolver(self.book_dir, self.voice).lines(self.chapter)
+        self.assertEqual(lines[1:], [
+            {"id": "c000.p002.q1", "state": "continues", "of": "c000.p001.q1"},
+            {"id": "c000.p002.q2", "state": "assigned", "character": "k2"},
+            {"id": "c000.p003.q1", "state": "continues", "of": "c000.p002.q2"}])
+
+
 if __name__ == "__main__":
     unittest.main()

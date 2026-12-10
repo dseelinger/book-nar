@@ -1,6 +1,7 @@
 """Finds the quotations in a paragraph and cuts each sentence into narration and speech spans.
 
-Only the curly double quote marks are read. The state at the start of a paragraph is "outside".
+Only the curly double quote marks are read. `parse` starts every paragraph outside a quotation;
+`carried` and `continuations` find the quotations that run on over paragraphs.
 """
 
 from collections import namedtuple
@@ -11,6 +12,7 @@ CLOSE = "”"
 Span = namedtuple("Span", "kind text quotation")  # kind: "narration" or "speech"; quotation: its ID or None
 Quotation = namedtuple("Quotation", "id sentences")  # sentences: the IDs of the sentences it touches
 Parsed = namedtuple("Parsed", "sentences quotations")  # sentences: a list of spans for each sentence
+Carried = namedtuple("Carried", "head end")  # head: the quotation ID continued; end: offset where the region ends
 
 
 def parse(paragraph):
@@ -28,6 +30,81 @@ def parse(paragraph):
         sentence_spans.append(_spans(text, labels[position:position + len(text)]))
         position += len(text)
     return _number(paragraph, sentence_spans)
+
+
+def carried(paragraphs):
+    """`{paragraph id: Carried}` for each continuing paragraph of one chapter's `paragraphs`.
+
+    A paragraph's depth rises by one at a `“` and falls by one, never below zero, at a `”`. A
+    paragraph continues when it starts with `“` and the one before it ends above zero. Its region runs
+    to where its depth first returns to zero, or to its end. Offsets are into its joined sentence
+    texts.
+    """
+    result = {}
+    head = None  # the quotation the paragraph before leaves open
+    for paragraph in paragraphs:
+        text = "".join(sentence["text"] for sentence in paragraph["sentences"])
+        continuing = head is not None and text.lstrip().startswith(OPEN)
+        depth, opened, balanced = 0, None, None
+        for i, char in enumerate(text):
+            if char == OPEN:
+                if depth == 0:
+                    opened = i
+                depth += 1
+            elif char == CLOSE and depth:
+                depth -= 1
+                if depth == 0 and balanced is None:
+                    balanced = i + 1
+        end = len(text) if balanced is None else balanced
+        if continuing:
+            result[paragraph["id"]] = Carried(head, end)
+        if depth == 0:
+            head = None
+        elif not (continuing and opened < end):
+            head = _quotation_at(parse(paragraph), opened)
+    return result
+
+
+def continuations(paragraphs):
+    """`{quotation id: head quotation id}`, in book order, for each quotation of one chapter's
+    `paragraphs` that starts inside a carried region."""
+    regions = carried(paragraphs)
+    result = {}
+    for paragraph in paragraphs:
+        region = regions.get(paragraph["id"])
+        if region is None:
+            continue
+        for spans in place(parse(paragraph)):
+            for start, span in spans:
+                if span.quotation is not None and start < region.end:
+                    result[span.quotation] = region.head
+    return result
+
+
+def place(parsed):
+    """`parsed.sentences` with each span as `(offset, span)`, the offset being that of its first
+    letter or digit in the paragraph's joined sentence texts."""
+    position = 0
+    result = []
+    for spans in parsed.sentences:
+        placed = []
+        for span in spans:
+            word = next((i for i, char in enumerate(span.text) if char.isalnum()), 0)
+            placed.append((position + word, span))
+            position += len(span.text)
+        result.append(placed)
+    return result
+
+
+def _quotation_at(parsed, offset):
+    """The ID of the quotation whose span holds the character at `offset`, or None."""
+    position = 0
+    for spans in parsed.sentences:
+        for span in spans:
+            position += len(span.text)
+            if offset < position:
+                return span.quotation
+    return None
 
 
 def _label(text):
