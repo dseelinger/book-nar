@@ -265,7 +265,7 @@ class GemmaAttributes(unittest.TestCase):
             before = " ".join(span.text for spans in quotes.parse(chapter["paragraphs"][i - 1]).sentences
                               for span in spans if span.kind == "narration") if i else ""
             writer = stored["lines"][head]["speaker"]
-            words = [w for w in re.findall(r"[^\W\d_]{3,}", writer or "") if w.lower() not in TITLES]
+            words = [w for w in re.findall(r"[^\W\d_]{3,}", writer or "") if w[0].isupper() and w.lower() not in TITLES]
             print(f"head: {lines[head]} proposed {writer!r} after {before!r}", file=sys.stderr)
             if any(re.search(rf"\b{w}\b", before) for w in words):
                 self.assertNotIn("resumes", lines[head])

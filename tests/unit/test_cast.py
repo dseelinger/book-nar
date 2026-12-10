@@ -542,6 +542,33 @@ class ResumedStories(OneChapter):
         self.vampa("franz")
         self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "franz", "character": None})
 
+    def signor_pastrini(self, *, listed):
+        """The head is proposed as "Pastrini" and the frame lines only as "Signor Pastrini"."""
+        self.vampa("Pastrini", first="Vampa", **{"c000.p005.q1": "Signor Pastrini"})
+        if listed:
+            cast.add_name(self.book_dir, "k1", "Signor Pastrini")
+
+    def test_a_name_listed_with_a_frame_speakers_name_for_one_character_is_kept(self):
+        self.signor_pastrini(listed=True)
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "Pastrini", "character": "k1"})
+        pastrini = self.read_by("Pastrini")
+        self.assertEqual(self.parts_of()[-2:], [[pastrini], [pastrini]])
+
+    def test_a_frame_speakers_name_that_no_character_lists_takes_the_earlier_teller(self):
+        self.signor_pastrini(listed=False)
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "Vampa", "character": "k2",
+                                           "resumes": FIRST_HEAD})
+        vampa = self.read_by("Vampa")
+        self.assertEqual(self.parts_of()[-2:], [[vampa], [vampa]])
+
+    def test_without_a_cast_another_form_of_a_frame_speakers_name_takes_the_earlier_teller(self):
+        self.signor_pastrini(listed=False)
+        os.remove(cast.path(self.book_dir))
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "Vampa", "character": None,
+                                           "resumes": FIRST_HEAD})
+        narrator_part = (self.voice["narrator_hash"], None)
+        self.assertEqual({part for found in self.parts_of() for part in found}, {narrator_part})
+
     def test_a_name_in_the_paragraph_before_is_kept(self):
         self.make(LETTERS, {"c000.p002.q1": "Lucy Westenra", "c000.p005.q1": "Quincey P. Morris"},
                   names=("Lucy Westenra", "Quincey P. Morris"))
