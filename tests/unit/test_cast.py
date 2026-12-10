@@ -491,5 +491,106 @@ class NarratorStretches(OneChapter):
         self.assertEqual({voice for found in self.parts_of() for voice, _ in found}, {self.voices["Franz d’Épinay"]})
 
 
+# Real paragraphs c033.p115 and p221 of The Count of Monte Cristo, FRANZ, and p228 and p229: Pastrini's story,
+# the frame scene that stops it, and its resumption. The long ones are cut short.
+VAMPA = [
+    ["“He was a shepherd-boy attached to the farm of the Count of San-Felice,"],
+    ["“ ‘I,’ said the traveller, ‘am called Sinbad the Sailor.’ ”"],
+    *FRANZ,
+    ["“Vampa put the two sequins haughtily into his pocket, and slowly returned by the way he had come."],
+    ["“The cry proceeded from the grotto.”"],
+]
+FIRST_HEAD, HEAD = "c000.p001.q1", "c000.p009.q1"
+VAMPA_FRAME = {"c000.p004.q1": "Franz", "c000.p005.q1": "Pastrini"}  # two asked quotations of the frame scene
+
+# The headings and first words of two letters of Dracula's chapter 5.
+LETTERS = [
+    ["Letter, Lucy Westenra to Mina Murray."],
+    ["“My dearest Mina,—"],
+    ["“I must tell you.”"],
+    ["Letter, Quincey P. Morris to Hon. Arthur Holmwood."],
+    ["“My dear Art,—"],
+    ["“We’ve told yarns by the camp-fire.”"],
+]
+
+
+class ResumedStories(OneChapter):
+    def vampa(self, name="Luigi", first="Pastrini", paragraphs=VAMPA, **more):
+        proposed = {FIRST_HEAD: first, **VAMPA_FRAME, HEAD: name, **more}
+        self.make(paragraphs, proposed, names=("Pastrini", "Vampa"))
+
+    def line(self, quotation_id):
+        lines = parts.Resolver(self.book_dir, self.voice).lines(self.chapter)
+        return next(line for line in lines if line["id"] == quotation_id)
+
+    def test_a_resumed_story_with_neither_check_passing_takes_the_earlier_teller(self):
+        self.vampa(**{"c000.p010.q1": "Luigi"})  # a proposal for a continuation is no evidence for the name
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "Pastrini", "character": "k1",
+                                           "resumes": FIRST_HEAD})
+        self.assertEqual(self.line("c000.p010.q1"), {"id": "c000.p010.q1", "state": "continues", "of": HEAD})
+        pastrini = self.read_by("Pastrini")
+        self.assertEqual(self.parts_of()[-2:], [[pastrini], [pastrini]])
+
+    def test_a_null_proposal_and_a_name_without_a_capitalized_word_resume(self):
+        for name in (None, "the host"):
+            with self.subTest(name):
+                self.setUp()
+                self.vampa(name)
+                self.assertEqual(self.line(HEAD)["resumes"], FIRST_HEAD)
+
+    def test_a_name_that_speaks_a_quotation_of_the_frame_scene_is_kept(self):
+        self.vampa("franz")
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "franz", "character": None})
+
+    def test_a_name_in_the_paragraph_before_is_kept(self):
+        self.make(LETTERS, {"c000.p002.q1": "Lucy Westenra", "c000.p005.q1": "Quincey P. Morris"},
+                  names=("Lucy Westenra", "Quincey P. Morris"))
+        self.assertNotIn("resumes", self.line("c000.p005.q1"))
+        quincey = self.read_by("Quincey P. Morris")
+        self.assertEqual(self.parts_of()[-2:], [[quincey], [quincey]])
+
+    def test_a_name_that_the_letters_heading_lacks_takes_the_earlier_writer(self):
+        self.make(LETTERS, {"c000.p002.q1": "Lucy Westenra", "c000.p005.q1": "Seward"}, names=("Lucy Westenra",))
+        self.assertEqual(self.line("c000.p005.q1")["resumes"], "c000.p002.q1")
+        self.assertEqual(self.line("c000.p005.q1")["name"], "Lucy Westenra")
+
+    def test_a_head_with_narration_in_its_paragraph_keeps_its_name(self):
+        self.vampa(paragraphs=[*VAMPA[:-2], ["“Vampa,” said he, “put the two sequins into his pocket."], VAMPA[-1]])
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "Luigi", "character": None})
+
+    def test_the_first_story_of_a_chapter_keeps_its_name(self):
+        self.vampa(first="Luigi")
+        self.assertEqual(self.line(FIRST_HEAD), {"id": FIRST_HEAD, "state": "proposed", "name": "Luigi",
+                                                 "character": None})
+
+    def test_an_assignment_on_a_resuming_head_wins(self):
+        self.vampa()
+        cast.assign_line(self.book_dir, HEAD, "k2")
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "assigned", "character": "k2"})
+        vampa = self.read_by("Vampa")
+        self.assertEqual(self.parts_of()[-2:], [[vampa], [vampa]])
+
+    def test_a_resumed_story_takes_the_speaker_assigned_to_the_earlier_head(self):
+        self.vampa()
+        cast.assign_line(self.book_dir, FIRST_HEAD, "k2")
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "Vampa", "character": "k2",
+                                           "resumes": FIRST_HEAD})
+        vampa = self.read_by("Vampa")
+        self.assertEqual(self.parts_of()[-2:], [[vampa], [vampa]])
+        cast.assign_line(self.book_dir, FIRST_HEAD, "narrator")
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": None, "character": "narrator",
+                                           "resumes": FIRST_HEAD})
+
+    def test_a_story_resumed_from_an_unattributed_one_is_unattributed(self):
+        self.vampa(first=None)
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "unattributed", "resumes": FIRST_HEAD})
+
+    def test_a_story_that_resumes_twice_takes_the_first_teller_both_times(self):
+        again = [["“Proceed!” said he."], ["“The bandits shouted with laughter."], ["“It is done.”"]]
+        self.vampa(paragraphs=[*VAMPA, *again], **{"c000.p012.q1": "Luigi"})
+        self.assertEqual(self.line("c000.p012.q1"), {"id": "c000.p012.q1", "state": "proposed", "name": "Pastrini",
+                                                     "character": "k1", "resumes": HEAD})
+
+
 if __name__ == "__main__":
     unittest.main()

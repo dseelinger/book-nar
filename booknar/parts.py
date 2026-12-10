@@ -9,8 +9,15 @@ spans have different speakers. The speaker is not part of a clip's identity.
 Without speakers, every sentence has one part, with the sentence's own ID and text, in the book's
 narrator. With speakers on (`cast.py`), each span of a sentence (`quotes.py`) gets a voice, and
 neighboring spans with the same voice join. A quotation that runs over several paragraphs is read
-in the voice of the quotation it began with, until a continuation of it is assigned. A sentence left with one span is one part with its own
-ID and text. Otherwise its parts are `<sentence id>.part1`, `.part2`, ..., each with its span's text.
+in the voice of the quotation it began with, until a continuation of it is assigned. A sentence left
+with one span is one part with its own ID and text. Otherwise its parts are `<sentence id>.part1`,
+`.part2`, ..., each with its span's text.
+
+A story that stops and resumes keeps its teller. A chain head (a quotation that runs into the next
+paragraph and continues none) that follows another in its chapter is read as the speaker of that
+earlier one, unless its paragraph has narration, its proposed speaker speaks a quotation that is
+neither a chain head nor a continuation, the paragraph before it names that speaker, or it is
+assigned.
 
 A done record keeps the hash of its text in `text_sha` and the hash of the voice that spoke it in
 `narrator_sha`. Only this module reads or writes those two fields.
@@ -101,6 +108,7 @@ class Resolver:
         stretches = _told_in_first_person(stretches, parsed)
         regions = quotes.carried(chapter["paragraphs"])
         sources = _sources(chapter["paragraphs"], assigned)
+        tellers = _resumed(chapter["paragraphs"], parsed, speakers, assigned)
         mark = None
         result = []
         for p in chapter["paragraphs"]:
@@ -114,6 +122,8 @@ class Resolver:
                 for start, span in placed:
                     source = sources.get(span.quotation, source)
                     said = source if region is not None and start < region.end else span.quotation
+                    if said in tellers:
+                        said = tellers[said].source
                     voiced.append(narration if said is None else self._line_voice(
                         said, paragraphs[_paragraph_id(said)], assigned, speakers, p, narration))
                 result.append((s, _join(s, spans, voiced)))
@@ -126,15 +136,20 @@ class Resolver:
         `cast.NARRATOR`), `"proposed"` (with the proposed `name` and its `character`, an ID or None),
         `"continues"` (a continuation with no assignment, with `of`, the quotation whose speaker it
         takes), `"unattributed"` (no proposal and no assignment), or `"pending"` for every quotation
-        while the chapter has no current `speakers/` file. Reads the files whether speakers are on or
-        off.
+        while the chapter has no current `speakers/` file. A chain head that resumes an earlier story
+        has `resumes`, the earlier head's ID, and is `"proposed"` with the name it takes from it (None
+        for the book's narrator), or `"unattributed"` when that head has no speaker. Reads the files
+        whether speakers are on or off.
         """
         speakers = cast.read_speakers(self.book_dir, chapter)
         assigned = self.assigned() if speakers is not None else {}
         sources = _sources(chapter["paragraphs"], assigned)
+        paragraphs = {p["id"]: p for p in chapter["paragraphs"]}
+        parsed = {p["id"]: quotes.parse(p) for p in chapter["paragraphs"]}
+        tellers = _resumed(chapter["paragraphs"], parsed, speakers, assigned) if speakers is not None else {}
         result = []
         for p in chapter["paragraphs"]:
-            for q in quotes.parse(p).quotations:
+            for q in parsed[p["id"]].quotations:
                 if speakers is None:
                     result.append({"id": q.id, "state": "pending"})
                     continue
@@ -144,6 +159,10 @@ class Resolver:
                     result.append({"id": q.id, "state": "assigned", "character": line.get("character")})
                 elif q.id in sources:
                     result.append({"id": q.id, "state": "continues", "of": sources[q.id]})
+                elif q.id in tellers:
+                    said = tellers[q.id].source
+                    result.append(self._resumed_line(
+                        q.id, tellers[q.id].resumes, said, paragraphs[_paragraph_id(said)], assigned, speakers))
                 elif name is not None:
                     found = cast.by_name(self.stored, name) if self.stored is not None else None
                     result.append({"id": q.id, "state": "proposed", "name": name,
@@ -151,6 +170,23 @@ class Resolver:
                 else:
                     result.append({"id": q.id, "state": "unattributed"})
         return result
+
+    def _resumed_line(self, quotation_id, resumes, said, said_in, assigned, speakers):
+        """The `lines` entry of a chain head that takes the speaker of the quotation `said` of the
+        paragraph `said_in`."""
+        line = cast.current(assigned, said, said_in)
+        if line is None:
+            name = _proposed(speakers, said)
+            found = cast.by_name(self.stored, name) if self.stored is not None else None
+            character = found["id"] if found else None
+        else:
+            character = line.get("character")
+            name = None
+            if character != cast.NARRATOR and self.stored is not None:
+                name = _name(cast.character(self.stored, character))
+        if name is None and character is None:
+            return {"id": quotation_id, "state": "unattributed", "resumes": resumes}
+        return {"id": quotation_id, "state": "proposed", "name": name, "character": character, "resumes": resumes}
 
     def assigned(self):
         """`cast.read_assigned`, read once."""
@@ -218,6 +254,49 @@ def _told_in_first_person(stretches, parsed):
                    for spans in found.sentences for span in spans if span.kind == "narration")
         result.append(stretch if told else {**stretch, "name": None})
     return result
+
+
+class Teller(NamedTuple):
+    resumes: str  # the chain head before this one
+    source: str  # the quotation whose speaker this one takes
+
+
+def _resumed(paragraphs, parsed, speakers, assigned):
+    """`{chain head: Teller}` for each chain head of one chapter that is read as the speaker of the
+    chain head before it. `parsed` is `{paragraph id: quotes.Parsed}`."""
+    continued = quotes.continuations(paragraphs)
+    heads = [h for h in dict.fromkeys(region.head for region in quotes.carried(paragraphs).values())
+             if h is not None and h not in continued]
+    framing = set()  # the proposed speakers of the quotations that are neither a head nor a continuation
+    for found in parsed.values():
+        for q in found.quotations:
+            name = _proposed(speakers, q.id)
+            if name is not None and q.id not in continued and q.id not in heads:
+                framing.add(cast.name_key(name))
+    index = {p["id"]: i for i, p in enumerate(paragraphs)}
+    result = {}
+    for earlier, head in zip(heads, heads[1:]):
+        i = index[_paragraph_id(head)]
+        if cast.current(assigned, head, paragraphs[i]) is not None or _narration(parsed[paragraphs[i]["id"]]):
+            continue
+        name = _proposed(speakers, head)
+        if name is not None and (cast.name_key(name) in framing
+                                 or _names(_narration(parsed[paragraphs[i - 1]["id"]]), name)):
+            continue
+        result[head] = Teller(earlier, result[earlier].source if earlier in result else earlier)
+    return result
+
+
+def _narration(parsed):
+    """The paragraph's narration that holds a letter or digit."""
+    return " ".join(span.text for spans in parsed.sentences for span in spans
+                    if span.kind == "narration" and any(char.isalnum() for char in span.text))
+
+
+def _names(text, name):
+    """True when a capitalized word of `name`, of three letters or more, is a whole word of `text`."""
+    return any(len(word) >= 3 and word[0].isupper() and re.search(rf"\b{word}\b", text)
+               for word in re.findall(r"[^\W\d_]+", name))
 
 
 def _paragraph_id(quotation_id):

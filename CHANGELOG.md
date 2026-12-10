@@ -8,6 +8,17 @@
 
 ## Unreleased
 
+- Changed: with speakers on, a story that stops and starts again, such as the one Signor Pastrini
+  tells in chapter 33 of The Count of Monte Cristo, keeps its teller's voice. For a quotation that
+  runs over several paragraphs and follows another such quotation in the same chapter, the name Gemma
+  gives is used only if that character also speaks a quotation that stays within one paragraph, or
+  the paragraph before names them, as a letter's heading does, or the quotation's first paragraph has
+  narration of its own. Otherwise it is read in the voice of the earlier one. A line you assign
+  yourself is not changed. Clips already made in another voice for these paragraphs are made again.
+
+- Changed: Gemma is now asked about a quotation that runs over several paragraphs once, instead of
+  once a paragraph. Books attributed before keep their files until you run `speakers --again`.
+
 - Fixed: with speakers on, third-person narration is read by the book's narrator. Before, when
   Gemma named a character as the narrator of such a stretch, the narration was read in that
   character's voice, as from "Franz d’Épinay started with surprise." in chapter 33 of The Count of

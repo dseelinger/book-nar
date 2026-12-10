@@ -13,6 +13,9 @@ longer one is cut into windows of whole paragraphs, each asked only about its ow
 to `CONTEXT_CHARACTERS` characters of the paragraphs before it shown without IDs. A paragraph that is
 over the limit by itself is a window of its own.
 
+A quotation that continues one from an earlier paragraph (`quotes.continuations`) is not asked about.
+A window that begins inside such a quotation is told who speaks it, when an earlier window said.
+
 A quotation the answer leaves out, or names under an ID the prompt did not give, gets speaker null.
 An answer cut at the token limit is asked again, with the same window, for the quotations not yet
 answered, until an answer is not cut or answers nothing new. A re-ask lists no more quotations than
@@ -34,7 +37,7 @@ from typing import NamedTuple
 
 from booknar import atomic, cast, gpu, narration, quotes
 
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 WINDOW_TOKENS = 9000  # the longest prompt, by the model's count, of a window of more than one paragraph
 CONTEXT_CHARACTERS = 3000  # of the paragraphs shown ahead of a window
 BACKEND = "transformers"
@@ -48,18 +51,22 @@ STAND_IN = "speaker name"  # each speaker in the prompt's example answer
 UNKNOWN = {"", "unknown", "none", "null", STAND_IN}
 
 INTRODUCTION = """Below is a chapter of a novel. Each paragraph starts with its ID in square brackets, \
-like [{paragraph}]. Each quotation has its ID in square brackets just before it, like [{quotation}]“…”."""
+like [{paragraph}]. Each quotation has its ID in square brackets just before it, like [{quotation}]“…”. A \
+quotation that runs over several paragraphs opens each of them with “ and has one ID, before its first \
+paragraph."""
 
 FULL = """{introduction}
 
-1. Narrators. Split the chapter into stretches by who narrates them. A new stretch starts where the \
-narrator changes, such as a journal entry, diary or letter by another writer, or a character who starts \
-telling a story in the first person. For each stretch give the ID of its first paragraph and the name of \
+1. Narrators. Split the chapter into stretches by who narrates them. Narration is the text outside \
+quotation marks. A new stretch starts where the narrator changes, such as a journal entry, diary or \
+letter by another writer, or a character who starts telling a story in the first person, outside \
+quotation marks. For each stretch give the ID of its first paragraph and the name of \
 the character who narrates it (who "I" is). If the narrator is not a character in the story, write null.
 
 2. Speakers. For every quotation ID, say who speaks it (or thinks it, if it is a thought). Use the \
 character's name as the book gives it. If the book has not named the character yet, use the book's own \
-words for them, for example "the waiter". If you cannot tell who speaks, write "unknown".
+words for them, for example "the waiter". If you cannot tell who speaks, write "unknown". A story told \
+inside quotation marks is spoken by its teller, not by the people in it.
 
 Answer with JSON only, in this form, with the narrators first and then one entry for every quotation ID, \
 in order:
@@ -82,7 +89,8 @@ AGAIN = """{introduction}
 For each of these quotation IDs, say who speaks it (or thinks it, if it is a thought): {ids}.
 
 Use the character's name as the book gives it. If the book has not named the character yet, use the \
-book's own words for them, for example "the waiter". If you cannot tell who speaks, write "unknown".
+book's own words for them, for example "the waiter". If you cannot tell who speaks, write "unknown". A \
+story told inside quotation marks is spoken by its teller, not by the people in it.
 
 Answer with JSON only, in this form, one entry for each of those IDs, in order:
 {{"lines": {example}}}
@@ -90,6 +98,9 @@ Answer with JSON only, in this form, one entry for each of those IDs, in order:
 CHAPTER:
 
 {text}"""
+
+BEGINS_INSIDE = "The part to answer for begins inside a quotation spoken by {name}."
+_NAME_ROOM = " ".join([STAND_IN] * 6)  # stands for the teller's name while a window is measured
 
 _STRING = r'"(?:[^"\\]|\\.)*"'
 _LINE = re.compile(r'"(c\d+\.p\d+\.q\d+)"\s*:\s*(?:\{\s*"speaker"\s*:\s*)?(' + _STRING + r"|null)")
@@ -116,6 +127,8 @@ class Answer(NamedTuple):
 class Window(NamedTuple):
     chapter: dict  # the chapter, with only the paragraphs this window answers for
     context: list  # the paragraphs before them, shown without IDs
+    continued: dict  # `quotes.continuations` of the whole chapter
+    inside: str | None  # the quotation of an earlier window that the first paragraph continues
 
 
 class Asked(NamedTuple):
@@ -171,15 +184,21 @@ def input_sha(chapter, model):
     return hashlib.sha256(json.dumps(data).encode("utf-8")).hexdigest()
 
 
-def quotation_ids(chapter):
-    """The IDs of the chapter's quotations, in book order."""
-    return [q.id for p in chapter["paragraphs"] for q in quotes.parse(p).quotations]
+def quotation_ids(chapter, continued=None):
+    """The IDs of the quotations the model is asked about, in book order: every one that does not
+    continue another. `continued` is `quotes.continuations` of the whole chapter, and must be given
+    when `chapter` holds only some of its paragraphs."""
+    if continued is None:
+        continued = quotes.continuations(chapter["paragraphs"])
+    return [q.id for p in chapter["paragraphs"] for q in quotes.parse(p).quotations if q.id not in continued]
 
 
-def chapter_text(chapter):
+def chapter_text(chapter, continued=None):
     """The chapter as the prompt gives it: one paragraph a line, after a blank line, each starting with
-    `[<paragraph id>]`, its sentences joined by spaces, and `[<quotation id>]` before each quotation's
-    open quote mark."""
+    `[<paragraph id>]`, its sentences joined by spaces, and `[<quotation id>]` before the open quote
+    mark of each quotation of `quotation_ids`."""
+    if continued is None:
+        continued = quotes.continuations(chapter["paragraphs"])
     out = []
     for p in chapter["paragraphs"]:
         marked = set()
@@ -188,7 +207,7 @@ def chapter_text(chapter):
             text = ""
             for span in spans:
                 piece = span.text
-                if span.quotation is not None and span.quotation not in marked:
+                if span.quotation is not None and span.quotation not in marked and span.quotation not in continued:
                     marked.add(span.quotation)
                     at = piece.find(quotes.OPEN)
                     if at < 0:
@@ -209,16 +228,21 @@ def _plain(paragraph):
     return " ".join(s["text"] for s in paragraph["sentences"])
 
 
-def prompt(chapter, ids=None, context=()):
+def prompt(chapter, ids=None, context=(), continued=None, teller=None):
     """The prompt for the chapter. With `ids`, it asks again only for those quotations' speakers;
     without, for the narrators and every quotation's speaker. `context` paragraphs are shown ahead of
-    the chapter's, as text with no IDs."""
-    every = quotation_ids(chapter)
+    the chapter's, as text with no IDs. `continued` is as in `quotation_ids`. `teller` is who speaks
+    the quotation the chapter's first paragraph continues, and is said ahead of the context."""
+    if continued is None:
+        continued = quotes.continuations(chapter["paragraphs"])
+    every = quotation_ids(chapter, continued)
     first = chapter["paragraphs"][0]["id"] if chapter["paragraphs"] else f"{chapter['id']}.p001"
     introduction = INTRODUCTION.format(paragraph=first, quotation=every[0] if every else f"{first}.q1")
-    text = chapter_text(chapter)
+    text = chapter_text(chapter, continued)
     if context:
         text = CONTEXT.format(context="\n\n".join(_plain(p) for p in context), text=text)
+    if teller is not None:
+        text = BEGINS_INSIDE.format(name=teller) + "\n\n" + text
     if ids is None:
         return FULL.format(introduction=introduction, paragraph=first, example=_example(every), text=text)
     return AGAIN.format(introduction=introduction, ids=", ".join(ids), example=_example(list(ids)), text=text)
@@ -277,28 +301,34 @@ def windows(chapter, tokens, window_tokens=WINDOW_TOKENS):
     `window_tokens`, else runs of paragraphs, each taking its next paragraph while its prompt, context
     included, stays at most that. Every window has at least one paragraph."""
     paragraphs = chapter["paragraphs"]
-    if len(paragraphs) < 2 or tokens(prompt(chapter)) <= window_tokens:
-        return [Window(chapter, [])]
+    continued = quotes.continuations(paragraphs)
+    if len(paragraphs) < 2 or tokens(prompt(chapter, continued=continued)) <= window_tokens:
+        return [Window(chapter, [], continued, None)]
+    regions = quotes.carried(paragraphs)
     result = []
     start = 0
     while start < len(paragraphs):
         context = _context_before(paragraphs, start)
+        region = regions.get(paragraphs[start]["id"])
+        inside = region.head if region else None
+        teller = None if inside is None else _NAME_ROOM
         end = start + 1
-        while end < len(paragraphs) and tokens(
-                prompt(dict(chapter, paragraphs=paragraphs[start:end + 1]), context=context)) <= window_tokens:
+        while end < len(paragraphs) and tokens(prompt(
+                dict(chapter, paragraphs=paragraphs[start:end + 1]), context=context, continued=continued,
+                teller=teller)) <= window_tokens:
             end += 1
-        result.append(Window(dict(chapter, paragraphs=paragraphs[start:end]), context))
+        result.append(Window(dict(chapter, paragraphs=paragraphs[start:end]), context, continued, inside))
         start = end
     return result
 
 
-def _ask_window(model, window, window_tokens):
+def _ask_window(model, window, window_tokens, teller=None):
     """`(lines, narrators, asked)` of one window, `asked` being the `Asked` of each ask."""
-    part, context = window
-    ids = quotation_ids(part)
+    part, context, continued, _ = window
+    ids = quotation_ids(part, continued)
 
     def text_for(asked_ids=None):
-        return prompt(part, asked_ids, context)
+        return prompt(part, asked_ids, context, continued, teller)
 
     answer = model.answer(text_for(), budget(len(ids)))
     asked = [Asked(answer, model.memory())]
@@ -325,11 +355,11 @@ def _ask_window(model, window, window_tokens):
 
 def ask(model, chapter, window_tokens=WINDOW_TOKENS):
     """Asks `model` about the chapter, window by window. Returns `(lines, narrators, asked)`: every
-    quotation ID mapped to a speaker or None, the narrator stretches, and for each window the `Asked`
-    of each of its asks."""
+    ID of `quotation_ids` mapped to a speaker or None, the narrator stretches, and for each window the
+    `Asked` of each of its asks."""
     lines, narrators, asked = {}, [], []
     for window in windows(chapter, model.tokens, window_tokens):
-        found, stretches, of_window = _ask_window(model, window, window_tokens)
+        found, stretches, of_window = _ask_window(model, window, window_tokens, lines.get(window.inside))
         lines.update(found)
         asked.append(of_window)
         for stretch in stretches:

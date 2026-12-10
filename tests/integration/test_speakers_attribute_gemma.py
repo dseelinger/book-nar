@@ -1,6 +1,7 @@
-"""Runs `booknar speakers` with Gemma on A Tale of Two Cities `c004` and The Count of Monte Cristo
-`c033`. `c004`'s answers, asked whole and forced into two windows, are scored against the hand labels of
-spike #35 in `speakers_c004.json`. `c033` is too long to ask whole.
+"""Runs `booknar speakers` with Gemma on A Tale of Two Cities `c004`, The Count of Monte Cristo `c033`
+and Dracula `c007`. `c004`'s answers, asked whole and forced into two windows, are scored against the
+hand labels of spike #35 in `speakers_c004.json`. `c033` is too long to ask whole; it holds a story
+that stops and resumes. `c007` holds letters under headings that name their writers.
 
 The data folder is `BOOKNAR_DATA`, else the repository; `setup --llm` must have filled it. Each book is
 under `books/`, copied into a temporary folder with speakers turned on, so the real book is not
@@ -9,9 +10,11 @@ punctuation removed and a leading "the" dropped, or holds a long name of that ch
 other. No speaker given may be a quotation's own words.
 """
 
+import bisect
 import collections
 import contextlib
 import io
+import itertools
 import json
 import os
 import re
@@ -21,15 +24,21 @@ import sys
 import tempfile
 import unittest
 
-from booknar import cast, cli, guard, narration, quotes, runtime, settings, speakers, supervisor
+from booknar import cast, cli, guard, narration, parts, quotes, runtime, settings, speakers, supervisor
+from tests.unit.test_cast import wav
 
 DATA = os.path.abspath(os.environ.get("BOOKNAR_DATA", settings.REPO))
 BOOKS = os.path.join(settings.REPO, "books")
 TALE = os.path.join(BOOKS, "a-tale-of-two-cities")
 MONTE_CRISTO = os.path.join(BOOKS, "the-count-of-monte-cristo")
 REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speakers_c004.json")
+DRACULA = os.path.join(BOOKS, "dracula")
 C004 = 4
+C007 = 7
 C033 = 33
+PASTRINI = {"signor pastrini", "pastrini", "the host", "the narrator"}
+BOOK_VOICE = {"narrator_hash": "book"}  # stands for the book's narrator record
+TITLES = {"mr", "mrs", "miss", "hon", "sir", "lady", "lord"}
 
 
 def norm(text):
@@ -66,6 +75,45 @@ def echoed(speaker, text):
         return False
     return (len(speaker) > 60 or name == said or len(said.split()) >= 3 and said in name
             or len(name.split()) >= 4 and said.startswith(name))
+
+
+def lines_by_id(book_dir, chapter):
+    return {line["id"]: line for line in parts.Resolver(book_dir, BOOK_VOICE).lines(chapter)}
+
+
+def tellers_own_words(chapter):
+    """The paragraphs of `c033`'s story, from p122 to p221 and from p228 to p268, that do not open on a
+    quotation inside the story."""
+    found = []
+    for p in chapter["paragraphs"]:
+        number = int(p["id"][-3:])
+        text = " ".join(s["text"] for s in p["sentences"])
+        if (122 <= number <= 221 or 228 <= number <= 268) and not text.lstrip("“ ﻿").startswith("‘"):
+            found.append(p)
+    return found
+
+
+def narration_not_in_the_book_voice(chapter, resolved, first):
+    """`{sentence id: speaker}` for the narration, from paragraph `first` on and outside carried
+    quotations, that `resolved` gives another voice than `BOOK_VOICE`."""
+    regions = quotes.carried(chapter["paragraphs"])
+    by_sentence = {s["id"]: found for s, found in resolved.sentences}
+    wrong = {}
+    for p in chapter["paragraphs"]:
+        if p["id"] < first:
+            continue
+        region = regions.get(p["id"])
+        position = 0
+        for sentence, placed in zip(p["sentences"], quotes.place(quotes.parse(p))):
+            found = by_sentence[sentence["id"]]
+            ends = list(itertools.accumulate(len(part.text) for part in found))
+            for start, span in placed:
+                if span.kind == "narration" and not (region and start < region.end):
+                    part = found[bisect.bisect_right(ends, start - position)]
+                    if part.voice != BOOK_VOICE:
+                        wrong[sentence["id"]] = part.speaker
+            position += len(sentence["text"])
+    return wrong
 
 
 class GemmaAttributes(unittest.TestCase):
@@ -168,6 +216,62 @@ class GemmaAttributes(unittest.TestCase):
             print(f"  {q} {line['speaker']!r}: {texts[q][:70]}", file=sys.stderr)
         self.assert_names_are_not_quotation_text(stored["lines"], chapter)
         self.assertGreater(named, len(stored["lines"]) // 2)
+        with self.subTest("the teller's own words take Pastrini"):
+            self.check_teller(book_dir, chapter)
+        with self.subTest("narration from p222 is the book narrator's"):
+            self.check_narration(book_dir, chapter, stored)
+
+    def check_teller(self, book_dir, chapter):
+        lines = lines_by_id(book_dir, chapter)
+        for head in ("c033.p067.q1", "c033.p115.q1", "c033.p228.q1"):
+            print(f"head: {lines[head]}", file=sys.stderr)
+        paragraphs = tellers_own_words(chapter)
+        self.assertEqual(len(paragraphs), 59)
+        wrong = {}
+        for p in paragraphs:
+            line = lines[quotes.parse(p).quotations[0].id]
+            if line["state"] == "continues":
+                line = lines[line["of"]]
+            if cast.name_key(line.get("name") or "") not in PASTRINI:
+                wrong[p["id"]] = line.get("name")
+        print(f"{59 - len(wrong)} of 59 paragraphs in the teller's own words take Pastrini; wrong: {wrong}",
+              file=sys.stderr)
+        self.assertGreaterEqual((59 - len(wrong)) / 59, 0.95, wrong)
+
+    def check_narration(self, book_dir, chapter, stored):
+        """Gives every proposed narrator a voice, so a stretch that keeps its name is read in it."""
+        names = {cast.name_key(s["name"]): s["name"] for s in stored["narrators"] if s["name"]}
+        for name in names.values():
+            character = cast.add_character(book_dir, name)
+            cast.give_voice(book_dir, character, wav(os.path.dirname(book_dir), f"{character}.wav"),
+                            ref_text="Words.", description=name, seed=1, model="VoiceDesign")
+        resolved = parts.Resolver(book_dir, BOOK_VOICE).chapter(chapter)
+        self.assertEqual(narration_not_in_the_book_voice(chapter, resolved, "c033.p222"), {})
+
+    def test_gemma_keeps_the_writer_that_each_dracula_c007_letter_heading_names(self):
+        book_dir = self.copy(DRACULA)
+        self.worker(book_dir, C007)
+        chapter = narration.select(narration.load_book(book_dir), {C007})[0]
+        stored = cast.read_speakers(book_dir, chapter)
+        self.assertIsNotNone(stored)
+        lines = lines_by_id(book_dir, chapter)
+        continued = quotes.continuations(chapter["paragraphs"])
+        heads = [h for h in dict.fromkeys(r.head for r in quotes.carried(chapter["paragraphs"]).values())
+                 if h not in continued]
+        ids = [p["id"] for p in chapter["paragraphs"]]
+        checked = []
+        for n, head in enumerate(heads):
+            i = ids.index(head.rpartition(".")[0])
+            before = " ".join(span.text for spans in quotes.parse(chapter["paragraphs"][i - 1]).sentences
+                              for span in spans if span.kind == "narration") if i else ""
+            writer = stored["lines"][head]["speaker"]
+            words = [w for w in re.findall(r"[^\W\d_]{3,}", writer or "") if w.lower() not in TITLES]
+            print(f"head: {lines[head]} proposed {writer!r} after {before!r}", file=sys.stderr)
+            if any(re.search(rf"\b{w}\b", before) for w in words):
+                self.assertNotIn("resumes", lines[head])
+                if n:
+                    checked.append(head)
+        self.assertTrue(checked, "no heading after the first story names the proposed writer")
 
 
 if __name__ == "__main__":

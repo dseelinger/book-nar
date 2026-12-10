@@ -46,6 +46,18 @@ def long_chapter(count=12):
                            for n in range(1, count + 1)]}
 
 
+def story_chapter():
+    """A story told over c004.p002 to p005, between two paragraphs of its frame."""
+    filler = "and so on " * 20
+    texts = [f"“Begin, {filler}” said the host.", f"“Once upon a time {filler}", f"“Then {filler}",
+             f"“And then {filler}", f"“The end {filler}”", f"“Well?” said Franz. {filler}"]
+    return {"id": "c004", "title": "CHAPTER IV.", "sha256": "2" * 64,
+            "paragraphs": [paragraph(n, text) for n, text in enumerate(texts, 1)]}
+
+
+BEGINS_INSIDE = "The part to answer for begins inside a quotation spoken by"
+
+
 def tokens(prompt):
     return speakers.FakeModel().tokens(prompt)
 
@@ -496,6 +508,52 @@ class Stage(unittest.TestCase):
         self.assertEqual(len(model.prompts), 2)
         self.assertFalse(os.path.exists(cast.speakers_path(self.book_dir, "c004")))
         self.assertEqual([k for k, _, _ in self.messages], ["plan", "skipped"])
+
+    # Quotations that run over paragraphs
+
+    def story_windows(self, respond=None):
+        """`(prompts, limit)` of `story_chapter` asked in windows, the first of them p001 to p003."""
+        chapter = story_chapter()
+        limit = tokens(speakers.prompt(dict(chapter, paragraphs=chapter["paragraphs"][:3])))
+        model = speakers.FakeModel(respond)
+        with mock.patch.object(speakers, "CONTEXT_CHARACTERS", 250):
+            speakers.ask(model, chapter, limit)
+        return model.prompts, limit
+
+    def test_quotation_ids_leaves_out_continuations(self):
+        self.assertEqual(speakers.quotation_ids(story_chapter()), ["c004.p001.q1", "c004.p002.q1", "c004.p006.q1"])
+
+    def test_no_id_appears_before_a_continuation(self):
+        text = speakers.prompt(story_chapter()).split("CHAPTER:", 1)[1]
+        self.assertIn("[c004.p002] [c004.p002.q1]“Once", text)
+        for opening in ("[c004.p003] “Then", "[c004.p004] “And then", "[c004.p005] “The end"):
+            self.assertIn(opening, text)
+
+    def test_the_prompt_says_a_long_quotation_has_one_id_and_a_story_has_one_speaker(self):
+        full = speakers.prompt(story_chapter())
+        self.assertIn("A quotation that runs over several paragraphs opens each of them with “ and has one ID", full)
+        self.assertIn("Narration is the text outside quotation marks.", full)
+        for text in (full, speakers.prompt(story_chapter(), ["c004.p002.q1"])):
+            self.assertIn("A story told inside quotation marks is spoken by its teller", text)
+
+    def test_a_window_cut_inside_a_chain_does_not_mark_its_first_paragraph(self):
+        prompts, limit = self.story_windows()
+        own = prompts[1].split(OWN_HEADING, 1)[1]
+        self.assertTrue(own.strip().startswith("[c004.p004] “And then"), own[:80])
+        self.assertEqual([q for p in prompts for q in asked_ids(p)], speakers.quotation_ids(story_chapter()))
+        self.assertTrue(all(tokens(p) <= limit for p in prompts))
+
+    def test_a_window_that_begins_inside_a_quotation_is_told_who_speaks_it(self):
+        prompts, _ = self.story_windows()
+        line = f"{BEGINS_INSIDE} Mr. Lorry."
+        self.assertNotIn(BEGINS_INSIDE, prompts[0])
+        self.assertIn(line, prompts[1])
+        self.assertLess(prompts[1].index(line), prompts[1].index(CONTEXT_HEADING))
+
+    def test_a_window_is_told_nothing_after_a_null_answer(self):
+        prompts, _ = self.story_windows(lambda prompt, limit: '{"narrators": [], "lines": {}}')
+        self.assertGreater(len(prompts), 1)
+        self.assertNotIn(BEGINS_INSIDE, "".join(prompts))
 
     def test_input_sha_changes_with_the_window_and_context_limits(self):
         model = speakers.identity(self.model_folder)
