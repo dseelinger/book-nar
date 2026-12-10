@@ -99,6 +99,25 @@ class Reassign(VoicedBook):
         self.assertEqual((status, reply, self.jobs()), (200, {"flagged": [], "job": None}, []))
         self.assertEqual(self.said(PROSS_LINE), [("c004.p100.q1", "k3", "Jerry")])
 
+    def assigned_elsewhere(self, quotation, character):
+        """An assignment that queues nothing, then another chapter's job rewriting the manifest."""
+        cast.assign_line(self.book_dir, quotation, character)
+        manifest.write(self.book_dir, model="Base")
+
+    def test_a_stale_page_queues_a_chapter_whose_file_lacks_a_joined_sentence(self):
+        self.assigned_elsewhere("c004.p100.q1", cast.NARRATOR)
+        status, reply = self.reassign("c004.p100.q1", cast.NARRATOR)
+        self.assertEqual((status, self.pending(), self.jobs()), (200, [], [("tale", "4")]))
+        self.assertEqual(self.record(), 0)
+        self.assertTrue(self.chapter_page()["complete"])
+
+    def test_assigning_back_queues_a_chapter_the_manifest_lists_as_incomplete(self):
+        self.assigned_elsewhere("c004.p099.q1", "k2")
+        status, _ = self.reassign("c004.p099.q1", "k1")
+        self.assertEqual((status, self.pending(), self.jobs()), (200, [], [("tale", "4")]))
+        self.assertEqual(self.record(), 0)
+        self.assertTrue(self.chapter_page()["complete"])
+
     def test_assigning_back_before_a_run_generates_nothing(self):
         self.reassign("c004.p099.q1", "k2")
         status, reply = self.reassign("c004.p099.q1", "k1")

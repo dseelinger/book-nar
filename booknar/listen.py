@@ -122,6 +122,24 @@ def flagged(book_dir, chapter_id, listed=None):
     return [s["id"] for s, wanted in resolved.sentences if waiting(s, wanted)]
 
 
+def behind(book_dir, chapter_id):
+    """True when the chapter has an encoded file and either that file is not current or the manifest
+    does not list the chapter as complete: a narration run of it has something to write even with
+    no sentence flagged."""
+    c = next((c for c in narration.load_book(book_dir)["chapters"] if c["id"] == chapter_id), None)
+    if c is None or not os.path.isfile(os.path.join(book_dir, encode.AUDIO, encode.file_name(c))):
+        return False
+    voice, _ = narration.load_narrator(book_dir)
+    records = encode.finished(book_dir, c, narration.resolver(book_dir, voice))
+    if records is None or not encode.is_current(book_dir, c, records):
+        return True
+    try:
+        listed = next((m for m in read_manifest(book_dir)["chapters"] if m["id"] == chapter_id), None)
+    except ListenError:
+        return True
+    return listed is None or not listed["complete"]
+
+
 def _held(book_dir, chapter_id, listed):
     """`{sentence id: _spoken}` for what the chapter's file holds, as the manifest lists it; empty
     when the manifest does not list the file's sentences."""

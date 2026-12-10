@@ -43,7 +43,7 @@ only count what they would generate again when `preview` is true, and otherwise 
 that number. Both are refused while the book is being narrated. The others answer with `again`, the
 number of parts to be generated again. `reassign` is Listen's `assign` of one `quotation`: it also
 queues the quotation's chapter, as `/api/flag` does, when a sentence of the chapter is then shown as
-flagged, and answers `{"flagged", "job"}`.
+flagged or the chapter's file or manifest entry is behind, and answers `{"flagged", "job"}`.
 `GET /api/voice/<book>?character=<id>` is the Voice page's data for a character, and
 `/api/voice/<book>/voices/<voice hash>.wav` a character voice's clip.
 
@@ -496,12 +496,12 @@ class Api:
 
     def reassign(self, name, folder, quotation, character):
         """Assigns the quotation and queues its chapter when a sentence of it is then shown as
-        flagged."""
+        flagged, or the chapter's file or manifest entry is behind."""
         cast.assign_line(folder, quotation, character)
         chapter_id = quotation.split(".")[0]
         number = next(n for n, c in enumerate(narration.load_book(folder)["chapters"]) if c["id"] == chapter_id)
         waiting = listen.flagged(folder, chapter_id)
-        job = self.queue_chapter(name, number)[0] if waiting else None
+        job = self.queue_chapter(name, number)[0] if waiting or listen.behind(folder, chapter_id) else None
         return js(200, {"flagged": waiting, "job": job})
 
     def delete_book(self, name):
