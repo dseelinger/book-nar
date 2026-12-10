@@ -149,6 +149,29 @@ class Queue:
             self._save()
             return dict(job)
 
+    def add_speakers(self, folder):
+        """Queues a speakers job for every chapter but front matter, directly ahead of the book's first
+        narration job, and returns it; the book's queued job of that kind is returned instead when
+        there is one. Raises QueueError when the book is refused."""
+        if not isinstance(folder, str) or not folder.strip():
+            raise QueueError("give the book's folder")
+        rel = self.resolve(folder.strip())
+        try:
+            b = narration.load_book(os.path.join(self.root, *rel.split("/")))
+        except (narration.NarrationError, OSError, ValueError) as e:
+            raise QueueError(str(e)) from None
+        with self._lock:
+            for j in self._jobs:
+                if kind(j) == SPEAKERS and j["book"] == rel and j["chapters"] is None:
+                    return _copy(j)
+            job = {"id": self._next, "kind": SPEAKERS, "book": rel, "title": b["title"], "chapters": None}
+            at = next((i for i, j in enumerate(self._jobs) if kind(j) == NARRATE and j["book"] == rel),
+                      len(self._jobs))
+            self._jobs.insert(at, job)
+            self._next += 1
+            self._save()
+            return _copy(job)
+
     def add_design(self, folder, description, ref_text, language, count=3):
         """Adds a design job for `count` candidates, ahead of the first narration or speakers job, and returns it.
         Its seeds follow every seed used by the book's candidates and its queued design jobs. Raises

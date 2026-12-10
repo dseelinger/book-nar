@@ -74,7 +74,7 @@ class Library(unittest.TestCase):
         self.assertEqual(self.books()["typee"], {
             "book": "typee", "title": "Typee", "author": "Herman Melville", "has_narrator": False,
             "chapters": {"total": 2, "complete": 0, "duration_s": 0}, "sentences": {"total": 3, "done": 0},
-            "queue": None, "active": False})
+            "review": 0, "queue": None, "active": False, "finding": False})
 
     def test_a_book_with_a_narrator_and_no_manifest_is_not_an_error(self):
         self.book("typee", "Typee", done=["c001"])

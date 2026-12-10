@@ -39,6 +39,10 @@ class CastError(ValueError):
     pass
 
 
+class Unknown(CastError):
+    """The book or its cast has no such character, paragraph or quotation."""
+
+
 def path(book_dir):
     return os.path.join(book_dir, FILE)
 
@@ -99,11 +103,24 @@ def character(cast, character_id):
 
 
 def by_name(cast, name):
-    """The character that has `name` as an alias, or None."""
-    if not isinstance(name, str):
+    """The character that has `name` as an alias, or None; `cast` may be None."""
+    if cast is None or not isinstance(name, str):
         return None
     key = name_key(name)
     return next((c for c in cast["characters"] if any(name_key(a) == key for a in c["aliases"])), None)
+
+
+def speaker_key(cast, name):
+    """A key that is equal for two names that mean one speaker: the character's when one has the
+    name, else the name's."""
+    found = by_name(cast, name)
+    return ("name", name_key(name)) if found is None else ("character", found["id"])
+
+
+def names_of(cast, name):
+    """`name` and every other name of the character that has it."""
+    found = by_name(cast, name)
+    return [name] if found is None else [name, found["name"], *found["aliases"]]
 
 
 def voice_at(character, paragraph_id):
@@ -172,9 +189,9 @@ def _write(book_dir, cast):
 
 
 def _require(cast, character_id):
-    found = character(cast, character_id)
+    found = None if cast is None else character(cast, character_id)
     if found is None:
-        raise CastError(f"the cast has no character {character_id!r}")
+        raise Unknown(f"the cast has no character {character_id!r}")
     return found
 
 
@@ -231,7 +248,7 @@ def give_voice(book_dir, character_id, wav, *, ref_text, description, seed, mode
     `cast.json`; returns the voice hash. Holds the book's narration lock; raises `narration.Held` while
     another handle holds it."""
     if start is not None:
-        _paragraph(narration.load_book(book_dir), start)
+        check_paragraph(book_dir, start)
     narrator.check(wav, ref_text)
     with open(wav, "rb") as f:
         wav_sha256 = hashlib.file_digest(f, "sha256").hexdigest()
@@ -239,32 +256,45 @@ def give_voice(book_dir, character_id, wav, *, ref_text, description, seed, mode
     folder = os.path.join(book_dir, VOICES)
     with narration.holding(book_dir), _writing:
         cast = read(book_dir)
-        if cast is None:
-            raise CastError(f"the cast has no character {character_id!r}")
         found = _require(cast, character_id)
         if atomic.copy(wav, os.path.join(folder, f"{voice_hash}.wav")) != wav_sha256:
             raise CastError(f"{wav} changed while it was copied; nothing was given")
         atomic.write_json(os.path.join(folder, f"{voice_hash}.json"),
                           narrator.record(f"{voice_hash}.wav", wav_sha256, ref_text=ref_text,
                                           description=description, seed=seed, model=model))
-        voices = [v for v in found["voices"] if v["from"] != start] + [{"from": start, "voice": voice_hash}]
-        found["voices"] = sorted(voices, key=lambda v: (v["from"] is not None, v["from"] or ""))
+        found["voices"] = with_voice(found["voices"], voice_hash, start)
         _write(book_dir, cast)
     return voice_hash
+
+
+def with_voice(voices, voice_hash, start):
+    """A character's `voices` with `voice_hash` from paragraph `start`, in paragraph order."""
+    result = [v for v in voices if v["from"] != start] + [{"from": start, "voice": voice_hash}]
+    return sorted(result, key=lambda v: (v["from"] is not None, v["from"] or ""))
 
 
 def assign_line(book_dir, quotation_id, character_id, wallclock=time.time):
     """Records that the character, or `NARRATOR`, speaks the quotation. A line assigned to `NARRATOR`
     is read in the narration voice at its paragraph."""
-    if not isinstance(quotation_id, str):
-        raise CastError(f"the book has no quotation {quotation_id!r}")
-    paragraph = _paragraph(narration.load_book(book_dir), quotation_id.rpartition(".")[0])
-    if quotation_id not in {q.id for q in quotes.parse(paragraph).quotations}:
-        raise CastError(f"the book has no quotation {quotation_id!r}")
+    assign_lines(book_dir, [quotation_id], character_id, wallclock)
+
+
+def assign_lines(book_dir, quotation_ids, character_id, wallclock=time.time):
+    """`assign_line` for each of `quotation_ids`; none is recorded unless the book has them all."""
+    b = narration.load_book(book_dir)
+    found = []
+    for quotation_id in quotation_ids:
+        if not isinstance(quotation_id, str):
+            raise Unknown(f"the book has no quotation {quotation_id!r}")
+        paragraph = _paragraph(b, quotation_id.rpartition(".")[0])
+        if quotation_id not in {q.id for q in quotes.parse(paragraph).quotations}:
+            raise Unknown(f"the book has no quotation {quotation_id!r}")
+        found.append((quotation_id, paragraph))
     _check_speaker(book_dir, character_id)
-    narration.JsonLines(assigned_path(book_dir)).append(
-        {"id": quotation_id, "paragraph_sha": paragraph["sha256"], "character": character_id,
-         "at": narration.utc_stamp(wallclock())})
+    log = narration.JsonLines(assigned_path(book_dir))
+    for quotation_id, paragraph in found:
+        log.append({"id": quotation_id, "paragraph_sha": paragraph["sha256"], "character": character_id,
+                    "at": narration.utc_stamp(wallclock())})
 
 
 def mark_narrator(book_dir, paragraph_id, character_id, wallclock=time.time):
@@ -280,9 +310,12 @@ def mark_narrator(book_dir, paragraph_id, character_id, wallclock=time.time):
 def _check_speaker(book_dir, character_id):
     if character_id == NARRATOR:
         return
-    cast = read(book_dir)
-    if cast is None or character(cast, character_id) is None:
-        raise CastError(f"the cast has no character {character_id!r}")
+    _require(read(book_dir), character_id)
+
+
+def check_paragraph(book_dir, paragraph_id):
+    """Raises `Unknown` unless the book has the paragraph."""
+    _paragraph(narration.load_book(book_dir), paragraph_id)
 
 
 def _paragraph(b, paragraph_id):
@@ -292,4 +325,4 @@ def _paragraph(b, paragraph_id):
             for p in c["paragraphs"]:
                 if p["id"] == paragraph_id:
                     return p
-    raise CastError(f"the book has no paragraph {paragraph_id!r}")
+    raise Unknown(f"the book has no paragraph {paragraph_id!r}")

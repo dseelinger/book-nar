@@ -70,8 +70,9 @@ from and defaults to the file's name. A folder that already has a `book.json` is
 `chapters.json` in the d47 spike layout is imported the same way, with `--title` and `--author`.
 
 Import the book's narrator: a reference clip, the exact words spoken in it, and the description,
-seed and model it was designed with. This copies the clip to `books/moby-dick/narrator/narrator.wav`
-and writes `narrator.json` beside it:
+seed and model it was designed with. This narrator is the book's default voice: it reads narration
+and every speaker without a voice. The command copies the clip to
+`books/moby-dick/narrator/narrator.wav` and writes `narrator.json` beside it:
 
 ```powershell
 .\run.ps1 voice import --book books/moby-dick --wav C:\dev\d47\spikes\2806\out\narrator.wav --ref-text '<the words spoken in the clip>' --description '<the voice description>' --seed 7 --model Qwen3-TTS-12Hz-1.7B-VoiceDesign
@@ -201,8 +202,8 @@ each at a pinned revision, into `models/`; and sets `python` (the Python that ra
 About 11 GB is downloaded. Each step is recorded (`runtime/installed.json`,
 `models/<name>/installed.json`) and skipped on the next run; after an upgrade, only a step whose
 requirements or revision changed runs again. **Stop** kills setup and pip or the download with it;
-pip's cache and the partial downloads stay in the folder, so the next run carries on. Setup is refused
-while the queue is started, and the queue cannot start while setup runs. Narration imports from
+pip's cache and the partial downloads stay in the folder, so the next run carries on. This setup is
+refused while the queue is started, and the queue cannot start while it runs. Narration imports from
 `runtime/site-packages`, so the Python that ran setup must have it on its path; the installed Python
 has it through `python313._pth`.
 
@@ -215,12 +216,18 @@ revision into `models/gemma-4-12B-it-qat-q4_0-unquantized`, then sets `speakers_
 is used. The disk refusal counts these steps, about 23 GB more on disk. Each step is recorded and
 skipped on the next run as narration's are, and a changed `requirements-llm.txt` reinstalls only
 `runtime-llm`. Setup without `--llm`, and **Set up narration**, neither install nor ask for them.
+**Find speakers** on the **Speakers** page, below, runs `setup --llm` too. Once narration's own steps
+are installed, it may run while the queue is started, and the queue may start while it runs: it writes
+only `runtime-llm` and the Gemma folder, which narration does not read. While one of narration's steps
+is pending, it is refused and refuses the queue as **Set up narration** does.
 
 **Library**, the first view, has a card for each book in the books folder. Each card has one status
-line and the actions for that status:
+line, the actions for that status and **Speakers**:
 
 | Status | Meaning | Actions |
 |---|---|---|
+| Finding speakers | the book's speakers job is running | **Listen** once a chapter is ready, and **Change voice** or **Choose a voice** |
+| N lines to review, under the status | speakers are on and N quotations have no speaker | it opens **Speakers** |
 | Needs a voice | the book has no narrator | **Choose a voice** opens **Voice** on it |
 | Narrating · 3 of 135 ready | its job is running; 3 chapters can be played | **Listen** |
 | Up next, or In line, 3rd | it waits in the queue | **Listen** once a chapter is ready, and **Change voice** |
@@ -284,8 +291,9 @@ start it picks the largest batch that fits in the card's free memory.
 
 **Voice**, opened by **Choose a voice** on the card of a book without a narrator, by **Change voice**
 on the card of a book with one, or after **Add a book**, designs the book's narrator with the
-Qwen3-TTS 1.7B VoiceDesign model. Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and
-witty, Gentle, Bright) and the narrator, pitch, pace and accent you want. The buttons write a
+Qwen3-TTS 1.7B VoiceDesign model. Opened from **Speakers**, it gives a voice to a character instead.
+Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and witty, Gentle, Bright) and the
+narrator, pitch, pace and accent you want. The buttons write a
 description of the voice, which you can edit; a button pressed after an edit writes it again. Each
 sample reads a sentence of 10 to 20 words taken from the book, outside its front matter, and **Pick
 another line** moves to the next one. A book with no such sentence asks you to type one. The samples
@@ -310,6 +318,38 @@ you already have**, **Moby-Dick's narrator** copies that book's narrator to this
 then reads **Narrate with the current voice** unless a sample is kept. When sentences are already
 narrated with the current voice, the page says how many would be generated again and asks for
 confirmation before switching. The narrator cannot be changed while the book is being narrated.
+
+**Speakers**, opened from a book's card, is where its characters are cast. **Find speakers** turns
+speakers on and queues a speakers job ahead of the book's narration job; **Run the queue** starts it
+when the queue is paused. While `setup --llm` is pending, the page first says what that downloads, and
+after a confirmation runs it and queues the job when it finishes. A speakers job whose model is not
+installed fails with that reason. **Turn off speakers** says how many sentences would then be generated
+again whole, and turns them off after a confirmation.
+
+- **Cast** lists every character, and every name Gemma proposed that no character has, each with its
+  number of lines, most first. A name can be made a character, or added to a character as another
+  name. Every name of one character means that character, for the lines proposed under it and the
+  narrator of a stretch alike. A name holds for every chapter, and the page cannot remove it. For a
+  label such as "the narrator", which can mean different people in different chapters, assign lines
+  instead: a quotation that runs over several paragraphs follows what its first line is assigned.
+- **Choose a voice** on a character opens **Voice** for it. Make samples and **Keep** one, or take
+  another book's narrator or character voice. A character that has a voice can take a second one from
+  a chosen paragraph on. The page says how many parts would be generated again before the voice
+  changes, and a voice cannot change while the book is being narrated.
+- **Narrators** shows who tells each stretch of a chapter. Open a chapter, choose a paragraph and a
+  narrator, and **Mark from here**.
+- **Review** lists the quotations with no speaker in book order, each with its paragraph and the one
+  before. Assign one to a character or to the narrator, or all of a chapter's at once, such as the
+  creature's story in chapters 16 to 19 of Frankenstein.
+
+A change generates again only the parts whose voice changes. The page says how many, and **Narrate**
+queues the book and starts the queue. Names can be added and lines assigned while the book is being
+narrated. A line can also be assigned from a console, by a character's name or any other name of
+theirs, or `narrator`; casting is on the page only, where the voices can be heard:
+
+```powershell
+.\run.ps1 speakers assign --book books/moby-dick c036.p004.q1 Ahab
+```
 
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
 `127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and

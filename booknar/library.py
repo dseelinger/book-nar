@@ -10,7 +10,7 @@ import os
 import shutil
 import tempfile
 
-from booknar import book, cast, design, listen, manifest, narration, narrator
+from booknar import book, cast, casting, design, listen, manifest, narration, narrator
 
 TRASH = ".booknar-delete-"
 
@@ -46,13 +46,17 @@ class Library:
 
         Books in the queue come first, in queue order, then the others by title. A book's `queue` is
         the 1-based position and the ID of its first job, or None; `active` is true while one of its
-        narration jobs runs.
+        narration or speakers jobs runs, and `finding` while it is a speakers job. `review` is how
+        many quotations have no speaker, 0 with speakers off.
         """
-        queued, active = {}, set()
+        queued, active, finding = {}, set(), set()
         for position, job in enumerate(queue["jobs"], 1):
             queued.setdefault(job["book"], {"position": position, "job": job["id"]})
-            if job["id"] == queue["active"] and job.get("kind", "narrate") == "narrate":
+            kind = job.get("kind", "narrate")
+            if job["id"] == queue["active"] and kind in ("narrate", "speakers"):
                 active.add(job["book"])
+                if kind == "speakers":
+                    finding.add(job["book"])
         try:
             names = os.listdir(self.root)
         except FileNotFoundError:
@@ -61,7 +65,7 @@ class Library:
         for name in names:
             facts = self._facts(name)
             if facts is not None:
-                books.append(dict(facts, queue=queued.get(name), active=name in active))
+                books.append(dict(facts, queue=queued.get(name), active=name in active, finding=name in finding))
         books.sort(key=lambda b: (0, b["queue"]["position"]) if b["queue"]
                    else (1, b["title"].casefold(), b["book"]))
         return {"running": queue["running"], "active": queue["active"], "books": books}
@@ -94,17 +98,20 @@ class Library:
             facts = {"book": name, "title": str(b["title"]), "author": str(b["author"]), "has_narrator": False,
                      "chapters": {"total": len(chapters), "complete": 0, "duration_s": 0},
                      "sentences": {"total": sum(len(p["sentences"]) for c in chapters for p in c["paragraphs"]),
-                                   "done": 0}}
+                                   "done": 0}, "review": 0}
             done = [os.path.join(folder, narration.WORK, c["id"], narration.DONE) for c in chapters]
         except (narration.NarrationError, OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
         whole = True  # False after a failure that another read may not repeat
         try:
             if cast.is_on(cast.read(folder)):
-                done += [cast.speakers_path(folder, c["id"]) for c in chapters] + [cast.assigned_path(folder)]
+                done += [cast.speakers_path(folder, c["id"]) for c in b["chapters"]] + [cast.assigned_path(folder)]
+                found = casting.resolver(folder)
+                facts["review"] = sum(len(casting.unattributed(found, c)) for c in b["chapters"]
+                                      if cast.read_speakers(folder, c) is not None)
         except OSError:
             whole = False
-        except cast.CastError:
+        except (ValueError, KeyError, TypeError):
             pass
         paths += done
         stamps += [_stamp(p) for p in done]

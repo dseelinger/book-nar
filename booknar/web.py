@@ -33,6 +33,18 @@ to their number, and is refused while the book is being narrated.
 
 `POST /api/narrate` queues a book unless a narration job for it is queued, and starts the queue.
 
+`GET /api/speakers/<book>` is the Speakers page's data (see `casting.view`), `/review` its
+unattributed lines and `/chapters/<chapter id>` a chapter's paragraphs. `POST /api/speakers/<book>/`
+`find` turns speakers on and queues a speakers job, running `setup --llm` first when `confirm` is
+true and it is pending; `off` turns speakers off; `character` and `name` add a character and another
+name for one; `voice` gives a character a voice; `assign` says who speaks a line, or every
+unattributed line of a chapter; `narrator` marks the narrator from a paragraph. `off` and `voice`
+only count what they would generate again when `preview` is true, and otherwise need `confirm` set to
+that number. Both are refused while the book is being narrated. The others answer with `again`, the
+number of parts to be generated again.
+`GET /api/voice/<book>?character=<id>` is the Voice page's data for a character, and
+`/api/voice/<book>/voices/<voice hash>.wav` a character voice's clip.
+
 `POST /api/books-folder` writes the `books` setting for the next start; the running server keeps its
 folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 
@@ -40,9 +52,10 @@ folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 `/api/status` has `quitting` true in between.
 
 `POST /api/setup` runs `booknar setup` on the folder holding the settings file (see `runtime`), and
-`POST /api/setup/stop` kills it. It is refused while the queue is started or a job runs, and the queue
-cannot be started while it runs. `/api/status` gives its state as `setup`; `needed` there is false
-while the settings name both models in folders setup did not install.
+`POST /api/setup/stop` kills it, or the `setup --llm` run. It is refused while the queue is started or
+a job runs, and the queue cannot be started while it runs. `setup --llm` follows the same rule only
+while one of narration's steps is pending. `/api/status` gives the first one's state as `setup`;
+`needed` there is false while the settings name both models in folders setup did not install.
 """
 
 import http.server
@@ -57,7 +70,8 @@ import threading
 import time
 import urllib.parse
 
-from booknar import design, gutenberg, jobs, library, listen, narration, narrator, runner, runtime, upload
+from booknar import (cast, casting, design, gutenberg, jobs, library, listen, narration, narrator, runner, runtime,
+                     upload)
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -68,13 +82,17 @@ LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
 BOOK = re.compile(r"^/api/books/([A-Za-z0-9][A-Za-z0-9._-]*)$")
 LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus))?$")
-VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines))?$")
+VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)"
+                   r"(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines)|/voices/([0-9a-f]{64})\.wav)?$")
+SPEAKERS = re.compile(r"^/api/speakers/([A-Za-z0-9][A-Za-z0-9._-]*)"
+                      r"(?:/(review)|/chapters/(c\d+)|/(find|off|character|name|voice|assign|narrator))?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
 REDO_BATCH = 1
 LOCK = "serving.lock"
 QUIT_REPLY_S = 0.5  # for the reply to `/api/quit` to be sent before the process ends
+FIND_RETRY_S = 5  # between tries to turn on the speakers of a book that is being narrated
 
 
 def is_loopback(host):
@@ -158,12 +176,15 @@ class Api:
     `(status, content type, bytes, extra headers)`."""
 
     def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None,
-                 fetch=gutenberg.fetch):
+                 llm_setup=None, fetch=gutenberg.fetch):
         """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
         calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
-        request. `fetch` is how `gutenberg` reads a URL."""
+        request. `llm_setup` is the `SetupJob` of `setup --llm`; without one, finding speakers never
+        runs it. `fetch` is how `gutenberg` reads a URL."""
         self.config = config
         self.setup = setup
+        self.llm_setup = llm_setup
+        self._awaiting = set()  # the books whose speakers are to be found when `llm_setup` finishes
         self.stop_server = stop_server
         self._quit = None  # the thread that waits to stop the server
         self.runner = run
@@ -191,9 +212,9 @@ class Api:
         if method == "GET":
             try:
                 return self.get(path, headers, urllib.parse.parse_qs(target.partition("?")[2]))
-            except listen.ListenError as e:
+            except (listen.ListenError, cast.Unknown) as e:
                 return text(404, str(e))
-            except (narration.NarrationError, OSError) as e:
+            except (cast.CastError, narration.NarrationError, OSError) as e:
                 return text(400, str(e))
         origin = headers.get("Origin")
         if origin is not None and \
@@ -215,13 +236,13 @@ class Api:
             return text(400, "the body must be a JSON object")
         try:
             return self.change(method, path, data)
-        except jobs.NotFound as e:
+        except (jobs.NotFound, cast.Unknown) as e:
             return text(404, str(e))
-        except (runner.Busy, runtime.SetupError) as e:
+        except (runner.Busy, runtime.SetupError, narration.Held) as e:
             return text(409, str(e))
         except jobs.QueueError as e:
             return text(400, str(e))
-        except (design.DesignError, narration.NarrationError, narrator.NarratorError, SettingsError,
+        except (cast.CastError, design.DesignError, narration.NarrationError, narrator.NarratorError, SettingsError,
                 OSError) as e:
             return text(400, str(e))
 
@@ -272,7 +293,10 @@ class Api:
     def get(self, path, headers, query=None):
         m = VOICE.match(path)
         if m:
-            return self.voice(m, headers)
+            return self.voice(m, headers, query or {})
+        m = SPEAKERS.match(path)
+        if m and not m.group(4):
+            return self.speakers(m)
         m = LISTEN.match(path)
         if m:
             folder = self.book_folder(m.group(1))
@@ -373,7 +397,7 @@ class Api:
         return js(202, self.status())
 
     def refuse_during_setup(self):
-        if self.setup is not None and self.setup.running:
+        if any(s is not None and s.running and s.writes_narration for s in (self.setup, self.llm_setup)):
             raise runner.Busy("narration is being set up; wait for it to finish or stop it")
 
     def start_setup(self):
@@ -381,6 +405,8 @@ class Api:
         with self._narrators:
             if self.runner.queue_view()["active"] is not None or self.queue.running:
                 raise runner.Busy("the queue is started; pause it before setting up narration")
+            if self.llm_setup is not None and self.llm_setup.running:
+                raise runner.Busy("speaker attribution is being set up; wait for it to finish or stop it")
             self.setup.start()
         return js(202, self.status())
 
@@ -391,7 +417,12 @@ class Api:
             return self.start_setup()
         if method == "POST" and path == "/api/setup/stop" and self.setup is not None:
             self.setup.stop()
+            if self.llm_setup is not None:
+                self.llm_setup.stop()
             return js(200, self.status())
+        m = SPEAKERS.match(path)
+        if m and m.group(4) and method == "POST":
+            return self.speakers_change(m.group(1), m.group(4), data)
         if method == "POST" and path in ("/api/start", "/api/narrate", "/api/voice/design"):
             self.refuse_during_setup()
         if method == "POST" and path == "/api/gutenberg/add":
@@ -471,12 +502,186 @@ class Api:
         library.empty(trash)
         return js(200, self.library.view(self.runner.queue_view()))
 
-    def voice(self, m, headers):
-        """The Voice page's data for a book, its sample lines, or one of its clips."""
+    def speakers(self, m):
+        """The Speakers page's data for a book, its unattributed lines, or a chapter's paragraphs."""
         name = m.group(1)
         folder = self.book_folder(name)
         if folder is None:
             return text(404, f"no book {name}")
+        if m.group(2):
+            return js(200, casting.review(folder))
+        if m.group(3):
+            return js(200, {"paragraphs": casting.paragraphs(folder, m.group(3))})
+        view = self.runner.queue_view()
+        queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.SPEAKERS and j["book"] == name]
+        setup = None
+        if self.llm_setup is not None:
+            setup = dict(self.llm_setup.status(), running=self.llm_setup.running,
+                         narration=self.llm_setup.narration_pending())
+            if not setup["running"] and setup["state"] in ("failed", "stopped"):
+                self._awaiting.clear()
+        return js(200, dict(casting.view(folder), book=name, title=narration.load_book(folder)["title"],
+                            jobs=queued, active=view["active"], queue_running=view["running"], setup=setup,
+                            awaiting=name in self._awaiting))
+
+    def speakers_change(self, name, action, data):
+        if action == "find":
+            return self.find_speakers(name, data.get("confirm"))
+        with self._narrators:
+            if action == "off":
+                return self.turn_off(name, data)
+            if action == "voice":
+                return self.give_voice(name, data)
+            return self.recast(name, action, data)
+
+    def recast(self, name, action, data):
+        """Adds a character or a name, assigns lines or marks a narrator, none of which holds the
+        narration lock. Answers with `again`, the number of parts to be generated again."""
+        folder = self.book_folder(name)
+        if folder is None:
+            raise jobs.NotFound(f"no book {name}")
+        before = casting.resolver(folder)
+        before.assigned()
+        chapters = None  # the chapters the change can touch; None for all of them
+        reply = {}
+        if action == "character":
+            reply["character"] = cast.add_character(folder, data.get("name"))
+        elif action == "name":
+            cast.add_name(folder, data.get("character"), data.get("name"))
+        elif action == "assign":
+            if data.get("chapter") is None:
+                lines = [data.get("quotation")]
+            else:
+                lines = casting.unattributed(before, casting.chapter(folder, data["chapter"]))
+            cast.assign_lines(folder, lines, data.get("character"))
+            chapters = {line.split(".")[0] for line in lines}
+            reply["assigned"] = len(lines)
+        else:
+            cast.mark_narrator(folder, data.get("paragraph"), data.get("character"))
+            chapters = {data["paragraph"].split(".")[0]}
+        again = casting.generated_again(folder, before, casting.resolver(folder), chapters)[0]
+        return js(200, dict(reply, again=again))
+
+    def find_speakers(self, name, confirm):
+        """Turns the book's speakers on and queues a speakers job. While `setup --llm` is pending it
+        first runs that, once `confirm` is true, and does both when it finishes."""
+        with self._narrators:
+            if self.book_folder(name) is None:
+                raise jobs.NotFound(f"no book {name}")
+            llm = self.llm_setup
+            if llm is None or not (llm.running or llm.status()["needed"]):
+                return js(201, {"setup": False, "job": self.queue_speakers(name)})
+            if not llm.running:
+                if confirm is not True:
+                    raise runner.Busy("speaker attribution is not set up; confirm to download it")
+                if self.setup is not None and self.setup.running:
+                    raise runner.Busy("narration is being set up; wait for it to finish or stop it")
+                if llm.narration_pending() and (self.queue.running or self.runner.queue_view()["active"] is not None):
+                    raise runner.Busy("the queue is started; pause it before this setup, which also sets up "
+                                      "narration")
+                self._awaiting = {name}
+                llm.start(then=self.find_after_setup)
+            else:
+                self._awaiting.add(name)
+        return js(202, {"setup": True, "job": None})
+
+    def queue_speakers(self, name):
+        """Turns the book's speakers on and queues a speakers job for it, returning the job, or None
+        when no chapter waits for one."""
+        folder = self.book_folder(name)
+        if not cast.is_on(cast.read(folder)):
+            cast.set_speakers(folder, True)
+        if all(cast.read_speakers(folder, c) is not None for c in narration.select(narration.load_book(folder))):
+            return None
+        return self.queue.add_speakers(name)
+
+    def find_after_setup(self):
+        """Does what `find_speakers` was asked to while `setup --llm` ran, waiting for any book that is
+        being narrated."""
+        while True:
+            with self._narrators:
+                for name in sorted(self._awaiting):
+                    try:
+                        if self.book_folder(name) is not None:
+                            self.queue_speakers(name)
+                    except narration.Held:
+                        continue
+                    except (ValueError, OSError) as e:
+                        sys.stderr.write(f"booknar serve: {name}: speakers were not queued: {e}\n")
+                    self._awaiting.discard(name)
+                if not self._awaiting:
+                    return
+            time.sleep(FIND_RETRY_S)
+
+    def turn_off(self, name, data):
+        """Turns the book's speakers off. When that would generate sentences again, `confirm` must be
+        their number."""
+        folder = self.idle_folder(name)
+        count = casting.again_without_speakers(folder)
+        if data.get("preview") is not True:
+            if count and data.get("confirm") != count:
+                raise runner.Busy(f"{count:,} sentences would be generated again whole; confirm to turn speakers off")
+            cast.set_speakers(folder, False)
+            self._awaiting.discard(name)
+        return js(200, {"regenerate": count})
+
+    def give_voice(self, name, data):
+        """Gives `character` a voice from paragraph `from`: candidate `seed` of the book, or `voice` of
+        the book `book`. When that would generate parts again, `confirm` must be their number."""
+        folder = self.idle_folder(name)
+        character, start = data.get("character"), data.get("from") or None
+        if start is not None:
+            cast.check_paragraph(folder, start)
+        if data.get("book") is None:
+            seed = data.get("seed")
+            if isinstance(seed, bool) or not isinstance(seed, int):
+                raise jobs.QueueError("seed must be a whole number")
+            record = design.read(folder, seed)
+            if record is None:
+                raise jobs.NotFound(f"no candidate {seed}")
+            wav = design.wav_path(folder, seed)
+        else:
+            other = self.book_folder(data["book"])
+            if other is None:
+                raise jobs.NotFound(f"no book {data['book']}")
+            wav, record = casting.voice_clip(other, data.get("voice"))
+        voice_hash = narrator.narrator_hash(record["wav_sha256"], record["ref_text"])
+        count = casting.again_with_voice(folder, character, voice_hash, start)
+        if data.get("preview") is not True:
+            if count and data.get("confirm") != count:
+                raise runner.Busy(f"{count:,} narrated parts would be generated again; confirm to change the voice")
+            cast.give_voice(folder, character, wav, ref_text=record["ref_text"],
+                            description=record.get("description"), seed=record.get("seed"),
+                            model=record.get("model"), start=start)
+        return js(200, {"voice": voice_hash, "regenerate": count})
+
+    def offered_voices(self, name, books, current):
+        """`{"book", "title", "voice", "character", "current"}` for each voice of each other book, by
+        title; `current` holds the hashes the character has."""
+        found = []
+        for b in sorted(books, key=lambda b: (b["title"].casefold(), b["book"])):
+            if b["book"] == name:
+                continue
+            try:
+                offered = casting.offered_voices(os.path.join(self.queue.root, b["book"]))
+            except (OSError, ValueError, KeyError):
+                continue
+            found += [{"book": b["book"], "title": b["title"], "voice": voice, "character": character,
+                       "current": voice_hash in current} for voice, character, voice_hash in offered]
+        return found
+
+    def voice(self, m, headers, query):
+        """The Voice page's data for a book or one of its characters, its sample lines, or one of its
+        clips."""
+        name = m.group(1)
+        folder = self.book_folder(name)
+        if folder is None:
+            return text(404, f"no book {name}")
+        if m.group(5):
+            file = os.path.join(folder, cast.VOICES, f"{m.group(5)}.wav")
+            if not os.path.isfile(file):
+                return text(404, "not found")
+            return ranged(file, WAV, headers.get("Range"))
         if m.group(2):
             record = design.current_narrator(folder)
             file = os.path.join(folder, narrator.FOLDER, narrator.WAV)
@@ -494,6 +699,11 @@ class Api:
         queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.DESIGN and j["book"] == name]
         books = self.library.view(view)["books"]
         title = next((b["title"] for b in books if b["book"] == name), name)
+        if query.get("character"):
+            data = casting.voice_view(folder, query["character"][0])
+            current = {v["voice"] for v in data["character"]["voices"]}
+            return js(200, dict(data, book=name, title=title, jobs=queued, active=view["active"],
+                                reuse=self.offered_voices(name, books, current)))
         data = design.view(folder)
         return js(200, dict(data, book=name, title=title, jobs=queued, active=view["active"],
                             reuse=self.reusable(folder, name, books, data["again"])))
@@ -702,7 +912,11 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             setup = runtime.SetupJob(data, [sys.executable, "-B", "-m", "booknar", "--settings", config.path,
                                             "setup", "--data", data], log=runner.Log(sys.stdout),
                                      on_done=config.reload, config=config)
-            api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup)
+            llm_setup = runtime.SetupJob(data, [*setup.command, "--llm"], log=runner.Log(sys.stdout),
+                                         llm_requirements=runtime.REQUIREMENTS_LLM, on_done=config.reload,
+                                         config=config)
+            api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup,
+                      llm_setup=llm_setup)
             server.RequestHandlerClass = handler(api)
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
             if not loopback:
@@ -716,6 +930,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
                 pass
             finally:
                 setup.stop()
+                llm_setup.stop()
                 run.close(timeout=30)
         finally:
             server.server_close()

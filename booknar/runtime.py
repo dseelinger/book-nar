@@ -156,10 +156,10 @@ def same_folder(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
-def models_set_elsewhere(data, config):
-    """Whether `config` names every model as an existing folder other than the one setup installs it
-    into. Settings that cannot be read name none."""
-    for model in MODELS:
+def models_set_elsewhere(data, config, models=MODELS):
+    """Whether `config` names every one of `models` as an existing folder other than the one setup
+    installs it into. Settings that cannot be read name none."""
+    for model in models:
         try:
             folder = config.get(model.key)
         except settings.SettingsError:
@@ -387,14 +387,19 @@ class SetupJob:
 
     `spawn(command)` returns a started `subprocess.Popen` with text output; `kill(process)` ends it and
     its children. `on_done()` is called after a run that exits 0. With `config`, the server's
-    `settings.Settings`, setup is not needed while it names both models elsewhere."""
+    `settings.Settings`, setup is not needed while it names every model elsewhere.
 
-    def __init__(self, data, command, *, log, requirements=REQUIREMENTS, spawn=None, kill=kill_tree,
-                 on_done=None, config=None):
+    With `llm_requirements`, `command` is `setup --llm` and the status is about the language model's
+    steps. `writes_narration` is True while a run also installs narration's."""
+
+    def __init__(self, data, command, *, log, requirements=REQUIREMENTS, llm_requirements=None, spawn=None,
+                 kill=kill_tree, on_done=None, config=None):
         self.data = data
         self.command = command
         self.log = log
         self.requirements = requirements
+        self.llm_requirements = llm_requirements
+        self.writes_narration = False
         self.config = config
         self._spawn = spawn or (lambda c: subprocess.Popen(
             c, cwd=settings.REPO, env=child_env(PYTHONPATH=settings.REPO), stdin=subprocess.DEVNULL,
@@ -411,14 +416,21 @@ class SetupJob:
         with self._lock:
             return self._process is not None
 
-    def start(self):
-        """Starts a run. Raises `SetupError` while one runs."""
+    def narration_pending(self):
+        """Whether a run would install one of narration's steps. Reads only the records."""
+        return bool(pending(self.data, self.requirements))
+
+    def start(self, then=None):
+        """Starts a run. `then()` is called after `on_done` when it exits 0. Raises `SetupError`
+        while one runs."""
         with self._lock:
             if self._process is not None:
                 raise SetupError("setup is already running")
+            self.writes_narration = self.llm_requirements is None or self.narration_pending()
             self._process = self._spawn(self.command)
             self._state = "running"
-            self._thread = threading.Thread(target=self._watch, args=(self._process,), name="setup", daemon=True)
+            self._thread = threading.Thread(target=self._watch, args=(self._process, then), name="setup",
+                                            daemon=True)
             self._thread.start()
 
     def stop(self):
@@ -433,7 +445,7 @@ class SetupJob:
         if self._thread:
             self._thread.join(timeout)
 
-    def _watch(self, process):
+    def _watch(self, process, then):
         for line in process.stdout:
             self.log.write(line if line.endswith("\n") else line + "\n")
         code = process.wait()
@@ -442,16 +454,24 @@ class SetupJob:
             stopping = self._state == "stopping"
             self._state = "done" if code == 0 else "stopped" if stopping else "failed"
             self._process = None
-        if code == 0 and self._on_done:
-            self._on_done()
+        if code == 0:
+            for call in (self._on_done, then):
+                if call:
+                    call()
 
     def status(self):
+        """`needed` is whether a step is to run: one of narration's, or with `llm_requirements` one of
+        the language model's."""
         with self._lock:
             state = self._state
         try:
-            steps = pending(self.data, self.requirements)
+            steps = pending(self.data, self.requirements, self.llm_requirements)
         except OSError:
             steps = []
-        needed = bool(steps) and not (self.config is not None and models_set_elsewhere(self.data, self.config))
+        models = MODELS if self.llm_requirements is None else LLM_MODELS
+        wanted = [s for s in steps
+                  if self.llm_requirements is None or s == RUNTIME_LLM or s in {m.name for m in LLM_MODELS}]
+        needed = bool(wanted) and not (self.config is not None
+                                       and models_set_elsewhere(self.data, self.config, models))
         return {"needed": needed, "pending": steps, "state": state, "folder": self.data,
                 "log": self.log.tail()}

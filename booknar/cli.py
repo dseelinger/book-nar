@@ -10,7 +10,7 @@ import argparse
 import os
 import sys
 
-from booknar import book, encode, engine, importer, jobs, manifest, narration, narrator, settings
+from booknar import book, cast, encode, engine, importer, jobs, manifest, narration, narrator, settings
 from booknar.guard import EliteRunning
 
 
@@ -54,16 +54,23 @@ def parser():
 
     spk = commands.add_parser("speakers", help="find who speaks each quotation of a book with speakers on, "
                                                "with Gemma 4")
-    spk.add_argument("--book", required=True, help="the book's folder, holding book.json and cast.json")
+    spk.add_argument("--book", help="the book's folder, holding book.json and cast.json (required)")
     spk.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; "
                                         "default: every chapter but front matter")
     spk.add_argument("--again", action="store_true",
                      help="also run chapters attributed with an older prompt or model")
     spk.add_argument("--on-elite", choices=("wait", "stop"), default="wait",
                      help="while a guarded program runs: wait for it to exit and carry on (default), or stop")
-    spk.set_defaults(run=run_speakers)
+    spk.set_defaults(run=run_speakers, parser=spk)
+    spk_commands = spk.add_subparsers(dest="speakers_command", metavar="assign")
+    asn = spk_commands.add_parser("assign", help="say who speaks one quotation")
+    # SUPPRESS keeps a `--book` given before `assign`.
+    asn.add_argument("--book", default=argparse.SUPPRESS, help="the book's folder (required)")
+    asn.add_argument("quotation", help="the quotation's ID, such as c004.p099.q1")
+    asn.add_argument("speaker", help="a character's name, or narrator")
+    asn.set_defaults(run=run_speakers_assign, parser=asn)
 
-    enc = commands.add_parser("encode", help="encode finished chapters to <book>/audio/ and write the manifest")
+    enc =commands.add_parser("encode", help="encode finished chapters to <book>/audio/ and write the manifest")
     enc.add_argument("--book", required=True, help="the book's folder, holding book.json and work/")
     enc.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; default: every chapter")
     enc.add_argument("--force", action="store_true", help="encode finished chapters whose file is current too")
@@ -147,9 +154,30 @@ def run_narrate(args):
                                 finish=finish, held=lambda: narration.holder(args.book))
 
 
+def run_speakers_assign(args):
+    if not args.book:
+        args.parser.error("the following arguments are required: --book")
+    stored = cast.read(args.book)
+    characters = stored["characters"] if stored else []
+    key = cast.name_key(args.speaker)
+    if key == cast.NARRATOR:
+        character_id, name = cast.NARRATOR, "the book's narrator"
+    else:
+        found = cast.by_name(stored, args.speaker) or next(
+            (c for c in characters if cast.name_key(c["name"]) == key), None)
+        if found is None:
+            names = ", ".join(c["name"] for c in characters) or "none yet"
+            raise cast.Unknown(f"the cast has no character named {args.speaker!r} (characters: {names})")
+        character_id, name = found["id"], found["name"]
+    cast.assign_line(args.book, args.quotation, character_id)
+    print(f"{args.quotation}: assigned to {name}")
+
+
 def run_speakers(args):
     from booknar import gpu, guard, runtime, speakers, supervisor
 
+    if not args.book:
+        args.parser.error("the following arguments are required: --book")
     if args.chapters:
         narration.parse_chapters(args.chapters)
     config = settings.Settings(args.settings)
@@ -297,8 +325,8 @@ def main(argv=None):
     except EliteRunning as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 3
-    except (book.BookError, narrator.NarratorError, narration.NarrationError, encode.EncodeError, jobs.QueueError,
-            settings.SettingsError, OSError) as e:
+    except (book.BookError, cast.CastError, narrator.NarratorError, narration.NarrationError, encode.EncodeError,
+            jobs.QueueError, settings.SettingsError, OSError) as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 1
     return code or 0

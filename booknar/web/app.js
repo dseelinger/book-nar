@@ -2,7 +2,7 @@
 
 const POLL_MS = 2000;
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["library", "listen", "voice", "add-view"];
+const VIEWS = ["library", "listen", "voice", "speakers", "add-view"];
 let books = [];
 
 function el(tag, text, cls) {
@@ -282,7 +282,12 @@ function bookCard(b, queued, q) {
   let status;
   let kind = "";
   const actions = [];
-  if (!b.has_narrator) {
+  if (b.finding) {
+    status = "Finding speakers";
+    kind = "warn";
+    if (b.chapters.complete) actions.push(listenButton());
+    actions.push(voiceButton(b.has_narrator ? "Change voice" : "Choose a voice"));
+  } else if (!b.has_narrator) {
     status = "Needs a voice";
     kind = "voice";
     actions.push(voiceButton("Choose a voice"));
@@ -311,12 +316,18 @@ function bookCard(b, queued, q) {
     }
     actions.push(voiceButton("Change voice"));
   }
+  actions.push(button("Speakers", () => showView("speakers", b.book), "link-button"));
   if (!b.active) actions.push(button("Delete", () => deleteBook(b), "link-button danger"));
   const art = cover(b.title, b.author, el("div"));
   art.setAttribute("aria-hidden", "true");
   const row = el("div", null, "book-actions");
   row.append(...actions);
-  card.append(art, el("h3", b.title), el("p", b.author, "muted"), el("p", status, `status ${kind}`), row);
+  card.append(art, el("h3", b.title), el("p", b.author, "muted"), el("p", status, `status ${kind}`));
+  if (b.review) {
+    card.append(button(`${counted(b.review, "line")} to review`, () => showView("speakers", b.book),
+      "link-button review-count"));
+  }
+  card.append(row);
 
   if (b.queue) {
     // A book moves by putting the later book's first job where the earlier book's first job is.
@@ -353,6 +364,7 @@ function forgetBook(book) {
   forgetChapters(book);
   if (savedPosition().book === book) localStorage.removeItem(POSITION);
   if (voice.book === book) voice.book = null;
+  if (speakers.book === book) speakers.book = null;
   if (listen.book !== book) return;
   Object.assign(listen, {
     book: null, contents: null, chapter: null, sentences: [], current: -1, resume: null, heard: false,
@@ -470,20 +482,24 @@ function showContents() {
   }));
 }
 
-function showView(name, book) {
+// `character` is the ID of the character the Voice page is for; without one it is for the narrator.
+function showView(name, book, character) {
   for (const tab of document.querySelectorAll(".tab")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.view === name));
   }
   for (const view of document.querySelectorAll(".view")) view.hidden = view.id !== name;
   showListenHead();
-  history.replaceState(null, "", name === "library" ? location.pathname
-    : name === "voice" && book ? `#voice/${book}` : `#${name}`);
-  if (name !== "voice") stopSample();
+  const parts = [name];
+  if (book && (name === "voice" || name === "speakers")) parts.push(book);
+  if (name === "voice" && character) parts.push(character);
+  history.replaceState(null, "", name === "library" ? location.pathname : `#${parts.join("/")}`);
+  stopSample();
   window.scrollTo(0, 0);
   if (name === "library") refresh();
   if (name === "add-view") loadBooks();
   if (name === "listen") enterListen(book);
-  if (name === "voice") loadVoice(book);
+  if (name === "voice") loadVoice(book, character || null);
+  if (name === "speakers") loadSpeakers(book);
 }
 
 function openListen(book) {
@@ -528,8 +544,9 @@ document.addEventListener("DOMContentLoaded", () => {
   setupUpload();
   setupListen();
   setupVoice();
-  const [view, book] = location.hash.slice(1).split("/");
-  showView(VIEWS.includes(view) ? view : "library", book);
+  setupSpeakers();
+  const [view, book, character] = location.hash.slice(1).split("/");
+  showView(VIEWS.includes(view) ? view : "library", book, character);
   setInterval(refresh, POLL_MS);
 });
 
@@ -1132,11 +1149,12 @@ const TRAITS = {
 };
 const PLAY_PATH = "M8 5v14l11-7z";
 const PAUSE_PATH = "M7 5h4v14H7zM13 5h4v14h-4z";
+// character: the character ID the page chooses a voice for, or null for the narrator.
 // kept: the seed the user chose to keep, or null. items: seed to that sample's row, updated in place.
 // confirm: the change of voice waiting for the user's Switch.
 const voice = {
-  book: null, view: null, picks: null, lines: null, line: 0, kept: null, items: new Map(), confirm: null,
-  reuseDrawn: null, busy: false,
+  book: null, character: null, view: null, picks: null, lines: null, line: 0, kept: null, items: new Map(),
+  confirm: null, reuseDrawn: null, voicesDrawn: null, busy: false,
 };
 const sample = { player: new Audio(), url: null };
 
@@ -1175,19 +1193,27 @@ function pickButton(key, index, label) {
   return b;
 }
 
-function loadVoice(book) {
+function loadVoice(book, character) {
   if (!book) {
     showView("library");
     return;
   }
-  if (voice.book !== book) {
+  if (voice.book !== book || voice.character !== character) {
     Object.assign(voice, {
-      book, view: null, picks: { mood: 0, who: 0, pitch: 0, pace: 0, accent: 0 }, lines: null, line: 0,
-      kept: null, confirm: null, reuseDrawn: null,
+      book, character, view: null, picks: { mood: 0, who: 0, pitch: 0, pace: 0, accent: 0 }, lines: null,
+      line: 0, kept: null, confirm: null, reuseDrawn: null, voicesDrawn: null,
     });
     voice.items = new Map();
     $("candidates").replaceChildren();
     $("voice-title").textContent = "";
+    $("voice-ask").textContent = character ? "Who should speak for" : "Who should read";
+    $("voice-ask-end").textContent = "?";
+    $("character-voices").hidden = true;
+    $("voice-from").hidden = true;
+    $("voice-from-paragraph-label").hidden = true;
+    $("voice-from-chapter").replaceChildren();
+    $("voice-back").hidden = !character;
+    $("voice-after").hidden = !!character;
     $("design-line").value = "";
     $("design-description").value = describeVoice(voice.picks);
     $("voice-body").hidden = true;
@@ -1200,32 +1226,105 @@ function loadVoice(book) {
 
 async function refreshVoice(force) {
   const book = voice.book;
+  const character = voice.character;
   if (!book || ($("voice").hidden && !force)) return;
+  const stale = () => book !== voice.book || character !== voice.character;
   let view;
   let queue;
   let lines;
   try {
     [view, queue, lines] = await Promise.all([
-      api("GET", voicePath(book)),
+      api("GET", character ? `${voicePath(book)}?character=${encodeURIComponent(character)}` : voicePath(book)),
       api("GET", "/api/queue"),
       voice.lines || api("GET", `${voicePath(book)}/lines`).then((r) => r.lines),
     ]);
   } catch (e) {
-    if (book === voice.book) voiceMessage(e.message);
+    if (!stale()) voiceMessage(e.message);
     return;
   }
-  if (book !== voice.book) return;
+  if (stale()) return;
   voiceMessage("");
   const first = !voice.lines;
   voice.view = view;
   voice.lines = lines;
   $("voice-body").hidden = false;
-  $("voice-title").textContent = view.title;
+  $("voice-title").textContent = character ? view.character.name : view.title;
   if (first) showLine();
   showCurrent(view);
+  if (character) showCharacterVoices(view);
   showSamples(view);
   showReuse(view);
-  showAfter(queue);
+  if (!character) showAfter(queue);
+}
+
+function voiceFrom(v) {
+  return v.from === null ? "from the start of the book" : `from paragraph ${v.from}`;
+}
+
+// The voices the character has, and where in the book a new one starts.
+function showCharacterVoices(view) {
+  const voices = view.character.voices;
+  const key = JSON.stringify(voices);
+  if (key !== voice.voicesDrawn) {
+    voice.voicesDrawn = key;
+    $("character-voices").replaceChildren(...voices.map((v) => {
+      const li = el("li", null, "sample");
+      const name = el("div", null, "sample-name");
+      name.append(el("strong", `Voice ${voiceFrom(v)}`), el("span", v.description || "", "muted"));
+      li.append(playButton(`the voice ${voiceFrom(v)}`, `${voicePath(voice.book)}/voices/${v.voice}.wav`), name);
+      return li;
+    }));
+  }
+  $("character-voices").hidden = !voices.length;
+  $("voice-from").hidden = !voices.length;
+  if (voices.length && !$("voice-from-chapter").options.length) loadFromChapters();
+  showPlayButtons();
+}
+
+function option(value, text) {
+  const o = el("option", text);
+  o.value = value;
+  return o;
+}
+
+async function loadFromChapters() {
+  const select = $("voice-from-chapter");
+  const book = voice.book;
+  select.replaceChildren(option("", "the start of the book"));
+  try {
+    const contents = await api("GET", bookPath(book));
+    if (book !== voice.book) return;
+    select.replaceChildren(option("", "the start of the book"), ...contents.chapters.map((c) => option(c.id, c.title)));
+  } catch (e) {
+    notice(e.message);
+  }
+}
+
+async function loadFromParagraphs() {
+  const chapter = $("voice-from-chapter").value;
+  const book = voice.book;
+  $("voice-from-paragraph-label").hidden = !chapter;
+  $("voice-from-paragraph").replaceChildren();
+  $("voice-confirm").hidden = true;
+  if (!chapter) return;
+  try {
+    const { paragraphs } = await api("GET", `${speakersPath(book)}/chapters/${chapter}`);
+    if (book !== voice.book || chapter !== $("voice-from-chapter").value) return;
+    $("voice-from-paragraph").replaceChildren(...paragraphs.map(paragraphOption));
+  } catch (e) {
+    notice(e.message);
+  }
+}
+
+function paragraphOption(p) {
+  const text = p.text.length > 70 ? `${p.text.slice(0, 70)}…` : p.text;
+  return option(p.id, `${p.id}: ${text}`);
+}
+
+// The paragraph a new voice starts at, or null for the start of the book; undefined while it loads.
+function voiceStart() {
+  if (!voice.view.character.voices.length || !$("voice-from-chapter").value) return null;
+  return $("voice-from-paragraph").value || undefined;
 }
 
 function showLine() {
@@ -1300,10 +1399,12 @@ function showCurrent(view) {
   showPlayButtons();
 }
 
-// The sample "Narrate with" would use: the kept one, else the one that is the narrator.
+// The sample "Narrate with" would use: the kept one, else the one that is the narrator. A character
+// is given only a kept one.
 function keptSample() {
   const all = voice.view ? voice.view.candidates : [];
-  return all.find((c) => c.seed === voice.kept) || all.find((c) => c.current) || null;
+  return all.find((c) => c.seed === voice.kept)
+    || (!voice.character && all.find((c) => c.current)) || null;
 }
 
 // Rows are added newest first and updated in place, so a poll leaves focus and playback alone.
@@ -1354,8 +1455,13 @@ function showKept() {
     item.li.classList.toggle("kept", on);
   }
   const narrator = voice.view && voice.view.narrator;
-  setText($("voice-narrate"), kept ? `Narrate with sample ${kept.seed}`
-    : narrator ? "Narrate with the current voice" : "Keep a sample to narrate");
+  let label = kept ? `Narrate with sample ${kept.seed}`
+    : narrator ? "Narrate with the current voice" : "Keep a sample to narrate";
+  if (voice.character) {
+    const name = voice.view ? voice.view.character.name : "the character";
+    label = kept ? `Give sample ${kept.seed} to ${name}` : `Keep a sample for ${name}`;
+  }
+  setText($("voice-narrate"), label);
   $("voice-narrate").disabled = voice.busy || !(kept || narrator);
 }
 
@@ -1365,12 +1471,18 @@ function showReuse(view) {
   if (key === voice.reuseDrawn) return;
   voice.reuseDrawn = key;
   $("reuse-buttons").replaceChildren(...view.reuse.map((other) => {
-    const name = `${other.title}’s narrator`;
-    const b = button(name, () => reuseVoice(other, name));
+    const name = other.character ? `${other.character} in ${other.title}` : `${other.title}’s narrator`;
+    const b = button(name, () => (voice.character ? giveVoice({ book: other.book, voice: other.voice }, name)
+      : reuseVoice(other, name)));
     b.disabled = other.current;
-    if (other.current) b.title = "This book has this voice";
-    return b;
+    if (other.current) b.title = voice.character ? "The character has this voice" : "This book has this voice";
+    if (!voice.character) return b;
+    const clip = other.voice === "narrator" ? "narrator.wav" : `voices/${other.voice}.wav`;
+    const pair = el("span", null, "reuse-pair");
+    pair.append(playButton(name, `${voicePath(other.book)}/${clip}`), b);
+    return pair;
   }));
+  showPlayButtons();
 }
 
 function showAfter(queue) {
@@ -1399,17 +1511,53 @@ async function voiceAction(action) {
   showKept();
 }
 
+// Asks for Switch, then runs `action`.
+function askSwitch(text, action) {
+  voice.confirm = () => voiceAction(action);
+  $("voice-confirm-text").textContent = text;
+  $("voice-confirm").hidden = false;
+  $("voice-switch").focus();
+}
+
 // Runs `action(confirm)` at once, or after Switch when `count` sentences would be generated again.
 function switchVoice(count, name, action) {
   if (!count) {
     voiceAction(() => action(0));
     return;
   }
-  voice.confirm = () => voiceAction(() => action(count));
-  $("voice-confirm-text").textContent = `${number(count)} sentences narrated with the current voice would be `
-    + `generated again with ${name}. Switch?`;
-  $("voice-confirm").hidden = false;
-  $("voice-switch").focus();
+  askSwitch(`${number(count)} sentences narrated with the current voice would be generated again with ${name}. Switch?`,
+    () => action(count));
+}
+
+// Gives the character the voice `source` names, a candidate `seed` or another book's `voice`, after
+// saying how many parts would be generated again.
+async function giveVoice(source, name) {
+  const start = voiceStart();
+  if (start === undefined) {
+    notice("Wait for the paragraphs to load.");
+    return;
+  }
+  const book = voice.book;
+  const job = { ...source, character: voice.character, from: start };
+  const path = `${speakersPath(book)}/voice`;
+  const who = voice.view.character.name;
+  const give = async (confirm) => {
+    await api("POST", path, { ...job, confirm });
+    voice.kept = null;
+    stopSample();
+    notice(confirm ? `${who} has that voice. To be recorded again the next time the book is narrated: `
+      + `${counted(confirm, "part")}.` : `${who} has that voice.`);
+  };
+  await voiceAction(async () => {
+    const { regenerate } = await api("POST", path, { ...job, preview: true });
+    // The page may by now be for another book or character.
+    if (voice.book !== book || voice.character !== job.character) return;
+    if (!regenerate) await give(0);
+    else {
+      askSwitch(`${counted(regenerate, "narrated part")} would be generated again with ${name}. Switch?`,
+        () => give(regenerate));
+    }
+  });
 }
 
 async function startNarration(book) {
@@ -1421,6 +1569,10 @@ async function startNarration(book) {
 function narrate() {
   const book = voice.book;
   const c = keptSample();
+  if (voice.character) {
+    if (c) giveVoice({ seed: c.seed }, `sample ${c.seed}’s voice`);
+    return;
+  }
   if (!c || c.current) {
     voiceAction(() => startNarration(book));
     return;
@@ -1487,6 +1639,331 @@ function setupVoice() {
   $("voice-narrate").onclick = narrate;
   $("voice-switch").onclick = () => { if (voice.confirm) voice.confirm(); };
   $("voice-cancel").onclick = () => { voice.confirm = null; $("voice-confirm").hidden = true; };
+  $("voice-back").onclick = () => showView("speakers", voice.book);
+  $("voice-from-chapter").onchange = loadFromParagraphs;
+  $("voice-from-paragraph").onchange = () => { $("voice-confirm").hidden = true; };
   for (const event of ["play", "pause", "ended"]) sample.player.addEventListener(event, showPlayButtons);
   setInterval(refreshVoice, VOICE_POLL_MS);
+}
+
+// Speakers: who speaks each line of a book, its cast, its narrators and the lines to review.
+
+const SPEAKERS_POLL_MS = 3000;
+const NARRATOR = "narrator"; // the book's narrator, where a character ID is expected
+// chosen: a select's key to the value picked in it, kept across redraws. open: the chapters whose
+// narrators are shown. paragraphs: chapter ID to its paragraphs, once read.
+const speakers = {
+  book: null, view: null, drawn: null, chosen: {}, open: new Set(), paragraphs: new Map(), busy: false,
+};
+
+function speakersPath(name) {
+  return `/api/speakers/${encodeURIComponent(name)}`;
+}
+
+function counted(n, thing) {
+  return `${number(n)} ${thing}${n === 1 ? "" : "s"}`;
+}
+
+function speakersMessage(text) {
+  setText($("speakers-message"), text || "");
+  $("speakers-message").hidden = !text;
+}
+
+function loadSpeakers(book) {
+  if (!book) {
+    showView("library");
+    return;
+  }
+  if (speakers.book !== book) {
+    Object.assign(speakers, { book, view: null, drawn: null, chosen: {}, open: new Set(), paragraphs: new Map() });
+    $("speakers-body").hidden = true;
+    $("speakers-title").textContent = "";
+    $("speakers-again").hidden = true;
+  }
+  speakersMessage("");
+  refreshSpeakers();
+}
+
+function findingSpeakers(view) {
+  return !!view && (view.jobs.length > 0 || view.awaiting || !!(view.setup && view.setup.running));
+}
+
+async function refreshSpeakers() {
+  const book = speakers.book;
+  if (!book) return;
+  let view;
+  let review;
+  try {
+    [view, review] = await Promise.all([
+      api("GET", speakersPath(book)),
+      api("GET", `${speakersPath(book)}/review`),
+    ]);
+  } catch (e) {
+    if (book === speakers.book) speakersMessage(e.message);
+    return;
+  }
+  if (book !== speakers.book) return;
+  speakers.view = view;
+  speakersMessage("");
+  $("speakers-body").hidden = false;
+  $("speakers-title").textContent = view.title;
+  showFinding(view);
+  const key = JSON.stringify([view.cast, view.chapters, review]);
+  if (key === speakers.drawn) return;
+  speakers.drawn = key;
+  showCast(view);
+  showNarrators(view);
+  showReview(view, review);
+  showPlayButtons();
+}
+
+function showFinding(view) {
+  const setup = view.setup;
+  const downloading = !!setup && setup.running;
+  const failed = !!setup && !downloading && setup.state === "failed" && setup.needed;
+  const job = view.jobs[0];
+  const left = counted(view.waiting, "chapter");
+  let state = "Speakers are found for every chapter.";
+  if (downloading) {
+    state = view.awaiting ? "Downloading the speaker model. Speakers are found when it finishes."
+      : "Setting up the speaker model.";
+  } else if (failed) {
+    state = "Setting up the speaker model failed. The log says why; fix that, then press Find speakers.";
+  } else if (!view.on) {
+    state = "Speakers are off: the narrator reads every line.";
+  } else if (job && view.active === job.id) {
+    state = `Finding who speaks each line: ${left} to go.`;
+  } else if (job) {
+    state = view.queue_running ? "Finding speakers is waiting for its turn in the queue."
+      : "Finding speakers is in the queue, which is paused. Its jobs run in order.";
+  } else if (view.waiting) {
+    state = `Speakers are not found yet for ${left}.`;
+  }
+  setText($("speakers-state"), state);
+  $("speakers-state").className = `state ${failed ? "bad" : ""}`;
+  const log = $("speakers-log");
+  const lines = (downloading || failed) && setup.log ? setup.log : [];
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  setText(log, lines.join("\n"));
+  log.hidden = !lines.length;
+  if (atEnd) log.scrollTop = log.scrollHeight;
+  // With speakers off, a job left in the queue does nothing, so they can still be turned on.
+  $("speakers-find").hidden = downloading || (view.on && (!!job || !view.waiting));
+  $("speakers-stop").hidden = !downloading;
+  $("speakers-run").hidden = !view.on || !job || view.queue_running;
+  $("speakers-off").hidden = !view.on;
+}
+
+// A select of `[value, text]` pairs that keeps what was picked when the page is redrawn.
+function picker(key, label, options) {
+  const select = el("select");
+  select.setAttribute("aria-label", label);
+  select.append(...options.map(([value, text]) => option(value, text)));
+  if (options.some(([value]) => value === speakers.chosen[key])) select.value = speakers.chosen[key];
+  select.onchange = () => { speakers.chosen[key] = select.value; };
+  return select;
+}
+
+function characters(view) {
+  return view.cast.filter((row) => row.id);
+}
+
+function speakerOptions(view) {
+  return [["", "Choose a speaker…"], [NARRATOR, "The narrator"], ...characters(view).map((c) => [c.id, c.name])];
+}
+
+// Runs one change at a time. `action` returns the server's reply, whose `again` is said.
+async function speakersAction(action) {
+  if (speakers.busy) return;
+  speakers.busy = true;
+  try {
+    notice("");
+    const reply = await action();
+    if (reply && reply.again) showAgain(counted(reply.again, "part"));
+  } catch (e) {
+    notice(e.message);
+  }
+  speakers.busy = false;
+  await refreshSpeakers();
+}
+
+function speakersPost(action, body) {
+  return speakersAction(() => api("POST", `${speakersPath(speakers.book)}/${action}`, body));
+}
+
+function showAgain(what) {
+  setText($("speakers-again-text"), `To be recorded again after that change: ${what}. The queue has to run for that.`);
+  $("speakers-again").hidden = false;
+}
+
+function findSpeakers() {
+  const setup = speakers.view.setup;
+  const download = !!setup && setup.needed && !setup.running;
+  if (download) {
+    const narration = setup.narration ? " Narration is not set up either, so this also downloads about 11 GB of "
+      + "PyTorch and Qwen3-TTS, and settings.json will name the Python and the models that setup installs." : "";
+    if (!confirm(`Finding speakers needs Gemma, which is not set up: about 24 GB to download into ${setup.folder}.`
+      + `${narration} Download it and then find the speakers?`)) return;
+  }
+  speakersPost("find", { confirm: download });
+}
+
+function turnOffSpeakers() {
+  const path = `${speakersPath(speakers.book)}/off`;
+  speakersAction(async () => {
+    const { regenerate } = await api("POST", path, { preview: true });
+    const what = regenerate ? `${counted(regenerate, "sentence")} would be generated again whole.`
+      : "No sentence would be generated again.";
+    if (!confirm(`Turn off speakers for this book? The narrator then reads every line. ${what}`)) return;
+    await api("POST", path, { confirm: regenerate });
+    if (regenerate) showAgain(counted(regenerate, "sentence"));
+  });
+}
+
+function chapterTitles(view, numbers) {
+  const titles = numbers.map((n) => (view.chapters.find((c) => c.number === n) || {}).title).filter(Boolean);
+  const more = titles.length > 3 ? ` and ${number(titles.length - 3)} more` : "";
+  return `In ${titles.slice(0, 3).join(", ")}${more}`;
+}
+
+function castRow(view, row) {
+  const li = el("li", null, "cast-row");
+  const about = el("div", null, "cast-about");
+  const head = el("p");
+  head.append(el("strong", row.name), " ", el("span", counted(row.lines, "line"), "muted"));
+  about.append(head);
+  const actions = el("div", null, "cast-actions");
+  if (row.id) {
+    const others = row.aliases.filter((a) => a !== row.name);
+    if (others.length) about.append(el("p", `Also called ${others.join(", ")}`, "muted"));
+    for (const v of row.voices) {
+      const line = el("p", null, "cast-voice");
+      line.append(playButton(`${row.name}’s voice ${voiceFrom(v)}`,
+        `${voicePath(speakers.book)}/voices/${v.voice}.wav`),
+      el("span", [v.description, voiceFrom(v)].filter(Boolean).join(" · "), "muted"));
+      about.append(line);
+    }
+    actions.append(button(row.voices.length ? "Change voice" : "Choose a voice",
+      () => showView("voice", speakers.book, row.id)));
+  } else {
+    about.append(el("p", chapterTitles(view, row.chapters), "muted"));
+    actions.append(button("Make a character", () => speakersPost("character", { name: row.name })));
+    if (characters(view).length) {
+      const select = picker(`name:${row.name}`, `The character ${row.name} is another name of`,
+        [["", "Another name of…"], ...characters(view).map((c) => [c.id, c.name])]);
+      actions.append(select, button("Add name", () => {
+        if (select.value) speakersPost("name", { character: select.value, name: row.name });
+        else notice(`Choose whose name “${row.name}” is first.`);
+      }));
+    }
+  }
+  li.append(about, actions);
+  return li;
+}
+
+function showCast(view) {
+  $("cast").replaceChildren(...view.cast.map((row) => castRow(view, row)));
+  $("cast-empty").hidden = view.cast.length > 0;
+}
+
+function characterName(view, id) {
+  if (id === NARRATOR) return "the book’s narrator";
+  return (characters(view).find((c) => c.id === id) || {}).name || id;
+}
+
+function stretchText(view, s) {
+  const from = s.from ? `From ${s.from}` : "From the start";
+  if (!s.told) return `${from}: third person, read by the book’s narrator`;
+  if (!s.name) return `${from}: no narrator named, read by the book’s narrator`;
+  const who = s.character ? characterName(view, s.character) : `${s.name} (not a character yet)`;
+  return `${from}: ${who}`;
+}
+
+// The paragraph and narrator selects of one chapter, read when the chapter is first opened.
+async function fillMark(view, chapter, form) {
+  const book = speakers.book;
+  if (!speakers.paragraphs.has(chapter.id)) {
+    try {
+      const reply = await api("GET", `${speakersPath(book)}/chapters/${chapter.id}`);
+      if (book !== speakers.book) return;
+      speakers.paragraphs.set(chapter.id, reply.paragraphs);
+    } catch (e) {
+      notice(e.message);
+      return;
+    }
+  }
+  const paragraph = picker(`mark-at:${chapter.id}`, "The paragraph the narrator starts at", []);
+  paragraph.append(...speakers.paragraphs.get(chapter.id).map(paragraphOption));
+  if (speakers.chosen[`mark-at:${chapter.id}`]) paragraph.value = speakers.chosen[`mark-at:${chapter.id}`];
+  const who = picker(`mark-who:${chapter.id}`, "Who narrates from there", [[NARRATOR, "The book’s narrator"],
+    ...characters(view).map((c) => [c.id, c.name])]);
+  form.replaceChildren(paragraph, who, button("Mark from here",
+    () => speakersPost("narrator", { paragraph: paragraph.value, character: who.value })));
+}
+
+function showNarrators(view) {
+  $("narrators").replaceChildren(...view.chapters.map((c) => {
+    const box = el("details");
+    const told = c.stretches.length + c.marks.length;
+    box.append(el("summary", c.marks.length ? `${c.title} (marked)` : c.title));
+    const list = el("ul", null, "stretches");
+    list.append(...c.stretches.map((s) => el("li", stretchText(view, s))),
+      ...c.marks.map((m) => el("li", `Marked from ${m.from}: ${characterName(view, m.character)}`)));
+    if (!told) list.append(el("li", "No narrator named: read by the book’s narrator."));
+    const form = el("div", null, "mark");
+    box.append(list, form);
+    box.addEventListener("toggle", () => {
+      if (box.open) {
+        speakers.open.add(c.id);
+        fillMark(view, c, form);
+      } else {
+        speakers.open.delete(c.id);
+      }
+    });
+    box.open = speakers.open.has(c.id);
+    return box;
+  }));
+}
+
+function reviewLine(view, line) {
+  const li = el("li", null, "review-line");
+  if (line.before) li.append(el("p", line.before, "muted before"));
+  const text = el("p", null, "line-text");
+  text.append(...line.text.map(([words, inside]) => (inside ? el("mark", words) : words)));
+  const select = picker(`line:${line.id}`, `Who speaks ${line.id}`, speakerOptions(view));
+  const row = el("div", null, "mark");
+  row.append(el("span", line.id, "muted"), select, button("Assign", () => {
+    if (select.value) speakersPost("assign", { quotation: line.id, character: select.value });
+    else notice("Choose who speaks the line first.");
+  }));
+  li.append(text, row);
+  return li;
+}
+
+function showReview(view, review) {
+  $("review-empty").hidden = review.chapters.length > 0;
+  $("review").replaceChildren(...review.chapters.map((c) => {
+    const box = el("section", null, "review-chapter");
+    const all = el("div", null, "mark");
+    const select = picker(`chapter:${c.id}`, `Who speaks every unattributed line of ${c.title}`, speakerOptions(view));
+    all.append(select, button(`Assign all ${counted(c.lines.length, "line")}`, () => {
+      if (select.value) speakersPost("assign", { chapter: c.id, character: select.value });
+      else notice("Choose who speaks the lines first.");
+    }));
+    const list = el("ul");
+    list.append(...c.lines.map((line) => reviewLine(view, line)));
+    box.append(el("h4", c.title), all, list);
+    return box;
+  }));
+}
+
+function setupSpeakers() {
+  $("speakers-find").onclick = findSpeakers;
+  $("speakers-off").onclick = turnOffSpeakers;
+  $("speakers-stop").onclick = () => speakersAction(async () => { await api("POST", "/api/setup/stop"); });
+  $("speakers-run").onclick = () => speakersAction(async () => { await api("POST", "/api/start"); });
+  $("speakers-narrate").onclick = () => change(() => startNarration(speakers.book));
+  setInterval(() => {
+    if (!$("speakers").hidden && !speakers.busy && findingSpeakers(speakers.view)) refreshSpeakers();
+  }, SPEAKERS_POLL_MS);
 }

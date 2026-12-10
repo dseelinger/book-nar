@@ -13,6 +13,8 @@ in the voice of the quotation it began with, until a continuation of it is assig
 with one span is one part with its own ID and text. Otherwise its parts are `<sentence id>.part1`,
 `.part2`, ..., each with its span's text.
 
+Names are matched through the cast: every name of one character means that character.
+
 A story that stops and resumes keeps its teller. A chain head (a quotation that runs into the next
 paragraph and continues none) that follows another in its chapter is read as the speaker of that
 earlier one, unless its paragraph has narration, its proposed speaker speaks a quotation that is
@@ -83,14 +85,17 @@ class Resolver:
     With speakers off, or no `cast.json`, every chapter is ready and resolves as `expected`, and no
     file under `speakers/` is read. With speakers on, a chapter whose `speakers/<chapter id>.json`
     is missing or out of date resolves the same way and is not ready.
+
+    `stored`, a cast object, and `voices`, voice records, take the place of the files', to resolve
+    the book as a change not yet made would.
     """
 
-    def __init__(self, book_dir, voice):
+    def __init__(self, book_dir, voice, *, stored=None, voices=()):
         self.book_dir = book_dir
         self.voice = voice
-        self.stored = cast.read(book_dir)
+        self.stored = cast.read(book_dir) if stored is None else stored
         self._assigned = None
-        self._voices = {}
+        self._voices = {v["narrator_hash"]: v for v in voices}
 
     def chapter(self, chapter):
         """The chapter's `Resolved`."""
@@ -100,15 +105,13 @@ class Resolver:
         if speakers is None:
             return Resolved(False, expected(chapter, self.voice))
         assigned = self.assigned()
-        stretches = sorted((n for n in speakers["narrators"]
-                            if isinstance(n, dict) and isinstance(n.get("from"), (str, type(None)))),
-                           key=lambda n: n.get("from") or "")
+        stretches = _stretches(speakers)
         paragraphs = {p["id"]: p for p in chapter["paragraphs"]}
         parsed = {p["id"]: quotes.parse(p) for p in chapter["paragraphs"]}
         stretches = _told_in_first_person(stretches, parsed)
         regions = quotes.carried(chapter["paragraphs"])
         sources = _sources(chapter["paragraphs"], assigned)
-        tellers = _resumed(chapter["paragraphs"], parsed, speakers, assigned)
+        tellers = _resumed(chapter["paragraphs"], parsed, speakers, assigned, self.stored)
         mark = None
         result = []
         for p in chapter["paragraphs"]:
@@ -146,7 +149,8 @@ class Resolver:
         sources = _sources(chapter["paragraphs"], assigned)
         paragraphs = {p["id"]: p for p in chapter["paragraphs"]}
         parsed = {p["id"]: quotes.parse(p) for p in chapter["paragraphs"]}
-        tellers = _resumed(chapter["paragraphs"], parsed, speakers, assigned) if speakers is not None else {}
+        tellers = ({} if speakers is None
+                   else _resumed(chapter["paragraphs"], parsed, speakers, assigned, self.stored))
         result = []
         for p in chapter["paragraphs"]:
             for q in parsed[p["id"]].quotations:
@@ -164,7 +168,7 @@ class Resolver:
                     result.append(self._resumed_line(
                         q.id, tellers[q.id].resumes, said, paragraphs[_paragraph_id(said)], assigned, speakers))
                 elif name is not None:
-                    found = cast.by_name(self.stored, name) if self.stored is not None else None
+                    found = cast.by_name(self.stored, name)
                     result.append({"id": q.id, "state": "proposed", "name": name,
                                    "character": found["id"] if found else None})
                 else:
@@ -177,7 +181,7 @@ class Resolver:
         line = cast.current(assigned, said, said_in)
         if line is None:
             name = _proposed(speakers, said)
-            found = cast.by_name(self.stored, name) if self.stored is not None else None
+            found = cast.by_name(self.stored, name)
             character = found["id"] if found else None
         else:
             character = line.get("character")
@@ -187,6 +191,18 @@ class Resolver:
         if name is None and character is None:
             return {"id": quotation_id, "state": "unattributed", "resumes": resumes}
         return {"id": quotation_id, "state": "proposed", "name": name, "character": character, "resumes": resumes}
+
+    def stretches(self, chapter):
+        """`(from, name, told)` for each of the speaker stage's narrator stretches of the chapter, in
+        book order; `told` is False when the name is not used because the stretch's narration is in
+        the third person. A chapter with no current `speakers/` file has none."""
+        speakers = cast.read_speakers(self.book_dir, chapter)
+        if speakers is None:
+            return []
+        stretches = _stretches(speakers)
+        kept = _told_in_first_person(stretches, {p["id"]: quotes.parse(p) for p in chapter["paragraphs"]})
+        return [(s.get("from"), s.get("name"), s.get("name") == k.get("name"))
+                for s, k in zip(stretches, kept, strict=True)]
 
     def assigned(self):
         """`cast.read_assigned`, read once."""
@@ -241,6 +257,13 @@ class Resolver:
         return self._voices[voice_hash]
 
 
+def _stretches(speakers):
+    """The narrator stretches of a speakers file object, in book order."""
+    return sorted((n for n in speakers["narrators"]
+                   if isinstance(n, dict) and isinstance(n.get("from"), (str, type(None)))),
+                  key=lambda n: n.get("from") or "")
+
+
 def _told_in_first_person(stretches, parsed):
     """`stretches`, in book order, with the name set to None on each one whose narration has no I, me,
     my, mine or myself. A stretch runs from its `from` up to the next one's. `parsed` is
@@ -261,9 +284,9 @@ class Teller(NamedTuple):
     source: str  # the quotation whose speaker this one takes
 
 
-def _resumed(paragraphs, parsed, speakers, assigned):
+def _resumed(paragraphs, parsed, speakers, assigned, stored):
     """`{chain head: Teller}` for each chain head of one chapter that is read as the speaker of the
-    chain head before it. `parsed` is `{paragraph id: quotes.Parsed}`."""
+    chain head before it. `parsed` is `{paragraph id: quotes.Parsed}`, `stored` the cast or None."""
     continued = quotes.continuations(paragraphs)
     heads = [h for h in dict.fromkeys(region.head for region in quotes.carried(paragraphs).values())
              if h is not None and h not in continued]
@@ -272,7 +295,7 @@ def _resumed(paragraphs, parsed, speakers, assigned):
         for q in found.quotations:
             name = _proposed(speakers, q.id)
             if name is not None and q.id not in continued and q.id not in heads:
-                framing.add(cast.name_key(name))
+                framing.add(cast.speaker_key(stored, name))
     index = {p["id"]: i for i, p in enumerate(paragraphs)}
     result = {}
     for earlier, head in zip(heads, heads[1:]):
@@ -280,9 +303,11 @@ def _resumed(paragraphs, parsed, speakers, assigned):
         if cast.current(assigned, head, paragraphs[i]) is not None or _narration(parsed[paragraphs[i]["id"]]):
             continue
         name = _proposed(speakers, head)
-        if name is not None and (cast.name_key(name) in framing
-                                 or _names(_narration(parsed[paragraphs[i - 1]["id"]]), name)):
-            continue
+        if name is not None:
+            before = _narration(parsed[paragraphs[i - 1]["id"]])
+            if (cast.speaker_key(stored, name) in framing
+                    or any(_names(before, n) for n in cast.names_of(stored, name))):
+                continue
         result[head] = Teller(earlier, result[earlier].source if earlier in result else earlier)
     return result
 

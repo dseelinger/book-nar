@@ -8,6 +8,15 @@
 
 ## Unreleased
 
+- Added: a **Speakers** page for each book, opened from its card. It finds who speaks each line,
+  downloading Gemma first when it is not set up; lists the characters and the other names Gemma
+  proposed; gives a character a voice, designed or taken from another book; marks who narrates from a
+  paragraph; and assigns the lines that have no speaker. Library cards show "Finding speakers" and "N
+  lines to review". `speakers assign` assigns a line from a console.
+
+- Fixed: a story that stops and starts again keeps its teller when Gemma calls the teller by another
+  name of the same character, such as "Signor Pastrini" for Pastrini.
+
 - Changed: with speakers on, a story that stops and starts again, such as the one Signor Pastrini
   tells in chapter 33 of The Count of Monte Cristo, keeps its teller's voice. For a quotation that
   runs over several paragraphs and follows another such quotation in the same chapter, the name Gemma

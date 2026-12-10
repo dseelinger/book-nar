@@ -223,8 +223,42 @@
     <audio id="audio" preload="metadata"></audio>
   </section>
 
+  <section id="speakers" class="view" hidden>
+    <h2>Speakers in <em id="speakers-title"></em></h2>
+    <p class="muted">Gemma, a language model, proposes who speaks each line. Give a character a voice to hear them in
+      it. Everyone else is read by the book’s narrator.</p>
+    <p id="speakers-message" class="muted" role="status" hidden></p>
+
+    <div id="speakers-body" hidden>
+      <section class="card setup" aria-label="Finding speakers">
+        <p id="speakers-state" class="state" role="status"></p>
+        <pre id="speakers-log" class="log" hidden></pre>
+        <div class="setup-actions">
+          <button type="button" id="speakers-find" class="primary">Find speakers</button>
+          <button type="button" id="speakers-stop" class="danger" hidden>Stop the download</button>
+          <button type="button" id="speakers-run" class="primary" hidden>Run the queue</button>
+          <button type="button" id="speakers-off">Turn off speakers</button>
+        </div>
+      </section>
+      <div id="speakers-again" class="again" hidden>
+        <p id="speakers-again-text" role="status"></p>
+        <button type="button" id="speakers-narrate" class="primary">Narrate</button>
+      </div>
+
+      <h3>Cast</h3>
+      <p id="cast-empty" class="muted" hidden>No names yet.</p>
+      <ul id="cast" class="cast"></ul>
+      <h3>Narrators</h3>
+      <p class="muted">Who tells each part of a chapter. Mark a paragraph when the model has it wrong.</p>
+      <div id="narrators"></div>
+      <h3>Review</h3>
+      <p id="review-empty" class="muted" hidden>No line is waiting for a speaker.</p>
+      <div id="review"></div>
+    </div>
+  </section>
+
   <section id="voice" class="view" hidden>
-    <h2>Who should read <em id="voice-title"></em>?</h2>
+    <h2><span id="voice-ask"></span> <em id="voice-title"></em><span id="voice-ask-end"></span></h2>
     <p class="muted">Pick a mood, adjust the voice, then listen to three samples reading a line from the book.
       Keep the one you like.</p>
     <p id="voice-message" class="muted" role="status" hidden></p>
@@ -269,6 +303,15 @@
               <span id="current-done" class="muted"></span>
             </div>
           </div>
+          <ul id="character-voices" class="candidates" hidden></ul>
+          <div id="voice-from" class="voice-from" hidden>
+            <label>The new voice starts in
+              <select id="voice-from-chapter"></select>
+            </label>
+            <label id="voice-from-paragraph-label" hidden>at the paragraph
+              <select id="voice-from-paragraph"></select>
+            </label>
+          </div>
           <h3>Samples</h3>
           <p id="voice-making" class="making" role="status"></p>
           <p id="voice-empty" class="muted" hidden>No samples yet.</p>
@@ -289,6 +332,7 @@
       </div>
       <div class="voice-footer">
         <p id="voice-after" class="muted"></p>
+        <button type="button" id="voice-back" class="link-button" hidden>Back to Speakers</button>
         <button type="button" id="voice-narrate" class="primary" disabled>Keep a sample to narrate</button>
       </div>
     </div>

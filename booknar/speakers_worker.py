@@ -52,6 +52,10 @@ def main(argv=None):
         print(f"booknar: {missing[0]}: not found; run `python -m booknar setup --data <folder> --llm`",
               file=sys.stderr, flush=True)
         return 1
+    if not os.path.isdir(args.model):
+        print(f"booknar: {args.model}: the speaker model is not installed; run "
+              f"`python -m booknar setup --data <folder> --llm`", file=sys.stderr, flush=True)
+        return 1
     sys.path[:0] = args.path
     os.environ.update(runtime.LLM_ENV)
     pause_file = args.pause_file

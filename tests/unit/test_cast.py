@@ -570,6 +570,15 @@ class ResumedStories(OneChapter):
         vampa = self.read_by("Vampa")
         self.assertEqual(self.parts_of()[-2:], [[vampa], [vampa]])
 
+    def test_later_stories_and_continuations_follow_an_assignment_on_a_resuming_head(self):
+        again = [["“Proceed!” said he."], ["“The bandits shouted with laughter."], ["“It is done.”"]]
+        self.vampa(paragraphs=[*VAMPA, *again], **{"c000.p012.q1": "the narrator"})
+        cast.assign_line(self.book_dir, HEAD, "k2")
+        self.assertEqual(self.line("c000.p012.q1"), {"id": "c000.p012.q1", "state": "proposed", "name": "Vampa",
+                                                     "character": "k2", "resumes": HEAD})
+        vampa, found = self.read_by("Vampa"), self.parts_of()
+        self.assertEqual(found[-5:-3] + found[-2:], [[vampa], [vampa], [vampa], [vampa]])
+
     def test_a_resumed_story_takes_the_speaker_assigned_to_the_earlier_head(self):
         self.vampa()
         cast.assign_line(self.book_dir, FIRST_HEAD, "k2")
@@ -590,6 +599,44 @@ class ResumedStories(OneChapter):
         self.vampa(paragraphs=[*VAMPA, *again], **{"c000.p012.q1": "Luigi"})
         self.assertEqual(self.line("c000.p012.q1"), {"id": "c000.p012.q1", "state": "proposed", "name": "Pastrini",
                                                      "character": "k1", "resumes": HEAD})
+
+
+class NamesOfOneCharacter(OneChapter):
+    """Pastrini, character k1, also goes by the other names Gemma gives him."""
+
+    def named(self, proposed, paragraphs=VAMPA, narrators=()):
+        self.make(paragraphs, proposed, narrators=narrators, names=("Pastrini", "Vampa"))
+        for name in ("Signor Pastrini", "the host", "the narrator"):
+            cast.add_name(self.book_dir, "k1", name)
+
+    def line(self, quotation_id):
+        lines = parts.Resolver(self.book_dir, self.voice).lines(self.chapter)
+        return next(line for line in lines if line["id"] == quotation_id)
+
+    def test_lines_proposed_under_two_names_of_one_character_take_that_characters_voice(self):
+        self.named({"c000.p001.q1": "the narrator", "c000.p002.q1": "Signor Pastrini"},
+                   [["“Proceed,” said one."], ["“I will,” said another."]])
+        pastrini = self.read_by("Pastrini")
+        self.assertEqual([found[0] for found in self.parts_of()], [pastrini, pastrini])
+        self.assertEqual([self.line(q)["character"] for q in ("c000.p001.q1", "c000.p002.q1")], ["k1", "k1"])
+
+    def test_a_resumed_story_under_another_name_of_a_frame_speaker_is_kept(self):
+        self.named({FIRST_HEAD: "Vampa", "c000.p005.q1": "Pastrini", HEAD: "Signor Pastrini"})
+        self.assertEqual(self.line(HEAD), {"id": HEAD, "state": "proposed", "name": "Signor Pastrini",
+                                           "character": "k1"})
+        pastrini = self.read_by("Pastrini")
+        self.assertEqual(self.parts_of()[-2:], [[pastrini], [pastrini]])
+
+    def test_a_resumed_story_whose_speaker_the_paragraph_before_names_otherwise_is_kept(self):
+        paragraphs = [*VAMPA[:7], ["“Proceed!” said he to Pastrini."], *VAMPA[8:]]
+        self.named({FIRST_HEAD: "Vampa", HEAD: "the host"}, paragraphs)
+        self.assertNotIn("resumes", self.line(HEAD))
+        pastrini = self.read_by("Pastrini")
+        self.assertEqual(self.parts_of()[-2:], [[pastrini], [pastrini]])
+
+    def test_a_narrator_stretch_under_another_name_is_read_in_that_characters_voice(self):
+        self.named({}, [["I was there."]], narrators=[("c000.p001", "the host")])
+        self.assertEqual(self.parts_of(), [[self.read_by("Pastrini")]])
 
 
 if __name__ == "__main__":
