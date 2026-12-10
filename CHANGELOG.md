@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+- Fixed: with speakers on, third-person narration is read by the book's narrator. Before, when
+  Gemma named a character as the narrator of such a stretch, the narration was read in that
+  character's voice, as from "Franz d’Épinay started with surprise." in chapter 33 of The Count of
+  Monte Cristo. A name Gemma gives is now used only where the narration, outside the quotations,
+  has "I", "me", "my", "mine" or "myself". Narrators you set yourself are not checked. Clips
+  already made in a character's voice for third-person narration are made again.
+
 - Changed: with speakers on, a quotation that runs over several paragraphs, such as the story Signor
   Pastrini tells in chapter 33 of The Count of Monte Cristo, is read in one voice, that of the
   speaker where it began, its narration and the lines it quotes included. Assigning a line in a later paragraph

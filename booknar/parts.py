@@ -17,9 +17,12 @@ A done record keeps the hash of its text in `text_sha` and the hash of the voice
 """
 
 import os
+import re
 from typing import NamedTuple
 
 from booknar import book, cast, quotes
+
+_FIRST_PERSON = re.compile(r"\bI\b|(?i:\b(?:me|my|mine|myself)\b)")
 
 
 class Part(NamedTuple):
@@ -94,6 +97,8 @@ class Resolver:
                             if isinstance(n, dict) and isinstance(n.get("from"), (str, type(None)))),
                            key=lambda n: n.get("from") or "")
         paragraphs = {p["id"]: p for p in chapter["paragraphs"]}
+        parsed = {p["id"]: quotes.parse(p) for p in chapter["paragraphs"]}
+        stretches = _told_in_first_person(stretches, parsed)
         regions = quotes.carried(chapter["paragraphs"])
         sources = _sources(chapter["paragraphs"], assigned)
         mark = None
@@ -101,10 +106,10 @@ class Resolver:
         for p in chapter["paragraphs"]:
             mark = cast.current(assigned, p["id"], p, kind="narrator") or mark
             narration = self._narration_voice(p, mark, stretches)
-            parsed = quotes.parse(p)
             region = regions.get(p["id"])
             source = region.head if region else None  # whose speaker the carried region has
-            for s, spans, placed in zip(p["sentences"], parsed.sentences, quotes.place(parsed), strict=True):
+            for s, spans, placed in zip(p["sentences"], parsed[p["id"]].sentences, quotes.place(parsed[p["id"]]),
+                                        strict=True):
                 voiced = []
                 for start, span in placed:
                     source = sources.get(span.quotation, source)
@@ -156,8 +161,9 @@ class Resolver:
     def _narration_voice(self, paragraph, mark, stretches):
         """`(voice, speaker)` of narration at the paragraph. The voice is the narrator mark's
         character's, else that of the character named by the speaker stage's stretch, else the book's
-        narrator's. A mark of `cast.NARRATOR`, or of a character with no voice there, gives the book's
-        narrator's voice. The speaker is that character's name, or None."""
+        narrator's. `stretches` are those of `_told_in_first_person`. A mark of `cast.NARRATOR`, or of
+        a character with no voice there, gives the book's narrator's voice. The speaker is that
+        character's name, or None."""
         if mark is not None:
             if mark.get("character") == cast.NARRATOR:
                 return self.voice, None
@@ -197,6 +203,21 @@ class Resolver:
         if voice_hash not in self._voices:
             self._voices[voice_hash] = cast.read_voice(self.book_dir, voice_hash)
         return self._voices[voice_hash]
+
+
+def _told_in_first_person(stretches, parsed):
+    """`stretches`, in book order, with the name set to None on each one whose narration has no I, me,
+    my, mine or myself. A stretch runs from its `from` up to the next one's. `parsed` is
+    `{paragraph id: quotes.Parsed}`."""
+    starts = [stretch.get("from") or "" for stretch in stretches]
+    result = []
+    for stretch, start, end in zip(stretches, starts, starts[1:] + [None]):
+        told = any(_FIRST_PERSON.search(span.text)
+                   for paragraph_id, found in parsed.items()
+                   if start <= paragraph_id and (end is None or paragraph_id < end)
+                   for spans in found.sentences for span in spans if span.kind == "narration")
+        result.append(stretch if told else {**stretch, "name": None})
+    return result
 
 
 def _paragraph_id(quotation_id):

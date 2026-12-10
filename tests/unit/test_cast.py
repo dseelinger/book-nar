@@ -37,13 +37,15 @@ def wav(root, name):
     return path
 
 
-def make_book(root):
+def make_book(root, changed=None):
     """A book whose chapter c004 has the real paragraphs of `REAL`, a narrator, and every sentence of
-    c004 done in that narrator. Returns the book folder and `narrator.json`'s object."""
+    c004 done in that narrator. `changed` replaces paragraphs by number. Returns the book folder and
+    `narrator.json`'s object."""
     book_dir = os.path.join(root, "books", "tale")
     chapters = [{"index": n, "title": f"Chapter {n}", "paragraphs": [[f"Chapter {n} has words."]]} for n in range(4)]
     chapters.append({"index": 4, "title": "CHAPTER IV.",
-                     "paragraphs": [REAL.get(n, [f"Filler paragraph {n} of the chapter."]) for n in range(1, 102)]})
+                     "paragraphs": [{**REAL, **(changed or {})}.get(n, [f"Filler paragraph {n} of the chapter."])
+                                    for n in range(1, 102)]})
     b = book.from_chapters_json({"frontMatter": False, "chapters": chapters}, title="A Tale of Two Cities",
                                 author="Charles Dickens", source="S", source_sha256="0" * 64)
     atomic.write_json(os.path.join(book_dir, book.FILE), b)
@@ -313,6 +315,11 @@ class Cast(unittest.TestCase):
         self.assertEqual(self.voices("c004.p028"), [lorry, lorry])
 
     def test_the_speaker_stages_narrator_stretch_sets_the_narration_voice(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        self.root = other.name
+        self.book_dir, self.voice = make_book(self.root, {40: ["I remember the chapter."]})
+        self.chapter = narration.load_book(self.book_dir)["chapters"][4]
         cast.add_character(self.book_dir, "Mr. Lorry")
         lorry = self.give("k1", "lorry")
         cast.set_speakers(self.book_dir, True)
@@ -361,15 +368,15 @@ PRESIDENT = [
 ]
 
 
-class ContinuedQuotations(unittest.TestCase):
+class OneChapter(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = tmp.name
 
-    def make(self, paragraphs, proposed):
-        """A book of one chapter, c000, with speakers on, characters Pastrini (k1) and Vampa (k2),
-        and `proposed` as the speaker stage's names."""
+    def make(self, paragraphs, proposed, narrators=(), names=("Pastrini", "Vampa")):
+        """A book of one chapter, c000, with speakers on, a character with a voice for each of `names`
+        (k1, k2, ...), and `proposed` and `narrators` as the speaker stage's answer."""
         self.book_dir = os.path.join(self.root, "books", "story")
         b = book.from_chapters_json(
             {"frontMatter": False, "chapters": [{"index": 0, "title": "One", "paragraphs": paragraphs}]},
@@ -378,7 +385,7 @@ class ContinuedQuotations(unittest.TestCase):
         self.voice = narrator.import_voice(self.book_dir, wav(self.root, "narrator.wav"), ref_text="Words.",
                                            description="Warm.", seed=7, model="VoiceDesign")
         self.voices = {}
-        for name in ("Pastrini", "Vampa"):
+        for name in names:
             character = cast.add_character(self.book_dir, name)
             self.voices[name] = cast.give_voice(self.book_dir, character, wav(self.root, f"{name}.wav"),
                                                 ref_text=f"{name} speaks.", description=name, seed=1,
@@ -387,7 +394,8 @@ class ContinuedQuotations(unittest.TestCase):
         self.chapter = narration.load_book(self.book_dir)["chapters"][0]
         atomic.write_json(cast.speakers_path(self.book_dir, "c000"), {
             "format": "booknar-speakers", "version": 1, "chapter": "c000", "chapter_sha": self.chapter["sha256"],
-            "input_sha": "i", "lines": {q: {"speaker": n} for q, n in proposed.items()}, "narrators": []})
+            "input_sha": "i", "lines": {q: {"speaker": n} for q, n in proposed.items()},
+            "narrators": [{"from": f, "name": n} for f, n in narrators]})
 
     def parts_of(self):
         """`[(voice hash, speaker), ...]` for the parts of each paragraph."""
@@ -399,6 +407,8 @@ class ContinuedQuotations(unittest.TestCase):
     def read_by(self, name):
         return self.voices[name], name
 
+
+class ContinuedQuotations(OneChapter):
     def test_a_continued_quotation_is_read_as_the_proposal_for_its_head(self):
         self.make(STORY, {"c000.p001.q1": "Pastrini", "c000.p002.q2": "Vampa", "c000.p003.q1": "Vampa"})
         pastrini = self.read_by("Pastrini")
@@ -429,6 +439,56 @@ class ContinuedQuotations(unittest.TestCase):
             {"id": "c000.p002.q1", "state": "continues", "of": "c000.p001.q1"},
             {"id": "c000.p002.q2", "state": "assigned", "character": "k2"},
             {"id": "c000.p003.q1", "state": "continues", "of": "c000.p002.q2"}])
+
+
+# Real paragraphs c033.p222 to p227 of The Count of Monte Cristo, which is told in the third person.
+FRANZ = [
+    ["Franz d’Épinay started with surprise."],
+    ["“Sinbad the Sailor?” he said."],
+    ["“Yes,” replied the narrator; “that was the name which the traveller gave to Vampa as his own.”"],
+    ["“Well, and what may you have to say against this name?” inquired Albert; “it is a very pretty name, and "
+     "the adventures of the gentleman of that name amused me very much in my youth, I must confess.”"],
+    ["Franz said no more.", "The name of Sinbad the Sailor, as may well be supposed, awakened in him a world of "
+     "recollections, as had the name of the Count of Monte Cristo on the previous evening."],
+    ["“Proceed!” said he to the host."],
+]
+
+
+class NarratorStretches(OneChapter):
+    def readers(self):
+        """The set of `(voice hash, speaker)` of each paragraph's parts."""
+        return [set(found) for found in self.parts_of()]
+
+    def narrated(self):
+        return {(self.voice["narrator_hash"], None)}
+
+    def by(self, name):
+        return {self.read_by(name)}
+
+    def test_a_stretch_naming_a_character_over_third_person_narration_is_read_by_the_books_narrator(self):
+        self.make(FRANZ, {}, narrators=[("c000.p001", "Franz d’Épinay")], names=("Franz d’Épinay",))
+        self.assertEqual(self.readers(), [self.narrated()] * 6)
+
+    def test_a_stretch_over_first_person_narration_keeps_its_characters_voice(self):
+        for word in ("I", "I’m", "me", "My", "mine", "myself"):
+            with self.subTest(word):
+                self.setUp()
+                self.make([["He left."], [f"So {word} went."]], {}, narrators=[("c000.p001", "Vampa")])
+                self.assertEqual(self.readers(), [self.by("Vampa")] * 2)
+
+    def test_each_stretch_is_judged_by_its_own_paragraphs(self):
+        self.make([["I was there."], ["He left."], ["He went on."], ["It was my house."]], {},
+                  narrators=[("c000.p001", "Pastrini"), ("c000.p002", "Vampa"), ("c000.p004", "Vampa")])
+        self.assertEqual(self.readers(), [self.by("Pastrini"), self.narrated(), self.narrated(), self.by("Vampa")])
+
+    def test_a_first_person_word_inside_a_quotation_does_not_count(self):
+        self.make([["“I must go to my house,” said the stranger."]], {}, narrators=[("c000.p001", "Vampa")])
+        self.assertEqual(self.readers(), [self.narrated()])
+
+    def test_a_narrator_mark_over_third_person_narration_keeps_its_characters_voice(self):
+        self.make(FRANZ, {}, names=("Franz d’Épinay",))
+        cast.mark_narrator(self.book_dir, "c000.p001", "k1")
+        self.assertEqual({voice for found in self.parts_of() for voice, _ in found}, {self.voices["Franz d’Épinay"]})
 
 
 if __name__ == "__main__":
