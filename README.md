@@ -104,13 +104,13 @@ to `books/moby-dick/speakers/c019.json`; a quotation Gemma cannot place has no s
 the narration voice. Without `--chapters`, every chapter but the front matter is attributed. A rerun
 skips every chapter whose text has not changed. A chapter attributed with an older prompt or model is
 kept, and the first line printed counts them; `--again` runs them too. Lines you assigned yourself are
-never changed. A book with speakers off is left alone. A chapter too long for the card's memory, such
-as chapter 33 of The Count of Monte Cristo on a 16 GB card, is reported as not attributed and keeps
-waiting for its speakers, and the run carries on. It takes about an hour for A Tale of Two
-Cities; chapter 4 took 91 s. Like `narrate`, it waits out the guarded programs, or exits with code 3
-with `--on-elite stop`, and needs 12,600 MB free on the card to start. It checks for them before
-each chapter, so when one starts mid-chapter, Gemma keeps the GPU until that chapter is done. Adding a narration
-job in **Library** for a book whose chapters wait for their speakers puts a speakers job ahead of it:
+never changed. A book with speakers off is left alone. A long chapter, such as chapter 33 of The
+Count of Monte Cristo, is sent in parts of whole paragraphs, each with some earlier paragraphs for
+context. It takes about an hour for A Tale of Two Cities; chapter 4 took 91 s. Like `narrate`, it
+waits out the guarded programs, or exits with code 3 with `--on-elite stop`, and needs 12,600 MB free
+on the card to start. It checks for them before each chapter, so when one starts mid-chapter, Gemma
+keeps the GPU until that chapter is done. Adding a narration job in **Library** for a book whose
+chapters wait for their speakers puts a speakers job ahead of it:
 
 ```powershell
 .\run.ps1 speakers --book books/moby-dick --chapters 19

@@ -39,6 +39,8 @@ def parser():
     p.add_argument("--guarded", type=worker.program_list,
                    help="the programs to wait out, as a JSON list (default: Elite Dangerous)")
     p.add_argument("--pause-file", help="pause before the next chapter once this file exists")
+    p.add_argument("--window-tokens", type=int, default=speakers.WINDOW_TOKENS,
+                   help="the longest prompt, for tests that force a chapter into windows")
     return p
 
 
@@ -57,7 +59,7 @@ def main(argv=None):
     try:
         numbers = narration.parse_chapters(args.chapters) if args.chapters else None
         made = speakers.attribute(
-            args.book, model_folder=args.model, numbers=numbers, again=args.again,
+            args.book, model_folder=args.model, numbers=numbers, again=args.again, window_tokens=args.window_tokens,
             open_model=lambda: worker.opened(speakers.GemmaModel.load(args.model)),
             elite_running=lambda: guard.running(programs),
             pause_requested=(lambda: os.path.exists(pause_file)) if pause_file else None,

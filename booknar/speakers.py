@@ -3,15 +3,22 @@ each stretch of it, and writes the chapter's `speakers/<chapter id>.json` (see `
 
 A chapter is attributed alone, from its own text: no other chapter and no cast is in its prompt. Its
 file records `input_sha`, the SHA-256 of the chapter's `sha256`, the model's name, revision and
-quantization, and `PROMPT_VERSION`. A chapter is run when it has no file or its file's `chapter_sha`
-is not the chapter's `sha256`. A file made from the current text with another model or prompt is
-kept, reported as older, and run again only with `again`. A file whose `input_sha` is current is
-never run again. The stage never writes `speakers/assigned.jsonl`.
+quantization, `PROMPT_VERSION`, `WINDOW_TOKENS` and `CONTEXT_CHARACTERS`. A chapter is run when it
+has no file or its file's `chapter_sha` is not the chapter's `sha256`. A file made from the current
+text with another model or prompt is kept, reported as older, and run again only with `again`. A file
+whose `input_sha` is current is never run again. The stage never writes `speakers/assigned.jsonl`.
+
+A chapter whose prompt is at most `WINDOW_TOKENS` tokens, by the model's count, is asked whole. A
+longer one is cut into windows of whole paragraphs, each asked only about its own quotations, with up
+to `CONTEXT_CHARACTERS` characters of the paragraphs before it shown without IDs. A paragraph that is
+over the limit by itself is a window of its own.
 
 A quotation the answer leaves out, or names under an ID the prompt did not give, gets speaker null.
-An answer cut at the token limit is asked again, with the whole chapter, for the quotations not yet
-answered, until an answer is not cut or answers nothing new. A chapter too long for the card's memory
-is reported and left without a file, so it still waits for its speakers, and the run carries on.
+An answer cut at the token limit is asked again, with the same window, for the quotations not yet
+answered, until an answer is not cut or answers nothing new. A re-ask lists no more quotations than
+keep it within `WINDOW_TOKENS`; the rest are asked after it. A chapter with a window too long for the
+card's memory is reported and left without a file, so it still waits for its speakers, and the run
+carries on.
 
 One run at a time holds a book's `speakers/attributing.lock`. This module imports torch and
 transformers only in `GemmaModel`.
@@ -27,7 +34,9 @@ from typing import NamedTuple
 
 from booknar import atomic, cast, gpu, narration, quotes
 
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
+WINDOW_TOKENS = 9000  # the longest prompt, by the model's count, of a window of more than one paragraph
+CONTEXT_CHARACTERS = 3000  # of the paragraphs shown ahead of a window
 BACKEND = "transformers"
 QUANTIZATION = "bnb-nf4"
 LOCK = "attributing.lock"
@@ -35,7 +44,8 @@ INSTALLED = "installed.json"  # a model folder's record from `setup`: its repo a
 NARRATOR_TOKENS = 1000
 TOKENS_PER_QUOTATION = 40
 MAX_NEW_TOKENS = 8192
-UNKNOWN = {"", "unknown", "none", "null"}
+STAND_IN = "speaker name"  # each speaker in the prompt's example answer
+UNKNOWN = {"", "unknown", "none", "null", STAND_IN}
 
 INTRODUCTION = """Below is a chapter of a novel. Each paragraph starts with its ID in square brackets, \
 like [{paragraph}]. Each quotation has its ID in square brackets just before it, like [{quotation}]“…”."""
@@ -56,6 +66,14 @@ in order:
 {{"narrators": [{{"from": "{paragraph}", "name": null}}], "lines": {example}}}
 
 CHAPTER:
+
+{text}"""
+
+CONTEXT = """The end of what came before, for context only. Do not answer for it:
+
+{context}
+
+The part to answer for:
 
 {text}"""
 
@@ -93,6 +111,16 @@ class Answer(NamedTuple):
     cut: bool  # True when the answer stopped at the token limit
     prompt_tokens: int = 0
     output_tokens: int = 0
+
+
+class Window(NamedTuple):
+    chapter: dict  # the chapter, with only the paragraphs this window answers for
+    context: list  # the paragraphs before them, shown without IDs
+
+
+class Asked(NamedTuple):
+    answer: Answer
+    memory: dict  # the model's `memory()` after the answer
 
 
 class Planned(NamedTuple):
@@ -136,8 +164,10 @@ def identity(model_folder):
 
 
 def input_sha(chapter, model):
-    """SHA-256 of the chapter's `sha256`, the model's name, revision and quantization, and `PROMPT_VERSION`."""
-    data = [chapter["sha256"], model["model"], model["revision"], model["quantization"], PROMPT_VERSION]
+    """SHA-256 of the chapter's `sha256`, the model's name, revision and quantization, `PROMPT_VERSION`,
+    `WINDOW_TOKENS` and `CONTEXT_CHARACTERS`."""
+    data = [chapter["sha256"], model["model"], model["revision"], model["quantization"], PROMPT_VERSION,
+            WINDOW_TOKENS, CONTEXT_CHARACTERS]
     return hashlib.sha256(json.dumps(data).encode("utf-8")).hexdigest()
 
 
@@ -172,16 +202,23 @@ def chapter_text(chapter):
 
 def _example(ids):
     shown = ids[:2] or ["c000.p001.q1"]
-    return "{" + ", ".join(f'"{i}": "…"' for i in shown) + "}"
+    return "{" + ", ".join(f'"{i}": "{STAND_IN}"' for i in shown) + "}"
 
 
-def prompt(chapter, ids=None):
+def _plain(paragraph):
+    return " ".join(s["text"] for s in paragraph["sentences"])
+
+
+def prompt(chapter, ids=None, context=()):
     """The prompt for the chapter. With `ids`, it asks again only for those quotations' speakers;
-    without, for the narrators and every quotation's speaker."""
+    without, for the narrators and every quotation's speaker. `context` paragraphs are shown ahead of
+    the chapter's, as text with no IDs."""
     every = quotation_ids(chapter)
     first = chapter["paragraphs"][0]["id"] if chapter["paragraphs"] else f"{chapter['id']}.p001"
     introduction = INTRODUCTION.format(paragraph=first, quotation=every[0] if every else f"{first}.q1")
     text = chapter_text(chapter)
+    if context:
+        text = CONTEXT.format(context="\n\n".join(_plain(p) for p in context), text=text)
     if ids is None:
         return FULL.format(introduction=introduction, paragraph=first, example=_example(every), text=text)
     return AGAIN.format(introduction=introduction, ids=", ".join(ids), example=_example(list(ids)), text=text)
@@ -226,25 +263,79 @@ def budget(quotations):
     return min(NARRATOR_TOKENS + TOKENS_PER_QUOTATION * quotations, MAX_NEW_TOKENS)
 
 
-def ask(model, chapter):
-    """Asks `model` about the chapter. Returns `(lines, narrators, answers)`: every quotation ID mapped
-    to a speaker or None, the narrator stretches, and the `Answer` of each ask."""
-    ids = quotation_ids(chapter)
-    paragraph_ids = [p["id"] for p in chapter["paragraphs"]]
-    answer = model.answer(prompt(chapter), budget(len(ids)))
-    answers = [answer]
-    lines, narrators = parse(answer.text, ids, paragraph_ids)
-    while answer.cut:
+def _context_before(paragraphs, start):
+    """The paragraphs just before `paragraphs[start]`, whole, at most `CONTEXT_CHARACTERS` of text."""
+    first, length = start, 0
+    while first and length + len(_plain(paragraphs[first - 1])) <= CONTEXT_CHARACTERS:
+        first -= 1
+        length += len(_plain(paragraphs[first]))
+    return paragraphs[first:start]
+
+
+def windows(chapter, tokens, window_tokens=WINDOW_TOKENS):
+    """The chapter's `Window`s, in book order: the whole chapter when `tokens(prompt)` is at most
+    `window_tokens`, else runs of paragraphs, each taking its next paragraph while its prompt, context
+    included, stays at most that. Every window has at least one paragraph."""
+    paragraphs = chapter["paragraphs"]
+    if len(paragraphs) < 2 or tokens(prompt(chapter)) <= window_tokens:
+        return [Window(chapter, [])]
+    result = []
+    start = 0
+    while start < len(paragraphs):
+        context = _context_before(paragraphs, start)
+        end = start + 1
+        while end < len(paragraphs) and tokens(
+                prompt(dict(chapter, paragraphs=paragraphs[start:end + 1]), context=context)) <= window_tokens:
+            end += 1
+        result.append(Window(dict(chapter, paragraphs=paragraphs[start:end]), context))
+        start = end
+    return result
+
+
+def _ask_window(model, window, window_tokens):
+    """`(lines, narrators, asked)` of one window, `asked` being the `Asked` of each ask."""
+    part, context = window
+    ids = quotation_ids(part)
+
+    def text_for(asked_ids=None):
+        return prompt(part, asked_ids, context)
+
+    answer = model.answer(text_for(), budget(len(ids)))
+    asked = [Asked(answer, model.memory())]
+    lines, narrators = parse(answer.text, ids, [p["id"] for p in part["paragraphs"]])
+    left_out = False  # whether the last re-ask had to leave quotations for the next one
+    while answer.cut or left_out:
         remaining = [i for i in ids if i not in lines]
         if not remaining:
             break
-        answer = model.answer(prompt(chapter, remaining), budget(len(remaining)))
-        answers.append(answer)
-        found, _ = parse(answer.text, remaining)
+        asking = list(remaining)
+        # A window that is over the limit even for one quotation is re-asked for all of them.
+        if model.tokens(text_for(remaining[:1])) <= window_tokens:
+            while len(asking) > 1 and model.tokens(text_for(asking)) > window_tokens:
+                asking.pop()
+        left_out = len(asking) < len(remaining)
+        answer = model.answer(text_for(asking), budget(len(asking)))
+        asked.append(Asked(answer, model.memory()))
+        found, _ = parse(answer.text, asking)
         if not found:
             break
         lines.update(found)
-    return {i: lines.get(i) for i in ids}, narrators, answers
+    return {i: lines.get(i) for i in ids}, narrators, asked
+
+
+def ask(model, chapter, window_tokens=WINDOW_TOKENS):
+    """Asks `model` about the chapter, window by window. Returns `(lines, narrators, asked)`: every
+    quotation ID mapped to a speaker or None, the narrator stretches, and for each window the `Asked`
+    of each of its asks."""
+    lines, narrators, asked = {}, [], []
+    for window in windows(chapter, model.tokens, window_tokens):
+        found, stretches, of_window = _ask_window(model, window, window_tokens)
+        lines.update(found)
+        asked.append(of_window)
+        for stretch in stretches:
+            if not narrators or stretch["name"] != narrators[-1]["name"]:
+                narrators.append(stretch)
+    return lines, narrators, asked
 
 
 def _stored(book_dir, chapter):
@@ -289,18 +380,37 @@ def _plural(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def _chapter_line(chapter, lines, narrators, asked):
+    """The `"chapter"` record's figures from the answers. Memory figures are the peaks over every ask,
+    and `window_allocated_mb` lists each window's."""
+    every = [a for window in asked for a in window]
+    line = {"chapter": chapter["id"], "title": chapter["title"], "quotations": len(lines),
+            "unattributed": sum(name is None for name in lines.values()), "narrators": len(narrators),
+            "windows": len(asked), "asks": len(every), "cut": any(window[-1].answer.cut for window in asked),
+            "prompt_tokens": max(a.answer.prompt_tokens for a in every),
+            "output_tokens": sum(a.answer.output_tokens for a in every)}
+    for key in every[0].memory:
+        line[key] = max(a.memory[key] for a in every)
+    if "allocated_mb" in line:
+        line["window_allocated_mb"] = [max(a.memory["allocated_mb"] for a in window) for window in asked]
+    return line
+
+
 def attribute(book_dir, *, model_folder, open_model, elite_running, pause_requested=None, numbers=None,
-              again=False, report=None, out=sys.stdout, clock=time.monotonic, wallclock=time.time):
+              again=False, report=None, out=sys.stdout, clock=time.monotonic, wallclock=time.time,
+              window_tokens=WINDOW_TOKENS):
     """Attributes the chosen chapters' quotations, those numbered or every chapter but front matter.
     Returns the number of chapters written.
 
     A book with speakers off is reported and left alone. `open_model()` is called only when there is
     a chapter to run; it returns an object with `answer(prompt, max_new_tokens)`, giving an `Answer`,
-    and `memory()`. `elite_running()` and `pause_requested()` are checked before that and before each
-    chapter, as `narration.narrate` checks them. `report(kind, text, record)` receives the `"plan"`
-    message and a `"chapter"` message after each chapter is written; by default `text` is printed to
-    `out`. A chapter's file is written whole when its answers are in, so a killed run loses at most
-    the chapter in progress. A chapter whose ask raises `TooLong` gets a `"skipped"` message instead.
+    `tokens(prompt)`, giving a prompt's token count, and `memory()`. A `window_tokens` other than the
+    default is for tests: `input_sha` does not record it. `elite_running()` and `pause_requested()`
+    are checked before that and before each chapter, as `narration.narrate` checks them.
+    `report(kind, text, record)` receives the `"plan"` message and a `"chapter"` message after each
+    chapter is written; by default `text` is printed to `out`. A chapter's file is written whole when every window's answers are in, so a killed run loses
+    at most the chapter in progress. A chapter with an ask that raises `TooLong` gets a `"skipped"`
+    message instead.
     """
     if report is None:
         def report(kind, text, record):
@@ -334,20 +444,19 @@ def attribute(book_dir, *, model_folder, open_model, elite_running, pause_reques
             narration.guard(elite_running, pause_requested)
             started = clock()
             try:
-                lines, narrators, answers = ask(llm, c)
+                lines, narrators, asked = ask(llm, c, window_tokens)
             except TooLong as e:
                 report("skipped", f"{c['id']} {c['title']}  not attributed: {e}  run {n}/{len(todo)}",
                        {"chapter": c["id"], "title": c["title"], "reason": str(e), "run_done": n, "run_total": len(todo)})
                 continue
             atomic.write_json(cast.speakers_path(book_dir, c["id"]),
                               record(c, model, lines, narrators, narration.utc_stamp(wallclock())))
-            unknown = sum(name is None for name in lines.values())
-            line = {"chapter": c["id"], "title": c["title"], "quotations": len(lines), "unattributed": unknown,
-                    "narrators": len(narrators), "asks": len(answers), "cut": answers[-1].cut,
-                    "prompt_tokens": answers[0].prompt_tokens, "output_tokens": sum(a.output_tokens for a in answers),
-                    "seconds": round(clock() - started, 1), "run_done": n, "run_total": len(todo), **llm.memory()}
+            line = dict(_chapter_line(c, lines, narrators, asked), seconds=round(clock() - started, 1),
+                        run_done=n, run_total=len(todo))
             peak = f"  peak {line['allocated_mb']:,} MB" if "allocated_mb" in line else ""
-            report("chapter", f"{c['id']} {c['title']}  {_plural(len(lines), 'quotation')}, {unknown} unattributed, "
+            cut_into = f"{line['windows']} windows, " if line["windows"] > 1 else ""
+            report("chapter", f"{c['id']} {c['title']}  {_plural(len(lines), 'quotation')}, "
+                              f"{line['unattributed']} unattributed, {cut_into}"
                               f"{_plural(len(narrators), 'narrator stretch')}  run {n}/{len(todo)}  "
                               f"{line['seconds']:.0f} s{peak}", line)
             made += 1
@@ -390,13 +499,20 @@ class GemmaModel:
             model_folder, device_map="cuda:0", dtype=torch.bfloat16, quantization_config=quantization)
         return cls(model, tokenizer, torch, cap=(cap_mb, free, total))
 
+    def _encoded(self, prompt):
+        text = self._tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False,
+                                                   add_generation_prompt=True, enable_thinking=False)
+        return self._tokenizer(text, return_tensors="pt", add_special_tokens=False)
+
+    def tokens(self, prompt):
+        """The number of tokens `answer` sends the model for `prompt`."""
+        return int(self._encoded(prompt)["input_ids"].shape[1])
+
     def answer(self, prompt, max_new_tokens):
         """The model's greedy answer to `prompt`, with thinking off. Raises `TooLong` when it runs out
         of GPU memory."""
         torch = self._torch
-        text = self._tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False,
-                                                   add_generation_prompt=True, enable_thinking=False)
-        inputs = self._tokenizer(text, return_tensors="pt", add_special_tokens=False).to("cuda:0")
+        inputs = self._encoded(prompt).to("cuda:0")
         prompt_tokens = int(inputs["input_ids"].shape[1])
         torch.cuda.reset_peak_memory_stats()
         try:
@@ -419,11 +535,16 @@ class GemmaModel:
 
 class FakeModel:
     """Answers from `respond(prompt, max_new_tokens)`, which returns the text, or a `(text, cut)` pair.
-    By default every quotation of the prompt is given to "Mr. Lorry". Records each prompt in `prompts`."""
+    By default every quotation of the prompt is given to "Mr. Lorry". Records each prompt in `prompts`.
+    Counts a prompt's tokens with `count(prompt)`, by default a third of its characters."""
 
-    def __init__(self, respond=None):
+    def __init__(self, respond=None, count=None):
         self.respond = respond or self._everyone
+        self.count = count or (lambda prompt: len(prompt) // 3)
         self.prompts = []
+
+    def tokens(self, prompt):
+        return self.count(prompt)
 
     @staticmethod
     def _everyone(prompt, max_new_tokens):
@@ -435,7 +556,7 @@ class FakeModel:
         self.prompts.append(prompt)
         result = self.respond(prompt, max_new_tokens)
         text, cut = result if isinstance(result, tuple) else (result, False)
-        return Answer(text, cut)
+        return Answer(text, cut, self.tokens(prompt))
 
     def memory(self):
         return {}

@@ -1,7 +1,9 @@
 import json
 import os
+import re
 import tempfile
 import unittest
+from unittest import mock
 
 from booknar import atomic, cast, narration, parts, speakers
 from booknar.guard import EliteRunning
@@ -28,6 +30,30 @@ def killed_after(n, respond):
         return respond(prompt, max_new_tokens)
     return respond_or_die
 
+CONTEXT_HEADING = "The end of what came before, for context only. Do not answer for it:"
+OWN_HEADING = "The part to answer for:"
+
+
+def paragraph(n, text):
+    pid = f"c004.p{n:03d}"
+    return {"id": pid, "sentences": [{"id": f"{pid}.s001", "text": text}]}
+
+
+def long_chapter(count=12):
+    """`count` paragraphs of one quotation each, all of one length."""
+    return {"id": "c004", "title": "CHAPTER IV.", "sha256": "1" * 64,
+            "paragraphs": [paragraph(n, f"“Line {n:02d},” said speaker {n:02d}, " + "and so on " * 20 + "again.")
+                           for n in range(1, count + 1)]}
+
+
+def tokens(prompt):
+    return speakers.FakeModel().tokens(prompt)
+
+
+def asked_ids(prompt):
+    """The quotation IDs marked in the prompt's chapter text."""
+    return re.findall(r"\[(c\d+\.p\d+\.q\d+)\]“", prompt.split("CHAPTER:", 1)[1])
+
 
 class Stage(unittest.TestCase):
     def setUp(self):
@@ -41,7 +67,8 @@ class Stage(unittest.TestCase):
         self.opened = 0
         cast.set_speakers(self.book_dir, True)
 
-    def run_stage(self, model=None, numbers=(C004,), again=False, elite=lambda: [], paused=None, folder=None):
+    def run_stage(self, model=None, numbers=(C004,), again=False, elite=lambda: [], paused=None, folder=None,
+                  **options):
         self.model = model or speakers.FakeModel()
         self.messages = []
 
@@ -51,7 +78,8 @@ class Stage(unittest.TestCase):
         return speakers.attribute(self.book_dir, model_folder=folder or self.model_folder, open_model=open_model,
                                   elite_running=elite, pause_requested=paused,
                                   numbers=set(numbers) if numbers is not None else None, again=again,
-                                  report=lambda kind, text, record: self.messages.append((kind, text, record)))
+                                  report=lambda kind, text, record: self.messages.append((kind, text, record)),
+                                  **options)
 
     def stored(self, chapter_id="c004"):
         with open(cast.speakers_path(self.book_dir, chapter_id), encoding="utf-8") as f:
@@ -294,6 +322,188 @@ class Stage(unittest.TestCase):
         self.assertEqual(speakers.identity(os.path.join(self.root, "elsewhere", "gemma") + os.sep),
                          {"backend": "transformers", "model": "gemma", "revision": None, "quantization": "bnb-nf4"})
 
+
+    # Long chapters
+
+    def in_windows(self, chapter, limit=900, context=500):
+        """`chapter` cut at `limit` tokens with `context` characters of context."""
+        with mock.patch.object(speakers, "CONTEXT_CHARACTERS", context):
+            return speakers.windows(chapter, tokens, limit)
+
+    def test_a_chapter_at_the_limit_gets_the_prompt_for_the_whole_chapter(self):
+        chapter = long_chapter()
+        whole = speakers.prompt(chapter)
+        model = speakers.FakeModel()
+        speakers.ask(model, chapter, tokens(whole))
+        self.assertEqual(model.prompts, [whole])
+        self.assertNotIn(CONTEXT_HEADING, whole)
+        self.assertGreater(len(speakers.windows(chapter, tokens, tokens(whole) - 1)), 1)
+
+    def test_a_longer_chapter_is_cut_at_paragraph_boundaries_into_prompts_within_the_limit(self):
+        chapter = long_chapter()
+        cut = self.in_windows(chapter)
+        self.assertGreater(len(cut), 2)
+        self.assertEqual([p for w in cut for p in w.chapter["paragraphs"]], chapter["paragraphs"])
+        end = 0
+        for window in cut:
+            self.assertLessEqual(tokens(speakers.prompt(window.chapter, context=window.context)), 900)
+            end += len(window.chapter["paragraphs"])
+            if end < len(chapter["paragraphs"]):
+                more = dict(chapter, paragraphs=window.chapter["paragraphs"] + [chapter["paragraphs"][end]])
+                self.assertGreater(tokens(speakers.prompt(more, context=window.context)), 900)
+
+    def test_each_quotation_is_asked_of_one_window_and_context_paragraphs_carry_no_ids(self):
+        chapter = long_chapter()
+        model = speakers.FakeModel()
+        with mock.patch.object(speakers, "CONTEXT_CHARACTERS", 500):
+            lines, _, asked = speakers.ask(model, chapter, 900)
+        self.assertEqual(len(asked), len(model.prompts))
+        self.assertEqual([q for p in model.prompts for q in asked_ids(p)], speakers.quotation_ids(chapter))
+        self.assertEqual(set(lines.values()), {"Mr. Lorry"})
+        self.assertNotIn(CONTEXT_HEADING, model.prompts[0])
+        for prompt in model.prompts[1:]:
+            context = prompt.split(CONTEXT_HEADING, 1)[1].split(OWN_HEADING, 1)[0]
+            self.assertNotIn("[c004", context)
+            self.assertIn("said speaker", context)
+
+    def test_every_prompts_example_answer_gives_a_stand_in_name_and_not_an_ellipsis(self):
+        chapter = long_chapter()
+        model = speakers.FakeModel(lambda prompt, limit: ('{"lines": {', True))
+        speakers.ask(model, chapter)
+        with mock.patch.object(speakers, "CONTEXT_CHARACTERS", 500):
+            speakers.ask(model, chapter, 900)
+        self.assertGreater(len(model.prompts), 4)
+        for prompt in model.prompts:
+            self.assertIn('": "speaker name"', prompt)
+            self.assertNotIn('": "…"', prompt)
+
+    def test_a_speaker_given_as_the_examples_stand_in_is_unattributed(self):
+        lines, _ = speakers.parse('{"lines": {"c004.p016.q1": "speaker name"}}', C004_QUOTATIONS)
+        self.assertEqual(lines, {"c004.p016.q1": None})
+
+    def test_context_is_the_whole_paragraphs_before_a_window_up_to_the_limit(self):
+        chapter = long_chapter()
+        length = len(chapter["paragraphs"][0]["sentences"][0]["text"])
+        for characters, count in ((length - 1, 0), (length, 1), (2 * length - 1, 1), (2 * length, 2)):
+            window = self.in_windows(chapter, limit=900, context=characters)[1]
+            start = chapter["paragraphs"].index(window.chapter["paragraphs"][0])
+            self.assertEqual(window.context, chapter["paragraphs"][start - count:start], characters)
+
+    def test_a_paragraph_over_the_limit_is_a_window_of_its_own(self):
+        chapter = long_chapter(3)
+        cut = speakers.windows(chapter, tokens, 1)
+        self.assertEqual([w.chapter["paragraphs"] for w in cut], [[p] for p in chapter["paragraphs"]])
+
+    def test_asking_again_after_a_cut_answer_sends_only_that_window(self):
+        chapter = long_chapter()
+        replies = []
+
+        def respond(prompt, limit):
+            replies.append(prompt)
+            if len(replies) == 1:
+                return '{"lines": {"' + asked_ids(prompt)[0] + '": "Lucie"', True
+            return answer({q: "Mr. Lorry" for q in speakers.quotation_ids(chapter)})
+        model = speakers.FakeModel(respond)
+        with mock.patch.object(speakers, "CONTEXT_CHARACTERS", 500):
+            lines, _, asked = speakers.ask(model, chapter, 900)
+        first, again = model.prompts[0], model.prompts[1]
+        self.assertEqual(again.split("CHAPTER:", 1)[1], first.split("CHAPTER:", 1)[1])
+        self.assertEqual([len(w) for w in asked], [2] + [1] * (len(asked) - 1))
+        self.assertEqual(lines[speakers.quotation_ids(chapter)[0]], "Lucie")
+        self.assertEqual(set(lines.values()), {"Lucie", "Mr. Lorry"})
+
+    def test_asking_again_lists_no_more_quotations_than_fit_and_asks_the_rest_after(self):
+        chapter = long_chapter(40)
+        ids = speakers.quotation_ids(chapter)
+        limit = tokens(speakers.prompt(chapter))
+
+        def count(prompt):
+            # A re-ask counts as over the limit when it lists more than 25 quotations.
+            if "Narrators" in prompt:
+                return tokens(prompt)
+            listed = prompt.split("if it is a thought): ", 1)[1].split(".\n", 1)[0]
+            return limit + (len(listed.split(", ")) > 25)
+
+        def respond(prompt, budget):
+            if "Narrators" in prompt:
+                return '{"lines": {', True
+            return answer({q: "Mr. Lorry" for q in ids})
+        model = speakers.FakeModel(respond, count)
+        lines, _, _ = speakers.ask(model, chapter, limit)
+        self.assertEqual(len(model.prompts), 3)
+        self.assertIn(", ".join(ids[:25]) + ".", model.prompts[1])
+        self.assertIn(", ".join(ids[25:]) + ".", model.prompts[2])
+        self.assertTrue(all(model.tokens(p) <= limit for p in model.prompts))
+        self.assertEqual(set(lines.values()), {"Mr. Lorry"})
+
+    def test_a_window_over_the_limit_by_itself_is_asked_again_for_all_its_quotations_at_once(self):
+        chapter = long_chapter(1)
+        chapter["paragraphs"] = [paragraph(1, " ".join(f"“Line {n}.”" for n in range(1, 6)))]
+        ids = speakers.quotation_ids(chapter)
+        replies = iter([('{"lines": {', True), (answer({q: "Mr. Lorry" for q in ids}), False)])
+        model = speakers.FakeModel(lambda prompt, limit: next(replies))
+        lines, _, _ = speakers.ask(model, chapter, 1)
+        self.assertEqual(len(model.prompts), 2)
+        self.assertIn(", ".join(ids) + ".", model.prompts[1])
+        self.assertEqual(set(lines.values()), {"Mr. Lorry"})
+
+    def test_narrator_stretches_join_with_a_repeated_name_merged_and_a_missing_start_carried_over(self):
+        chapter = long_chapter()
+        with mock.patch.object(speakers, "CONTEXT_CHARACTERS", 500):
+            starts = [w.chapter["paragraphs"][0]["id"] for w in speakers.windows(chapter, tokens, 900)]
+            later = f"c004.p{int(starts[2][-3:]) + 1:03d}"
+            stretches = iter([[(starts[0], "Lucie")], [(starts[1], "Lucie")], [(later, "Mr. Lorry")]])
+            model = speakers.FakeModel(lambda prompt, limit: answer({}, next(stretches, [])))
+            _, narrators, _ = speakers.ask(model, chapter, 900)
+        self.assertEqual(narrators, [{"from": starts[0], "name": "Lucie"}, {"from": later, "name": "Mr. Lorry"}])
+
+    def test_a_chapter_asked_in_windows_is_written_once_and_reports_them(self):
+        class Measured(speakers.FakeModel):
+            def memory(self):
+                return {"allocated_mb": 9000 + len(self.prompts), "reserved_mb": 10000}
+        model = Measured()
+        self.assertEqual(self.run_stage(model, window_tokens=1800), 1)
+        kind, text, record = self.messages[-1]
+        count = len(model.prompts)
+        self.assertGreater(count, 1)
+        self.assertEqual(sorted(self.stored()["lines"]), sorted(C004_QUOTATIONS))
+        self.assertEqual((record["windows"], record["asks"], record["cut"]), (count, count, False))
+        self.assertEqual(record["prompt_tokens"], max(model.tokens(p) for p in model.prompts))
+        self.assertEqual(record["window_allocated_mb"], [9001 + n for n in range(count)])
+        self.assertEqual(record["allocated_mb"], 9000 + count)
+        self.assertIn(f", {count} windows, ", text)
+
+    def test_a_cut_last_answer_in_any_window_marks_the_chapter_cut(self):
+        fake = speakers.FakeModel()
+        calls = []
+
+        def respond(prompt, limit):
+            calls.append(prompt)
+            return ('{"lines": {', True) if len(calls) <= 2 else fake.respond(prompt, limit)
+        self.run_stage(speakers.FakeModel(respond), window_tokens=1800)
+        self.assertGreater(self.messages[-1][2]["windows"], 1)
+        self.assertTrue(self.messages[-1][2]["cut"])
+
+    def test_a_window_too_long_for_the_card_leaves_the_chapter_without_a_file(self):
+        fake = speakers.FakeModel()
+
+        def respond(prompt, limit):
+            if CONTEXT_HEADING in prompt:
+                raise speakers.TooLong("a 9,000-token prompt does not fit in the GPU's memory")
+            return fake.respond(prompt, limit)
+        model = speakers.FakeModel(respond)
+        self.assertEqual(self.run_stage(model, window_tokens=1800), 0)
+        self.assertEqual(len(model.prompts), 2)
+        self.assertFalse(os.path.exists(cast.speakers_path(self.book_dir, "c004")))
+        self.assertEqual([k for k, _, _ in self.messages], ["plan", "skipped"])
+
+    def test_input_sha_changes_with_the_window_and_context_limits(self):
+        model = speakers.identity(self.model_folder)
+        seen = {speakers.input_sha(self.chapter, model)}
+        for name in ("WINDOW_TOKENS", "CONTEXT_CHARACTERS"):
+            with mock.patch.object(speakers, name, getattr(speakers, name) + 1):
+                seen.add(speakers.input_sha(self.chapter, model))
+        self.assertEqual(len(seen), 3)
 
 if __name__ == "__main__":
     unittest.main()

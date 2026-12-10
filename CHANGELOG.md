@@ -8,15 +8,17 @@
 
 ## Unreleased
 
+- Changed: long chapters, such as chapter 33 of The Count of Monte Cristo, are now attributed in
+  parts of whole paragraphs, each with some earlier paragraphs for context. Before, such a chapter ran
+  the GPU out of memory and was left without speakers.
+
 - Added: `python -m booknar speakers --book <folder>` runs Gemma 4 on each chapter of a book with
   speakers on and writes who speaks each quotation and who narrates each stretch to
   `speakers/<chapter>.json`, which narration then reads. A rerun skips chapters whose text has not
   changed; a chapter attributed with an older prompt or model runs again only with `--again`, and
   lines you assigned are never changed. Adding a narration job for such a book puts a speakers job
   ahead of it in the queue; a voice design job pauses it after its chapter. On chapter 4 of A Tale of
-  Two Cities Gemma named the speaker of all 82 quotations. A chapter too long for the card's memory,
-  such as several in The Count of Monte Cristo, is reported as not attributed and keeps waiting for
-  its speakers.
+  Two Cities Gemma named the speaker of all 82 quotations.
 
 - Added: `python -m booknar setup --data <folder> --llm` also sets up speaker attribution: it installs
   the language model packages into `runtime-llm` and downloads Gemma 4 12B (about 24 GB) into
