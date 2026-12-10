@@ -84,9 +84,19 @@ class Settings(unittest.TestCase):
     def test_the_example_file_names_every_key(self):
         with open(os.path.join(settings.REPO, "settings.example.json"), encoding="utf-8") as f:
             example = json.load(f)
-        self.assertEqual(set(example), {"python", "base_model", "design_model", "speakers_model", "pip_wheel",
-                                        *settings.DEFAULTS})
+        self.assertEqual(set(example), {"python", "base_model", "design_model", "speakers_model", "speakers_setup",
+                                        "pip_wheel", *settings.DEFAULTS})
         self.assertEqual(example["guarded_programs"], ["EliteDangerous64.exe"])
+
+    def test_speakers_run_with_these_settings_when_speakers_setup_is_absent_or_empty(self):
+        for data in ({}, {"speakers_setup": ""}):
+            config = settings.Settings(data=data)
+            self.assertIs(config.for_speakers(), config)
+
+    def test_speakers_run_with_the_settings_of_the_folder_that_speakers_setup_names(self):
+        path = os.path.join(settings.REPO, "settings.json")
+        found = settings.Settings(path, data={"speakers_setup": "other"}).for_speakers()
+        self.assertEqual(found.path, os.path.join(settings.REPO, "other", "settings.json"))
 
     def test_no_module_names_a_path_on_the_maintainers_machine(self):
         for path in glob.glob(os.path.join(settings.REPO, "booknar", "**", "*.*"), recursive=True):

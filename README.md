@@ -41,6 +41,8 @@ The machine's paths are in `settings.json` in the repository root, which git ign
 | `python` | The Python that has PyTorch and `qwen_tts` | required to narrate or design |
 | `base_model` | The Qwen3-TTS 1.7B Base model folder | required to narrate |
 | `design_model` | The Qwen3-TTS 1.7B VoiceDesign model folder | required to design a voice |
+| `speakers_model` | The Gemma 4 12B model folder | required to find speakers without `speakers_setup` |
+| `speakers_setup` | A folder that `setup --llm` filled, to find speakers with | none |
 | `hf_home` | `HF_HOME` for the worker | `.hf-home` |
 | `books` | The books folder `serve` uses; the page can change it | `books` |
 | `ffmpeg` | ffmpeg, with libopus | `ffmpeg`, on PATH |
@@ -99,7 +101,7 @@ prints the cap; a batch that would need more is made again one part at a time:
 `speakers` finds who speaks each quotation of a book with speakers on, and who narrates each stretch
 of a chapter, with Gemma 4 12B on the GPU. It needs the speaker attribution setup (`setup --llm`,
 below, about 24 GB to download) and reads the language model's packages from the folder that holds
-the settings file. Each
+the settings file, or from the folder that `speakers_setup` names. Each
 chapter is sent to Gemma alone, with its paragraphs and quotations numbered, and the answer is written
 to `books/moby-dick/speakers/c019.json`; a quotation Gemma cannot place has no speaker, and is read in
 the narration voice. Without `--chapters`, every chapter but the front matter is attributed. A rerun
@@ -216,7 +218,13 @@ revision into `models/gemma-4-12B-it-qat-q4_0-unquantized`, then sets `speakers_
 is used. The disk refusal counts these steps, about 23 GB more on disk. Each step is recorded and
 skipped on the next run as narration's are, and a changed `requirements-llm.txt` reinstalls only
 `runtime-llm`. Setup without `--llm`, and **Set up narration**, neither install nor ask for them.
-**Find speakers** on the **Speakers** page, below, runs `setup --llm` too. Once narration's own steps
+
+`speakers_setup` in `settings.json` names a folder that `setup --llm` has already filled, such as one
+made for another checkout or for testing. Speaker attribution then runs with that folder's `python`,
+packages and `speakers_model`, and narration keeps the Python and models this file names. **Find
+speakers** downloads nothing while it is set.
+
+**Find speakers** on the **Speakers** page, below, runs `setup --llm` too, unless `speakers_setup` is set. Once narration's own steps
 are installed, it may run while the queue is started, and the queue may start while it runs: it writes
 only `runtime-llm` and the Gemma folder, which narration does not read. While one of narration's steps
 is pending, it is refused and refuses the queue as **Set up narration** does.

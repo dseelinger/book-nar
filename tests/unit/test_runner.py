@@ -705,6 +705,26 @@ class SpeakersJobs(unittest.TestCase):
     def modules(self):
         return [c[c.index("-m") + 1].removeprefix("booknar.") for c in self.commands]
 
+    def test_a_speakers_job_runs_with_the_install_that_speakers_setup_names(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        atomic.write_json(os.path.join(tmp.name, "settings.json"),
+                          {"python": "llm-python.exe", "speakers_model": "gemma"})
+        self.queue.add("moby-dick", "1")
+        self.workers = [Worker(batches=0, extra=[chapter_line(1, 1)]), Worker()]
+        r = runner.Runner(self.queue, config=config(dict(CONFIG, speakers_setup=tmp.name)), start=self.start,
+                          elite_running=lambda: self.elite, gpu_memory=lambda: (16303, 2403),
+                          finisher=lambda *a, **kw: (lambda chapter: True), echo=None)
+        self.addCleanup(r.close, 5)
+        r.run()
+        r.start()
+        wait_for(lambda: not self.queue.jobs() and r.status()["state"] == "idle")
+        speakers, narrate = self.commands
+        self.assertEqual(speakers[0], "llm-python.exe")
+        self.assertEqual(speakers[speakers.index("--model") + 1], os.path.join(tmp.name, "gemma"))
+        self.assertEqual(json.loads(speakers[speakers.index("--path") + 1]), runtime.llm_path(tmp.name))
+        self.assertEqual(narrate[0], CONFIG["python"])
+
     def test_a_speakers_job_runs_the_speakers_worker_then_the_narration_job(self):
         self.queue.add("moby-dick", "1")
         self.workers = [Worker(batches=0, extra=[chapter_line(1, 1)]), Worker()]

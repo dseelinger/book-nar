@@ -423,6 +423,15 @@ class Setup(Case):
         self.process.released.set()
         self.llm.wait(5)
 
+    def test_with_speakers_setup_naming_an_install_finding_speakers_runs_no_setup(self):
+        self.api.config = settings.Settings(os.path.join(self.data, "settings.json"),
+                                            data={"python": "python", "speakers_setup": "other"})
+        self.runner.queue.set_running(True)
+        self.assertIsNone(self.view()["setup"])
+        status, reply = self.post("find")
+        self.assertEqual((status, reply["setup"], self.spawned), (201, False, []))
+        self.assertEqual(reply["job"]["book"], "tale")
+
     def test_setup_llm_runs_after_a_confirmation_and_then_the_speakers_job_is_queued(self):
         self.narration_installed()
         status, message = self.post("find")

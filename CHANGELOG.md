@@ -14,6 +14,9 @@
   paragraph; and assigns the lines that have no speaker. Library cards show "Finding speakers" and "N
   lines to review". `speakers assign` assigns a line from a console.
 
+- Added: a `speakers_setup` setting names a folder that `setup --llm` already filled. Speakers are
+  then found with its Python and Gemma, nothing is downloaded, and narration is left as it is.
+
 - Fixed: a story that stops and starts again keeps its teller when Gemma calls the teller by another
   name of the same character, such as "Signor Pastrini" for Pastrini.
 

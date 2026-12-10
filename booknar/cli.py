@@ -183,9 +183,10 @@ def run_speakers(args):
     config = settings.Settings(args.settings)
     programs = config.guarded_programs
     hf_home = config.hf_home
-    command = supervisor.speakers_command(args.book, model=config.speakers_model, chapters=args.chapters,
-                                          again=args.again, path=runtime.llm_path(os.path.dirname(config.path)),
-                                          python=config.python, guarded=programs)
+    llm = config.for_speakers()
+    command = supervisor.speakers_command(args.book, model=llm.speakers_model, chapters=args.chapters,
+                                          again=args.again, path=runtime.llm_path(os.path.dirname(llm.path)),
+                                          python=llm.python, guarded=programs)
     return supervisor.supervise(command, batch=1, min_free_mb=gpu.SPEAKERS_FREE_MB, need_for="speaker attribution",
                                 on_elite=args.on_elite, elite_running=lambda: guard.running(programs),
                                 gpu_memory=gpu.memory, start=lambda c: supervisor.start_process(c, hf_home),

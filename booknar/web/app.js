@@ -1800,8 +1800,8 @@ function findSpeakers() {
   const setup = speakers.view.setup;
   const download = !!setup && setup.needed && !setup.running;
   if (download) {
-    const narration = setup.narration ? " Narration is not set up either, so this also downloads about 11 GB of "
-      + "PyTorch and Qwen3-TTS, and settings.json will name the Python and the models that setup installs." : "";
+    const narration = setup.narration ? " This also downloads about 11 GB of PyTorch and Qwen3-TTS that setup "
+      + "installs for itself, and settings.json will then name that Python and those models." : "";
     if (!confirm(`Finding speakers needs Gemma, which is not set up: about 24 GB to download into ${setup.folder}.`
       + `${narration} Download it and then find the speakers?`)) return;
   }

@@ -295,9 +295,10 @@ class Runner:
                                    halt=self._halted, on_message=self._message, unit="candidates",
                                    verb="designed")
         if jobs.kind(job) == jobs.SPEAKERS:
-            command = supervisor.speakers_command(folder, chapters=job["chapters"], model=config.speakers_model,
-                                                  path=runtime.llm_path(os.path.dirname(config.path)),
-                                                  python=config.python, guarded=config.guarded_programs)
+            llm = config.for_speakers()
+            command = supervisor.speakers_command(folder, chapters=job["chapters"], model=llm.speakers_model,
+                                                  path=runtime.llm_path(os.path.dirname(llm.path)),
+                                                  python=llm.python, guarded=config.guarded_programs)
             return self._supervise(command, batch=1, min_free_mb=gpu.SPEAKERS_FREE_MB,
                                    need_for="speaker attribution", elite_running=self._check_elite,
                                    gpu_memory=self._gpu_memory, start=self._started, sleep=self._sleep,

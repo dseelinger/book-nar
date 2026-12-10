@@ -502,6 +502,12 @@ class Api:
         library.empty(trash)
         return js(200, self.library.view(self.runner.queue_view()))
 
+    def speakers_install(self):
+        """`llm_setup`, or None while `speakers_setup` names the install to use."""
+        if self.config is not None and self.config.for_speakers() is not self.config:
+            return None
+        return self.llm_setup
+
     def speakers(self, m):
         """The Speakers page's data for a book, its unattributed lines, or a chapter's paragraphs."""
         name = m.group(1)
@@ -514,10 +520,9 @@ class Api:
             return js(200, {"paragraphs": casting.paragraphs(folder, m.group(3))})
         view = self.runner.queue_view()
         queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.SPEAKERS and j["book"] == name]
-        setup = None
-        if self.llm_setup is not None:
-            setup = dict(self.llm_setup.status(), running=self.llm_setup.running,
-                         narration=self.llm_setup.narration_pending())
+        setup, llm = None, self.speakers_install()
+        if llm is not None:
+            setup = dict(llm.status(), running=llm.running, narration=llm.narration_pending())
             if not setup["running"] and setup["state"] in ("failed", "stopped"):
                 self._awaiting.clear()
         return js(200, dict(casting.view(folder), book=name, title=narration.load_book(folder)["title"],
@@ -568,7 +573,7 @@ class Api:
         with self._narrators:
             if self.book_folder(name) is None:
                 raise jobs.NotFound(f"no book {name}")
-            llm = self.llm_setup
+            llm = self.speakers_install()
             if llm is None or not (llm.running or llm.status()["needed"]):
                 return js(201, {"setup": False, "job": self.queue_speakers(name)})
             if not llm.running:

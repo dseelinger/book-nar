@@ -17,7 +17,7 @@ from booknar.guard import ELITE
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILE = os.path.join(REPO, "settings.json")
 PROGRAMS = ("python", "ffmpeg")
-FOLDERS = ("base_model", "design_model", "speakers_model", "hf_home", "books")
+FOLDERS = ("base_model", "design_model", "speakers_model", "speakers_setup", "hf_home", "books")
 FILES = ("pip_wheel",)
 DEFAULTS = {"hf_home": ".hf-home", "books": "books", "ffmpeg": "ffmpeg", "guarded_programs": [ELITE]}
 
@@ -91,6 +91,13 @@ class Settings:
         data = dict(Settings(self.path)._read(next(iter(values), "")))
         data.update(values)
         atomic.write_json(os.path.realpath(self.path), data)
+
+    def for_speakers(self):
+        """The settings speaker attribution runs with: those in the folder that `speakers_setup` names,
+        or these when it is absent or empty."""
+        if self._read("speakers_setup").get("speakers_setup") in (None, ""):
+            return self
+        return Settings(os.path.join(self.get("speakers_setup"), "settings.json"))
 
     def reload(self):
         """Reads the file again on the next use. Does nothing when `data` was given."""

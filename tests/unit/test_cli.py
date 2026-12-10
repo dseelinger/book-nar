@@ -112,6 +112,23 @@ class Commands(unittest.TestCase):
                          (12600, "speaker attribution", "stop", "chapters"))
         self.assertIsNone(kw["held"]())
 
+    def test_speakers_runs_the_install_that_speakers_setup_names(self):
+        data = os.path.join(os.path.dirname(self.settings), "llm")
+        os.makedirs(data)
+        with open(os.path.join(data, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"python": "llm-python.exe", "speakers_model": "models/gemma"}, f)
+        self.write_settings(python="python.exe", speakers_setup="llm", guarded_programs=["a.exe"])
+        with mock.patch("booknar.supervisor.supervise", return_value=0) as supervise:
+            code, _, _ = self.run_cli("speakers", "--book", self.book_dir)
+        self.assertEqual(code, 0)
+        (command,), _ = supervise.call_args
+        self.assertEqual(command[0], "llm-python.exe")
+        self.assertEqual(command[command.index("--model") + 1], os.path.join(data, "models", "gemma"))
+        self.assertEqual(json.loads(command[command.index("--path") + 1]),
+                         [os.path.join(data, "runtime-llm", "site-packages"),
+                          os.path.join(data, "runtime", "site-packages")])
+        self.assertEqual(command[command.index("--guarded") + 1], '["a.exe"]')
+
     def test_speakers_with_on_elite_stop_exits_three_while_elite_runs(self):
         self.write_settings(python="python.exe", speakers_model="models/gemma")
         with mock.patch("booknar.guard.running", return_value=[guard.ELITE]), \
