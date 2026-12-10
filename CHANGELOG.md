@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+- Added: **Listen** names who speaks each quotation of the current sentence, and **Wrong speaker**
+  assigns it to another character or to the narrator and queues the chapter. **Listen** now marks
+  every sentence that is waiting to be recorded or encoded again, including after a voice change, not
+  only the ones flagged with **Sounds wrong?**.
+
 - Added: a **Speakers** page for each book, opened from its card. It finds who speaks each line,
   downloading Gemma first when it is not set up; lists the characters and the other names Gemma
   proposed; gives a character a voice, designed or taken from another book; marks who narrates from a

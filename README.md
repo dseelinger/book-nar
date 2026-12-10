@@ -350,6 +350,11 @@ again whole, and turns them off after a confirmation.
   before. Assign one to a character or to the narrator, or all of a chapter's at once, such as the
   creature's story in chapters 16 to 19 of Frankenstein.
 
+A wrong speaker can also be fixed where it is heard: **Listen** names who speaks each quotation of the
+current sentence, and **Wrong speaker** assigns that quotation to another character or to the
+narrator. It also queues the chapter when something in it then has to be recorded or encoded again,
+and the sentence is marked until the chapter's file holds the new recording.
+
 A change generates again only the parts whose voice changes. The page says how many, and **Narrate**
 queues the book and starts the queue. Names can be added and lines assigned while the book is being
 narrated. A line can also be assigned from a console, by a character's name or any other name of

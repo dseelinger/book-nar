@@ -41,7 +41,9 @@ name for one; `voice` gives a character a voice; `assign` says who speaks a line
 unattributed line of a chapter; `narrator` marks the narrator from a paragraph. `off` and `voice`
 only count what they would generate again when `preview` is true, and otherwise need `confirm` set to
 that number. Both are refused while the book is being narrated. The others answer with `again`, the
-number of parts to be generated again.
+number of parts to be generated again. `reassign` is Listen's `assign` of one `quotation`: it also
+queues the quotation's chapter, as `/api/flag` does, when a sentence of the chapter is then shown as
+flagged, and answers `{"flagged", "job"}`.
 `GET /api/voice/<book>?character=<id>` is the Voice page's data for a character, and
 `/api/voice/<book>/voices/<voice hash>.wav` a character voice's clip.
 
@@ -85,7 +87,7 @@ LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio
 VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)"
                    r"(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines)|/voices/([0-9a-f]{64})\.wav)?$")
 SPEAKERS = re.compile(r"^/api/speakers/([A-Za-z0-9][A-Za-z0-9._-]*)"
-                      r"(?:/(review)|/chapters/(c\d+)|/(find|off|character|name|voice|assign|narrator))?$")
+                      r"(?:/(review)|/chapters/(c\d+)|/(find|off|character|name|voice|assign|reassign|narrator))?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
@@ -479,13 +481,28 @@ class Api:
             number, _ = narration.flag(folder, sentence)
         except (narration.NarrationError, OSError) as e:
             raise jobs.QueueError(str(e)) from None
+        job, queued = self.queue_chapter(name, number)
+        return js(201 if queued else 200, {"sentence": sentence, "job": job, "queued": queued})
+
+    def queue_chapter(self, name, number):
+        """`(job, queued)`: a job that is not running and narrates chapter `number` of the book alone,
+        added when there is none."""
         view = self.runner.queue_view()
         for job in view["jobs"]:
             if jobs.kind(job) == jobs.NARRATE and job["book"] == name and job["chapters"] == str(number) \
                     and job["id"] != view["active"]:
-                return js(200, {"sentence": sentence, "job": job, "queued": False})
-        job = self.queue.add(name, str(number), REDO_BATCH)
-        return js(201, {"sentence": sentence, "job": job, "queued": True})
+                return job, False
+        return self.queue.add(name, str(number), REDO_BATCH), True
+
+    def reassign(self, name, folder, quotation, character):
+        """Assigns the quotation and queues its chapter when a sentence of it is then shown as
+        flagged."""
+        cast.assign_line(folder, quotation, character)
+        chapter_id = quotation.split(".")[0]
+        number = next(n for n, c in enumerate(narration.load_book(folder)["chapters"]) if c["id"] == chapter_id)
+        waiting = listen.flagged(folder, chapter_id)
+        job = self.queue_chapter(name, number)[0] if waiting else None
+        return js(200, {"flagged": waiting, "job": job})
 
     def delete_book(self, name):
         """Deletes the book `name` and removes its jobs from the queue. Refused, leaving both as they
@@ -545,6 +562,8 @@ class Api:
         folder = self.book_folder(name)
         if folder is None:
             raise jobs.NotFound(f"no book {name}")
+        if action == "reassign":
+            return self.reassign(os.path.basename(folder), folder, data.get("quotation"), data.get("character"))
         before = casting.resolver(folder)
         before.assigned()
         chapters = None  # the chapters the change can touch; None for all of them

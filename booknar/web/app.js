@@ -764,6 +764,8 @@ const FLAG_NOTE = "The highlighted sentence will be recorded again the next time
 const listen = {
   book: null, contents: null, chapter: null, sentences: [], current: -1, resume: null, heard: false,
   playing: false, loads: 0, opens: 0, drawn: null,
+  // fixing: the sentence whose speaker is being changed. lines: what the speaker list was drawn from.
+  fixing: null, lines: "",
 };
 
 function savedPosition() {
@@ -814,6 +816,7 @@ async function openBook(name, sentenceId) {
   });
   listen.opens++;
   listen.loads++;
+  listen.fixing = null;
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
@@ -894,6 +897,7 @@ async function openChapter(id, sentenceId, play) {
     return;
   }
   listen.chapter = chapter;
+  listen.fixing = null;
   listenMessage("");
   showText(chapter);
   showBook();
@@ -984,6 +988,54 @@ function sync() {
   $("flag").disabled = !s || marked;
   setText($("flag-text"), marked ? "Sentence marked" : "Sounds wrong?");
   setText($("flag-note"), marked ? FLAG_NOTE : "");
+  showLineSpeakers();
+}
+
+// Who speaks each quotation of the current sentence, or of the one being fixed; redrawn only when
+// that changes, so an open choice is left alone.
+function showLineSpeakers() {
+  const data = listen.chapter && listen.chapter.speakers;
+  const current = listen.sentences[listen.current];
+  const id = listen.fixing || (current && current.id);
+  const lines = (data && data.sentences[id]) || [];
+  const key = JSON.stringify([id, lines, listen.fixing, data && data.characters]);
+  if (key === listen.lines) return;
+  listen.lines = key;
+  const list = $("line-speakers");
+  list.hidden = !lines.length;
+  list.replaceChildren(...lines.map((line) => lineSpeaker(data, id, line)));
+}
+
+function lineSpeaker(data, sentenceId, line) {
+  const li = el("li");
+  const who = line.character === NARRATOR ? "The narrator" : line.name || "No speaker named";
+  li.append(el("strong", who), el("span", line.text, "said"));
+  if (!listen.fixing) {
+    li.append(button("Wrong speaker", () => { listen.fixing = sentenceId; showLineSpeakers(); }));
+    return li;
+  }
+  const select = el("select");
+  select.setAttribute("aria-label", `Who speaks ${line.id}`);
+  select.append(...[["", "Choose a speaker…"], [NARRATOR, "The narrator"],
+    ...data.characters.map((c) => [c.id, c.name])]
+    .filter(([value]) => value !== line.character).map(([value, text]) => option(value, text)));
+  li.append(select, button("Assign", () => {
+    if (select.value) reassign(line.id, select.value);
+    else notice("Choose who speaks the line first.");
+  }), button("Cancel", () => { listen.fixing = null; showLineSpeakers(); }));
+  return li;
+}
+
+async function reassign(quotation, character) {
+  try {
+    notice("");
+    await api("POST", `${speakersPath(listen.book)}/reassign`, { quotation, character });
+  } catch (e) {
+    notice(e.message);
+    return;
+  }
+  listen.fixing = null;
+  await refreshListen(true);
 }
 
 // Writes only a change, so a live region is not announced again on every frame.

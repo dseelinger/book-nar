@@ -16,10 +16,10 @@ LORRY_PARTS = ["“I hope,”", " said Mr. Lorry, after another pause of feeble 
 PROSS_LINE = "c004.p100.s001"
 
 
-class VoicedParts(unittest.TestCase):
-    """A Tale of Two Cities' chapter c004, every sentence narrated in the narrator's voice, then
-    speakers turned on with Mr. Lorry and Miss Pross proposed for the quotations of c004.p099 and
-    c004.p100."""
+class VoicedBook(unittest.TestCase):
+    """A Tale of Two Cities' chapter c004, every sentence narrated in the narrator's voice.
+    `cast_lorry_and_pross` turns speakers on with Mr. Lorry and Miss Pross proposed for the
+    quotations of c004.p099 and c004.p100."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -85,6 +85,8 @@ class VoicedParts(unittest.TestCase):
         (planned,) = narration.plan(self.book, [self.chapter], self.book_dir, self.resolver(), "flac")
         return [part.id for _, _, part in planned.pending]
 
+
+class VoicedParts(VoicedBook):
     def test_a_split_sentence_is_narrated_as_its_parts_in_one_batch_in_their_voices(self):
         self.cast_lorry_and_pross()
         before = self.done()

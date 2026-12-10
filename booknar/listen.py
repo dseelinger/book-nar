@@ -1,15 +1,17 @@
-"""The Listen page's data: a book's chapters as its `manifest.json` gives them, and which sentences
-the page shows as flagged.
+"""The Listen page's data: a book's chapters as its `manifest.json` gives them, which sentences the
+page shows as flagged, and who speaks each quotation.
 
-A sentence is shown as flagged from its redo line until its chapter's file holds a clip made after
-that line: while the redo is outstanding, and while the chapter's file is not current and is older
-than the clip made since.
+A sentence is shown as flagged while its chapter's file does not hold what a narration run would
+make of it: while a redo of one of its parts is outstanding, or the chapter has a file that is not
+current and one of its parts is not done, has a clip newer than the file, or differs in text or voice
+from the sentence the manifest lists for that file. While the chapter waits for its speakers, only an
+outstanding redo and a newer clip count.
 """
 
 import json
 import os
 
-from booknar import encode, manifest, narration
+from booknar import cast, encode, manifest, narration, quotes
 
 
 VERSIONS = (1, 2)  # the manifest versions this page reads
@@ -56,12 +58,17 @@ def contents(book_dir):
 
 
 def chapter(book_dir, chapter_id):
-    """The manifest's entry for the chapter, with its number, `version` and `flagged`, the IDs of its
-    sentences shown as flagged. Raises ListenError when the manifest has no such chapter."""
+    """The manifest's entry for the chapter, with its number, `version`, `flagged`, the IDs of its
+    sentences shown as flagged, and `speakers` (see `speakers`). A book whose narrator or voices
+    cannot be read has neither. Raises ListenError when the manifest has no such chapter."""
     m = read_manifest(book_dir)
     for number, c in enumerate(m["chapters"]):
         if c["id"] == chapter_id:
-            entry = dict(c, number=number, flagged=flagged(book_dir, chapter_id))
+            entry = dict(c, number=number, flagged=[], speakers=None)
+            try:
+                entry.update(flagged=flagged(book_dir, chapter_id, c), speakers=speakers(book_dir, chapter_id))
+            except narration.NarrationError:
+                pass  # the chapter's audio still plays
             if c["complete"]:
                 entry["version"] = version(book_dir, chapter_id)
             return entry
@@ -73,37 +80,100 @@ def version(book_dir, chapter_id):
     return record.get("input_sha") if isinstance(record, dict) else None
 
 
-def flagged(book_dir, chapter_id):
-    """The IDs of the chapter's sentences shown as flagged, in book order: those with a part shown as
-    flagged."""
+def flagged(book_dir, chapter_id, listed=None):
+    """The IDs of the chapter's sentences shown as flagged, in book order. `listed` is the manifest's
+    entry for the chapter, read when None."""
     folder = os.path.join(book_dir, narration.WORK, chapter_id)
     redo = narration.read_done(os.path.join(folder, narration.REDO))
-    if not redo:
-        return []
     b = narration.load_book(book_dir)
     c = next((c for c in b["chapters"] if c["id"] == chapter_id), None)
     if c is None:
         return []
-    voice, _ = narration.load_narrator(book_dir)
-    resolver = narration.resolver(book_dir, voice)
-    records = encode.finished(book_dir, c, resolver)
-    current = records is not None and encode.is_current(book_dir, c, records)
     encoded_ns = mtime_ns(os.path.join(book_dir, encode.AUDIO, encode.file_name(c)))
+    if encoded_ns is None and not redo:
+        return []
+    voice, _ = narration.load_narrator(book_dir)
+    resolved = narration.resolve(narration.resolver(book_dir, voice), c)
+    records = encode.finished_parts(book_dir, c, resolved.sentences)
+    stale = encoded_ns is not None and (records is None or not encode.is_current(book_dir, c, records))
+    held = _held(book_dir, chapter_id, listed) if stale and resolved.ready else {}
+    default = voice["narrator_hash"]
     done = narration.read_done(os.path.join(folder, narration.DONE))
-    return [s["id"] for s, wanted in narration.resolve(resolver, c).sentences
-            if any(_shown(folder, redo.get(part.id), done.get(part.id), current, encoded_ns) for part in wanted)]
+
+    def newer(part):
+        record = done.get(part.id)
+        if record is None:
+            return False
+        clip_ns = mtime_ns(narration.clip_path(folder, part.id, record, encode.EXTENSION))
+        return clip_ns is not None and clip_ns > encoded_ns
+
+    def waiting(s, wanted):
+        if any(narration.outstanding(done.get(part.id), redo.get(part.id)) for part in wanted):
+            return True
+        if not stale:
+            return False
+        if resolved.ready:
+            if narration.done_records(folder, wanted, done, encode.EXTENSION) is None:
+                return True
+            if s["id"] in held and held[s["id"]] != _spoken(manifest._sentence(s, wanted, default)):
+                return True
+        return any(newer(part) for part in wanted)
+
+    return [s["id"] for s, wanted in resolved.sentences if waiting(s, wanted)]
 
 
-def _shown(folder, line, record, current, encoded_ns):
-    """True when the part whose redo line is `line` and done record is `record` is shown as flagged."""
-    if line is None or record is None:
-        return False
-    if narration.outstanding(record, line):
-        return True
-    if not current and str(record.get("made_at", "")) >= str(line.get("flagged_at", "")):
-        clip_ns = mtime_ns(narration.clip_path(folder, record["id"], record, encode.EXTENSION))
-        return clip_ns is not None and (encoded_ns is None or clip_ns > encoded_ns)
-    return False
+def _held(book_dir, chapter_id, listed):
+    """`{sentence id: _spoken}` for what the chapter's file holds, as the manifest lists it; empty
+    when the manifest does not list the file's sentences."""
+    if listed is None:
+        try:
+            listed = next((c for c in read_manifest(book_dir)["chapters"] if c["id"] == chapter_id), None)
+        except ListenError:
+            return {}
+    if not listed or not listed.get("complete"):
+        return {}
+    return {s["id"]: _spoken(s) for p in listed["paragraphs"] for s in p["sentences"]}
+
+
+def _spoken(entry):
+    """`(text, voice hash or None for the narrator)` of each part of a manifest sentence entry."""
+    return [(p["text"], p.get("voice")) for p in entry.get("parts") or [entry]]
+
+
+def speakers(book_dir, chapter_id):
+    """`{"characters": [{"id", "name"}], "sentences": {sentence id: [quotation]}}`, a quotation being
+    `{"id", "text", "character", "name"}`: its text within the sentence, and who speaks it, as a
+    character ID or `cast.NARRATOR` (None when no character has the name) and a name (None when nobody
+    is named). None while the book's speakers are off or the chapter waits for them."""
+    stored = cast.read(book_dir)
+    if not cast.is_on(stored):
+        return None
+    c = next((c for c in narration.load_book(book_dir)["chapters"] if c["id"] == chapter_id), None)
+    if c is None or cast.read_speakers(book_dir, c) is None:
+        return None
+    voice, _ = narration.load_narrator(book_dir)
+    lines = {line["id"]: line for line in narration.resolver(book_dir, voice).lines(c)}
+    sentences = {}
+    for p in c["paragraphs"]:
+        for s, spans in zip(p["sentences"], quotes.parse(p).sentences, strict=True):
+            said = {}
+            for span in spans:
+                if span.quotation is not None:
+                    said[span.quotation] = said.get(span.quotation, "") + span.text
+            if said:
+                sentences[s["id"]] = [dict(_speaker(stored, lines, q), id=q, text=text.strip())
+                                      for q, text in said.items()]
+    return {"characters": [{"id": x["id"], "name": x["name"]} for x in stored["characters"]],
+            "sentences": sentences}
+
+
+def _speaker(stored, lines, quotation_id):
+    line = lines[quotation_id]
+    if line["state"] == "continues":
+        line = lines[line["of"]]
+    character = line.get("character")
+    found = cast.character(stored, character)
+    return {"character": character, "name": found["name"] if found else line.get("name")}
 
 
 def mtime_ns(path):
