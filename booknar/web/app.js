@@ -759,7 +759,8 @@ const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 const BACK_WITHIN_S = 1;
 const FLAG_NOTE = "The highlighted sentence will be recorded again the next time narration runs. "
   + "It plays as it is until then.";
-// resume: the saved sentence to open at. heard: this book has been played, so its position is saved.
+// resume: the saved sentence to open at.
+// heard: this book has been played or a sentence of it clicked, so its position is saved.
 // loads, opens: the latest audio load and chapter request; an earlier one that finishes later is dropped.
 const listen = {
   book: null, contents: null, chapter: null, sentences: [], current: -1, resume: null, heard: false,
@@ -855,7 +856,7 @@ function showBook() {
   $("listen-ready").textContent = `${number(playable().length)} of ${number(chapters.length)} ready`;
   $("listen-chapters").replaceChildren(...chapters.map((c) => {
     const li = el("li");
-    const row = c.complete ? button(null, () => openChapter(c.id, null, true), "chapter-row")
+    const row = c.complete ? button(null, () => openChapter(c.id, null, !$("audio").paused), "chapter-row")
       : el("div", null, "chapter-row waiting");
     row.append(el("span", c.number, "chapter-number"), el("span", c.title, "chapter-name"));
     if (!c.complete) {
@@ -919,7 +920,7 @@ function showText(chapter) {
       span.title = s.id;
       if (flagged.has(s.id)) span.classList.add("flagged");
       const i = listen.sentences.length;
-      span.onclick = () => seekTo(listen.sentences[i].start, true);
+      span.onclick = () => clickSentence(i);
       listen.sentences.push({ id: s.id, start: s.start_s, end: s.end_s, paragraph: pi, el: span });
       para.append(span, " ");
     });
@@ -946,11 +947,18 @@ function loadAudio(chapter, at, play) {
   });
 }
 
-function seekTo(t, play) {
-  const audio = $("audio");
-  audio.currentTime = Math.max(0, t);
+function seekTo(t) {
+  $("audio").currentTime = Math.max(0, t);
   sync();
-  if (play && audio.paused) audio.play().catch(() => {});
+}
+
+// Goes to a clicked sentence without starting the player, and keeps it as the reader's place.
+function clickSentence(i) {
+  const s = listen.sentences[i];
+  if (listen.fixing !== s.id) listen.fixing = null;
+  listen.heard = true;
+  seekTo(s.start);
+  savePosition();
 }
 
 function sentenceAt(t) {
@@ -1054,14 +1062,14 @@ function backSentence() {
   const t = $("audio").currentTime;
   let i = Math.max(sentenceAt(t), 0);
   if (i > 0 && t - listen.sentences[i].start < BACK_WITHIN_S) i--;
-  seekTo(listen.sentences[i].start, false);
+  seekTo(listen.sentences[i].start);
 }
 
 // To the next sentence; from the last one, to the next chapter.
 function forwardSentence() {
   const s = listen.sentences[sentenceAt($("audio").currentTime) + 1];
   if (s) {
-    seekTo(s.start, false);
+    seekTo(s.start);
     return;
   }
   const c = neighbors().next;
@@ -1160,7 +1168,7 @@ function setupListen() {
   $("prev-chapter").onclick = () => { const c = neighbors().prev; if (c) openChapter(c.id, null, !audio.paused); };
   $("next-chapter").onclick = () => { const c = neighbors().next; if (c) openChapter(c.id, null, !audio.paused); };
   $("flag").onclick = flagCurrent;
-  $("seek").oninput = () => seekTo(Number($("seek").value), false);
+  $("seek").oninput = () => seekTo(Number($("seek").value));
   audio.addEventListener("play", () => {
     listen.playing = true;
     listen.heard = true;

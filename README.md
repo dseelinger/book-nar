@@ -357,7 +357,8 @@ again whole, and turns them off after a confirmation.
 A wrong speaker can also be fixed where it is heard: **Listen** names who speaks each quotation of the
 current sentence, and **Wrong speaker** assigns that quotation to another character or to the
 narrator. It also queues the chapter when something in it then has to be recorded or encoded again,
-and the sentence is marked until the chapter's file holds the new recording.
+and the sentence is marked until the chapter's file holds the new recording. While the player is
+paused, a click on a sentence selects it without playing.
 
 A change generates again only the parts whose voice changes. The page says how many, and **Narrate**
 queues the book and starts the queue. Names can be added and lines assigned while the book is being

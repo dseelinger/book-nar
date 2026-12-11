@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Changed: on **Now playing**, a click on a sentence or a chapter no longer starts the player; only
+  **Play** does. A clicked sentence is the one **Sounds wrong?** and **Wrong speaker** act on, and is
+  where the book opens next time. A click during playback still plays from there.
+
 - Fixed: a sentence the model does not end no longer generates for about 11 minutes. A clip is now
   limited by the words in its batch's longest text, and one that reaches the limit is named in the
   log and flagged, so the next narration makes it again.
