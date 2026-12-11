@@ -139,6 +139,22 @@ class Chapters(unittest.TestCase):
         self.assertEqual(titles(data), ["Short Notes"])
         self.assertEqual(paragraphs(data["chapters"][0]), ["First paragraph, wrapped.", "Second paragraph."])
 
+    def test_a_text_with_no_blank_line_is_one_paragraph_per_line(self):
+        for end_of_line in ("\n", "\r\n", "\r"):
+            with self.subTest(repr(end_of_line)):
+                lines = ("Chapter 1", "\u201cMay I?\u201d she asked.", "#", "He said no.", "")
+                data = read(end_of_line.join(lines))[2]
+                self.assertEqual(titles(data), ["Chapter 1"])
+                self.assertEqual(paragraphs(data["chapters"][0]),
+                                 ["\u201cMay I?\u201d she asked.", "#", "He said no."])
+
+    def test_a_hard_wrapped_text_with_a_blank_line_joins_its_lines(self):
+        _, _, data = read("CHAPTER 1\n\nThe lamp was lit\nat dusk.\nIt burned\nall night.\n\n"
+                          "CHAPTER 2\n\nThe tide\nwas out.\n")
+        self.assertEqual(titles(data), ["CHAPTER 1", "CHAPTER 2"])
+        self.assertEqual([paragraphs(c) for c in data["chapters"]],
+                         [["The lamp was lit at dusk. It burned all night."], ["The tide was out."]])
+
     def test_a_wrapped_paragraph_ending_in_a_roman_numeral_is_not_a_heading(self):
         _, _, data = read("He was crowned as Henry\nVIII.\n\nThe end.\n")
         self.assertEqual(len(data["chapters"]), 1)

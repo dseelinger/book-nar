@@ -1,10 +1,11 @@
 """Reads a plain-text book.
 
-Paragraphs are separated by blank lines. A block whose first line is a chapter heading starts a
-chapter, unless another heading follows it with no paragraph between: a run of headings is a contents
-list and starts none. A Project Gutenberg license header and footer are dropped, and the header's
-`Title:` and `Author:` lines are kept. `read` replaces each character in `sentences.CONTROLS` with a
-space. A book that passes a limit of `sentences.Tally` raises `sentences.TooLong`.
+Paragraphs are separated by blank lines. In a text with no blank line at all, every line is a
+paragraph. A block whose first line is a chapter heading starts a chapter, unless another heading
+follows it with no paragraph between: a run of headings is a contents list and starts none. A Project
+Gutenberg license header and footer are dropped, and the header's `Title:` and `Author:` lines are
+kept. `read` replaces each character in `sentences.CONTROLS` with a space. A book that passes a limit
+of `sentences.Tally` raises `sentences.TooLong`.
 """
 
 import itertools
@@ -29,10 +30,11 @@ class Parser:
     """Takes a text one line at a time and gives `(CHAPTER or PARAGRAPH, text)` pieces.
 
     Lines before a `*** START OF` line are held until it arrives, so a text without one gives its
-    pieces at `finish`.
+    pieces at `finish`. With `lines_are_paragraphs`, each non-blank line is a block of its own.
     """
 
-    def __init__(self):
+    def __init__(self, lines_are_paragraphs=False):
+        self._lines_are_paragraphs = lines_are_paragraphs
         self._held = []
         self._block = []
         self._started = False
@@ -101,6 +103,8 @@ class Parser:
     def _body(self, line, pieces):
         if line.strip():
             self._block.append(line.strip())
+            if self._lines_are_paragraphs:
+                self._close(pieces)
         else:
             self._close(pieces)
 
@@ -172,8 +176,15 @@ def read(data, default_title):
     if len(text) > sentences.MOST_BOOK_CHARACTERS:
         raise sentences.TooLong(f"the text has more than {sentences.MOST_BOOK_CHARACTERS} characters")
     text = sentences.plain(text)
-    parser = Parser()
+    parser = Parser(lines_are_paragraphs=not _has_blank_line(text))
     return assemble(parser, _pieces(parser, text), default_title)
+
+
+def _has_blank_line(text):
+    lines = LINE_BREAK.split(text)
+    if not lines[-1]:
+        lines.pop()  # What follows the last line break is not a line.
+    return any(not line.strip() for line in lines)
 
 
 def _pieces(parser, text):

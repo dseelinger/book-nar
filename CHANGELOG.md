@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Fixed: importing a text with no blank lines reads each line as a paragraph, and a chapter heading line
+  starts a chapter. Before, the whole text became one paragraph. A book already imported is not
+  changed.
+
 - Added: **Listen** names who speaks each quotation of the current sentence, and **Wrong speaker**
   assigns it to another character or to the narrator and queues the chapter. **Listen** now marks
   every sentence that is waiting to be recorded or encoded again, including after a voice change, not
