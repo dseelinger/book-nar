@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Added: **Remove** on a row in **Cast** on **Speakers** takes a character with all its names, or a name no
+  character has, out of the cast. The narrator then reads its lines. The page says how many parts are
+  generated again and asks first. **Make a character** on a removed name brings it back.
 - Added: **Show lines** on a name's row in **Cast** on **Speakers** lists the lines Gemma proposed under
   that name, each with its paragraph, so a wrong proposal can be fixed there: assign each line, or all of
   them to one speaker.

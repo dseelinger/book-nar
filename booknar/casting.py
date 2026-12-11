@@ -65,6 +65,18 @@ def again_with_voice(book_dir, character_id, voice_hash, start):
     return generated_again(book_dir, before, after)[0]
 
 
+def again_without_character(book_dir, character_id):
+    """How many parts removing the character would generate again. Raises `cast.Unknown` when the
+    cast has no such character."""
+    before = resolver(book_dir)
+    stored = copy.deepcopy(before.stored)
+    found = None if stored is None else cast.character(stored, character_id)
+    if found is None:
+        raise cast.Unknown(f"the cast has no character {character_id!r}")
+    stored["characters"].remove(found)
+    return generated_again(book_dir, before, resolver(book_dir, stored=stored))[0]
+
+
 def give_sample(book_dir, character_id, seed):
     """Gives the character candidate `seed` as its voice from the start of the book, unless it has a
     voice or that would generate a part again. Returns `(given, parts)`, `parts` being how many parts
@@ -122,6 +134,8 @@ def view(book_dir):
     waiting = 0
 
     def note(name, number, lines=0):
+        if cast.is_removed(stored, name):
+            return
         entry = unmapped.setdefault(cast.name_key(name), {"spellings": Counter(), "lines": 0, "chapters": set()})
         entry["spellings"][name] += 1
         entry["lines"] += lines

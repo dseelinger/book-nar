@@ -349,7 +349,9 @@ confirmation.
 - **Cast** lists every character, and every name Gemma proposed that no character has, each with its
   number of lines, most first. A name can be made a character, or added to a character as another
   name. Every name of one character means that character, for the lines proposed under it and the
-  narrator of a stretch alike. A name holds for every chapter, and the page cannot remove it. For a
+  narrator of a stretch alike. A name holds for every chapter, and the page cannot take one name off a character, but **Remove** takes a
+  character with all its names, or a name no character has, out of the cast: the narrator then reads its
+  lines, and **Make a character** on the name brings it back. For a
   label such as "the narrator", which can mean different people in different chapters, assign lines
   instead: a quotation that runs over several paragraphs follows what its first line is assigned.
   **Show lines** on a name's row lists the lines proposed under it, each with its paragraph, to assign one

@@ -39,11 +39,12 @@ unattributed lines, `/names/<name>` the lines proposed under a name that no char
 that a queued job makes samples for. `POST /api/speakers/<book>/` `find` turns speakers on and queues
 a speakers job, running `setup --llm` first when `confirm` is true and it is pending; `voices` queues
 a voices job for every character with neither a voice nor samples, which runs at once as a design job
-does; `off` turns speakers off; `character` and `name` add a character and another name for one;
+does; `off` turns speakers off; `remove` takes a `character` or a `name` out of the cast; `character` and `name` add a character and another name for one;
 `voice` gives a character a voice; `assign` says who speaks a `quotation`, every
-unattributed line of a `chapter`, or every line listed under a `name`; `narrator` marks the narrator from a paragraph. `off` and `voice`
+unattributed line of a `chapter`, or every line listed under a `name`; `narrator` marks the narrator from a paragraph. `off`, `voice` and `remove`
 only count what they would generate again when `preview` is true, and otherwise need `confirm` set to
-that number. Both are refused while the book is being narrated. The others answer with `again`, the
+that number. All three are refused while the book is being narrated, and `remove` of a character
+while a queued job makes samples for it. The others answer with `again`, the
 number of parts to be generated again. `reassign` is Listen's `assign` of one `quotation`: it also
 queues the quotation's chapter, as `/api/flag` does, when a sentence of the chapter is then shown as
 flagged or the chapter's file or manifest entry is behind, and answers `{"flagged", "job"}`.
@@ -92,7 +93,7 @@ LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio
 VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)"
                    r"(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines)|/voices/([0-9a-f]{64})\.wav)?$")
 SPEAKERS = re.compile(r"^/api/speakers/([A-Za-z0-9][A-Za-z0-9._-]*)"
-                      r"(?:/(review)|/chapters/(c\d+)|/names/([^/]+)|/(find|off|character|name|voices?|assign|reassign|narrator))?$")
+                      r"(?:/(review)|/chapters/(c\d+)|/names/([^/]+)|/(find|off|remove|character|name|voices?|assign|reassign|narrator))?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
@@ -572,6 +573,8 @@ class Api:
                 return self.turn_off(name, data)
             if action == "voice":
                 return self.give_voice(name, data)
+            if action == "remove":
+                return self.remove_speaker(name, data)
             return self.recast(name, action, data)
 
     def recast(self, name, action, data):
@@ -679,6 +682,24 @@ class Api:
                 raise runner.Busy(f"{count:,} sentences would be generated again whole; confirm to turn speakers off")
             cast.set_speakers(folder, False)
             self._awaiting.discard(name)
+        return js(200, {"regenerate": count})
+
+    def remove_speaker(self, name, data):
+        """Removes `character` (an ID) or `name` from the cast. When that would generate parts again,
+        `confirm` must be their number. Refused for a character a queued job makes samples for."""
+        folder = self.idle_folder(name)
+        character = data.get("character")
+        count = 0
+        if character is not None:
+            if not isinstance(character, str):
+                raise jobs.QueueError("character must be an ID")
+            if any(character in jobs.sampled(j) for j in self.runner.queue_view()["jobs"] if j["book"] == name):
+                raise runner.Busy("a queued job is making samples for this character; wait for it or remove it")
+            count = casting.again_without_character(folder, character)
+        if data.get("preview") is not True:
+            if count and data.get("confirm") != count:
+                raise runner.Busy(f"{count:,} narrated parts would be generated again; confirm to remove")
+            cast.remove(folder, character, data.get("name") if character is None else None)
         return js(200, {"regenerate": count})
 
     def give_voice(self, name, data):

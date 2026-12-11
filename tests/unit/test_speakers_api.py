@@ -545,3 +545,94 @@ class Setup(Case):
         view = self.view()
         self.assertEqual((view["setup"]["state"], view["awaiting"], view["on"], view["jobs"]),
                          ("failed", False, False, []))
+
+
+class Removal(Case):
+    def test_a_removed_characters_lines_are_read_in_the_narration_voice(self):
+        self.cast_lorry()
+        self.narrate()
+        status, preview = self.post("remove", character="k1", preview=True)
+        self.assertEqual((status, preview["regenerate"]), (200, 2))
+        self.assertEqual(self.pending(), [])
+        self.assertEqual(self.post("remove", character="k1", confirm=2), (200, {"regenerate": 2}))
+        self.assertEqual(self.pending(), ["c004.p016.s001", "c004.p016.s002"])
+        for _, wanted in self.resolver().chapter(self.chapter).sentences:
+            for part in wanted:
+                if part.id.startswith(("c004.p016.", "c004.p099.")):
+                    self.assertEqual((part.speaker, part.voice["narrator_hash"]),
+                                     (None, self.voice["narrator_hash"]))
+        stored = cast.read(self.book_dir)
+        self.assertEqual(stored["characters"], [])
+        self.assertEqual(stored["version"], 1)
+
+    def test_a_removed_name_is_not_listed_after_reload(self):
+        self.speakers()
+        self.assertEqual(self.post("remove", name="Miss Pross"), (200, {"regenerate": 0}))
+        self.assertNotIn("Miss Pross", [r["name"] for r in self.view()["cast"]])
+        self.assertEqual(cast.read(self.book_dir)["removed"], ["miss pross"])
+
+    def test_a_removed_character_stays_off_the_list_under_every_one_of_its_names(self):
+        self.cast_lorry()
+        cast.add_name(self.book_dir, "k1", "Jarvis")
+        self.speakers({**PROPOSED, "c004.p016.q1": "Jarvis"})
+        self.post("remove", character="k1")
+        names = [r["name"] for r in self.view()["cast"]]
+        self.assertNotIn("Mr. Lorry", names)
+        self.assertNotIn("Jarvis", names)
+        self.assertIn("the strong woman", names)
+
+    def test_a_removed_characters_assignments_and_marks_name_the_narrator(self):
+        self.cast_lorry()
+        self.post("assign", quotation="c004.p022.q1", character="k1")
+        self.post("narrator", paragraph="c004.p100", character="k1")
+        self.post("assign", quotation="c004.p099.q2", character="k1")
+        cast.assign_lines(self.book_dir, ["c004.p099.q2"], cast.NARRATOR)
+        self.post("remove", character="k1")
+        assigned = cast.read_assigned(self.book_dir)
+        self.assertEqual({i: r["character"] for i, r in assigned.items()},
+                         {"c004.p022.q1": cast.NARRATOR, "c004.p100": cast.NARRATOR,
+                          "c004.p099.q2": cast.NARRATOR})
+        paragraph = next(p for p in self.chapter["paragraphs"] if p["id"] == "c004.p022")
+        self.assertEqual(assigned["c004.p022.q1"]["paragraph_sha"], paragraph["sha256"])
+        (chapter,) = self.view()["chapters"]
+        self.assertEqual(chapter["marks"], [{"from": "c004.p100", "character": cast.NARRATOR}])
+
+    def test_making_a_character_of_a_removed_name_lists_it_again(self):
+        self.cast_lorry()
+        self.post("remove", character="k1")
+        self.post("remove", name="Miss Pross")
+        self.assertNotIn("Mr. Lorry", [r["name"] for r in self.view()["cast"]])
+        self.assertEqual(self.post("character", name="Mr. Lorry")[1]["character"], "k2")
+        cast.add_name(self.book_dir, "k2", "Miss Pross")
+        rows = {r["name"]: r for r in self.view()["cast"]}
+        self.assertEqual(rows["Mr. Lorry"]["id"], "k2")
+        self.assertEqual(rows["Mr. Lorry"]["voices"], [])
+        self.assertEqual(cast.read(self.book_dir)["removed"], [])
+
+    def test_removal_is_refused_while_the_book_is_narrated_and_when_confirm_is_wrong(self):
+        self.cast_lorry()
+        self.narrate()
+        with narration.holding(self.book_dir):
+            status, message = self.post("remove", character="k1", confirm=2)
+        self.assertEqual(status, 409)
+        self.assertIn("is being narrated", message)
+        status, message = self.post("remove", character="k1", confirm=1)
+        self.assertEqual(status, 409)
+        self.assertIn("2 narrated parts", message)
+        self.assertEqual([c["id"] for c in cast.read(self.book_dir)["characters"]], ["k1"])
+
+    def test_a_character_a_queued_job_makes_samples_for_is_not_removed(self):
+        self.cast_lorry()
+        self.call("POST", "/api/voice/design", {"book": "tale", "description": "A voice.",
+                                                "ref_text": "A line to read.", "language": "English",
+                                                "character": "k1"})
+        status, message = self.post("remove", character="k1")
+        self.assertEqual(status, 409)
+        self.assertIn("making samples", message)
+
+    def test_an_unknown_character_and_a_name_a_character_has_are_refused(self):
+        self.cast_lorry()
+        self.assertEqual(self.post("remove", character="k9")[0], 404)
+        self.assertEqual(self.post("remove", name="Mr. Lorry")[0], 400)
+        self.assertEqual(self.post("remove", name=" ")[0], 400)
+        self.assertEqual(self.post("remove", character=7)[0], 400)

@@ -4,7 +4,9 @@ Files in the book's folder:
 
 - `cast.json`: whether speakers are on, and the characters. Each character has an ID given once from
   `next_id`, a name, the aliases a proposed name is matched against, and its voices, each from the
-  paragraph it starts at (`null` is the start of the book). Written only by the functions here.
+  paragraph it starts at (`null` is the start of the book). The optional `removed` lists, by
+  `name_key`, the names taken off the cast that Gemma's proposals still use. Written only by the
+  functions here.
 - `voices/<voice hash>.wav` and `voices/<voice hash>.json`: a character's reference clip and its
   record, with the fields of `narrator.json`. The voice hash is `narrator.narrator_hash`.
 - `descriptions/<character id>.json`: the language model's description of a character's voice and the
@@ -87,7 +89,9 @@ def read(book_dir):
 def _valid(cast):
     if not (isinstance(cast, dict) and cast.get("format") == FORMAT and cast.get("version") == VERSION
             and isinstance(cast.get("speakers"), bool) and isinstance(cast.get("next_id"), int)
-            and isinstance(cast.get("characters"), list)):
+            and isinstance(cast.get("characters"), list)
+            and (cast.get("removed") is None
+                 or (isinstance(cast["removed"], list) and all(isinstance(n, str) for n in cast["removed"])))):
         return False
     for c in cast["characters"]:
         if not (isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("name"), str)
@@ -99,6 +103,11 @@ def _valid(cast):
                     and (v.get("from") is None or isinstance(v.get("from"), str))):
                 return False
     return True
+
+
+def is_removed(cast, name):
+    """True when `cast`, a `read` result or None, lists `name` as removed."""
+    return cast is not None and name_key(name) in cast.get("removed", ())
 
 
 def is_on(cast):
@@ -247,6 +256,7 @@ def add_character(book_dir, name, aliases=None):
         if not isinstance(name, str) or not name.strip():
             raise CastError("a character's name is empty")
         _check_names(cast, aliases)
+        _restore(cast, [name, *aliases])
         cid = f"k{cast['next_id']}"
         cast["next_id"] += 1
         cast["characters"].append({"id": cid, "name": name, "aliases": aliases, "voices": []})
@@ -260,9 +270,55 @@ def add_name(book_dir, character_id, name):
         cast = _read_or_new(book_dir)
         found = _require(cast, character_id)
         _check_names(cast, [name], owner=found)
+        if _restore(cast, [name]):
+            _write(book_dir, cast)
         if all(name_key(a) != name_key(name) for a in found["aliases"]):
             found["aliases"].append(name)
             _write(book_dir, cast)
+
+
+def _restore(cast, names):
+    """Takes `names` off `cast`'s removed list; True when it changed."""
+    keys = {name_key(n) for n in names}
+    before = cast.get("removed", [])
+    kept = [n for n in before if n not in keys]
+    if len(kept) == len(before):
+        return False
+    cast["removed"] = kept
+    return True
+
+
+def remove(book_dir, character_id=None, name=None, wallclock=time.time):
+    """Removes the character, or the name that no character has, from the cast: the narrator reads
+    its lines from then on. The character's current line assignments and narrator marks are
+    reassigned to `NARRATOR`, then its names are listed as removed and it is dropped. Holds the book's
+    narration lock; raises `narration.Held` while another handle holds it, `Unknown` for a character
+    the cast lacks and `CastError` for a name a character has or one that is empty."""
+    b = narration.load_book(book_dir)
+    shas = {p["id"]: p["sha256"] for c in b["chapters"] for p in c["paragraphs"]}
+    with narration.holding(book_dir), _writing:
+        cast = _read_or_new(book_dir)
+        if character_id is not None:
+            found = _require(cast, character_id)
+            names = [found["name"], *found["aliases"]]
+        elif isinstance(name, str) and name.strip():
+            other = by_name(cast, name)
+            if other is not None:
+                raise CastError(f"{name!r} is a name of {other['id']} ({other['name']}); remove the character")
+            found, names = None, [name]
+        else:
+            raise CastError("a name is empty")
+        if found is not None:
+            log = narration.JsonLines(assigned_path(book_dir))
+            for record in read_assigned(book_dir).values():
+                item = str(record.get("id"))
+                paragraph = item if record.get("kind") == "narrator" else item.rpartition(".")[0]
+                if record.get("character") == character_id and shas.get(paragraph) == record.get("paragraph_sha"):
+                    log.append(dict(record, character=NARRATOR, at=narration.utc_stamp(wallclock())))
+            cast["characters"].remove(found)
+        removed = cast.setdefault("removed", [])
+        removed += [k for k in dict.fromkeys(name_key(n) for n in names) if k not in removed]
+        _write(book_dir, cast)
 
 
 def give_voice(book_dir, character_id, wav, *, ref_text, description, seed, model, start=None, refuse=None):

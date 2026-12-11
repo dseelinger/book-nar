@@ -2078,9 +2078,23 @@ function castRow(view, row) {
       }));
     }
   }
+  actions.append(button("Remove", () => removeFromCast(row)));
   li.append(about, actions);
   if (lines) li.append(lines);
   return li;
+}
+
+function removeFromCast(row) {
+  const path = `${speakersPath(speakers.book)}/remove`;
+  const who = row.id ? { character: row.id } : { name: row.name };
+  speakersAction(async () => {
+    const { regenerate } = await api("POST", path, { ...who, preview: true });
+    const what = regenerate ? ` ${counted(regenerate, "part")} would be generated again.` : "";
+    const names = row.id && row.aliases.length > 1 ? " with all its names" : "";
+    if (!confirm(`Remove ${row.name}${names} from the cast? The narrator then reads its lines.${what}`)) return;
+    await api("POST", path, { ...who, confirm: regenerate });
+    if (regenerate) showAgain(counted(regenerate, "part"));
+  });
 }
 
 function nameKey(name) {
