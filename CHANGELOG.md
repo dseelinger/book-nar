@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Fixed: a sentence the model does not end no longer generates for about 11 minutes. A clip is now
+  limited by the words in its batch's longest text, and one that reaches the limit is named in the
+  log and flagged, so the next narration makes it again.
+
 - Fixed: importing a text with no blank lines, other than at its start or end, reads each line as a
   paragraph, and a chapter heading line starts a chapter. Before, the whole text became one paragraph.
   A book already imported is not changed.

@@ -17,6 +17,9 @@ stays done and is pending too. It is generated alone, with a seed one above ever
 lines, into `<part id>.<seed>.<extension>`, and its done record names that file in `clip`. The
 earlier clip is kept.
 
+A clip that reaches the engine's length limit is written and recorded like any other, and its redo
+is then flagged.
+
 A part with no letter or digit, such as a row of dashes between sections, is not sent to the model,
 which never ends a clip for it. Its clip is `WORDLESS_S` of silence at the sample rate of the model's
 clips, and its done record has `silent` true. While no clip of this run or of the book gives that
@@ -444,6 +447,12 @@ def resolve(found, chapter):
         raise NarrationError(str(e)) from None
 
 
+def redo_line(part_id, record, wallclock):
+    """The redo line that flags the clip the done record `record` describes."""
+    return {"id": part_id, "seed": record.get("seed"), "made_at": record.get("made_at"),
+            "flagged_at": utc_stamp(wallclock())}
+
+
 def flag(book_dir, item_id, extension=clips.FlacWriter.extension, wallclock=time.time):
     """Appends a redo line to its chapter's `redo.jsonl` for the current clip of the part `item_id`, or
     of each current part of the sentence `item_id`.
@@ -476,8 +485,7 @@ def flag(book_dir, item_id, extension=clips.FlacWriter.extension, wallclock=time
                 raise NarrationError(f"{part.id}: its done line has no seed; it cannot be flagged")
         log = JsonLines(os.path.join(folder, REDO))
         for part, record in zip(wanted, records, strict=True):
-            log.append({"id": part.id, "seed": record.get("seed"), "made_at": record.get("made_at"),
-                        "flagged_at": utc_stamp(wallclock())})
+            log.append(redo_line(part.id, record, wallclock))
         return number, c
     raise NarrationError(f"the book has no sentence {item_id!r}")
 
@@ -491,8 +499,9 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
     each batch; when it is true, `EliteRunning` is raised and nothing new is started.
     `pause_requested()` is checked at the same points; when it is true, `Paused` is raised. `limit`
     caps the parts generated in this run.
-    `report(kind, text, record)` receives the `"plan"` message and each `"batch"` message with its
-    runs line; by default `text` is printed to `out`. Their counts of done sentences agree with
+    `report(kind, text, record)` receives the `"plan"` message, a `"capped"` message for each part
+    whose clip reached the length limit, and each `"batch"` message with its runs line; by default
+    `text` is printed to `out`. The counts of done sentences in `"plan"` and `"batch"` agree with
     `design.done_count`, but for sentences with a redo outstanding, which count as not done.
     The book's narration lock is held from before the narrator is read until return; while another
     handle holds it, `Held` is raised and nothing is started.
@@ -565,21 +574,28 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
                     if len(g.clips) != len(spoken):
                         raise RuntimeError(f"the engine returned {len(g.clips)} clips for {len(spoken)} parts")
                     rate = g.sample_rate
-                made_clips = iter(g.clips if g is not None else [])
+                made_clips = iter(zip(g.clips, g.frames, strict=True) if g is not None else [])
                 finished = 0
                 for _, s, part in group:
                     silent = not speakable(part.text)
-                    clip = silence(rate) if silent else next(made_clips)
+                    clip, frames = (silence(rate), None) if silent else next(made_clips)
                     named = {"clip": f"{part.id}.{seed}.{writer.extension}"} if part.id in redo else {}
                     atomic.write(clip_path(folder, part.id, named, writer.extension),
                                  lambda f, clip=clip: writer.write(f, clip, rate))
-                    log.append({"id": part.id, **parts.stamp(part),
-                                "samples": len(clip), "sample_rate": rate, "seed": seed,
-                                "batch": 0 if silent else g.together, "made_at": utc_stamp(wallclock()),
-                                **({"silent": True} if silent else {}), **named})
+                    done = {"id": part.id, **parts.stamp(part),
+                            "samples": len(clip), "sample_rate": rate, "seed": seed,
+                            "batch": 0 if silent else g.together, "made_at": utc_stamp(wallclock()),
+                            **({"silent": True} if silent else {}), **named}
+                    log.append(done)
                     audio_s += len(clip) / rate
-                    left[s["id"]] -= 1
-                    finished += not left[s["id"]]
+                    if not silent and engine.at_limit(len(clip), frames, rate):
+                        JsonLines(os.path.join(folder, REDO)).append(redo_line(part.id, done, wallclock))
+                        limit_s = frames / engine.FRAME_RATE
+                        report("capped", f"{part.id}: reached the {limit_s:g} s limit; flagged",
+                               {"id": part.id, "limit_s": limit_s})
+                    else:
+                        left[s["id"]] -= 1
+                        finished += not left[s["id"]]
                 made += len(group)
                 words += sum(part_words(s, part) for _, s, part in group)
                 chapter_done += finished

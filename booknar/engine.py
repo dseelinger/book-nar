@@ -1,6 +1,7 @@
 """Speech engines. `generate(texts, seed, voices)` returns a `Generated`: one mono float clip per text,
-each spoken in the `Voice` at its position in `voices`. `memory()` returns the GPU memory figures for
-the last `generate` call, in MB, as a dict.
+each spoken in the `Voice` at its position in `voices` and no longer than `max_frames` allows the texts
+of its model call. `memory()` returns the GPU memory figures for the last `generate` call, in MB, as a
+dict.
 
 `QwenEngine` imports torch and qwen_tts only in `load` and `prompt`. `FakeEngine` is stdlib, for tests.
 `QwenDesigner` and `FakeDesigner` make narrator voices from a description.
@@ -10,13 +11,15 @@ read on first use. The commands pass the paths from the settings they were given
 """
 
 import array
+import math
 from collections import namedtuple
 
-from booknar import gpu
+from booknar import book, gpu
 
 BASE_MODEL_NAME = "Qwen3-TTS-12Hz-1.7B-Base"
 DESIGN_MODEL_NAME = "Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 LANGUAGE = "English"
+FRAME_RATE = 12.5  # codec frames in a second of audio
 
 
 def __getattr__(name):
@@ -25,10 +28,22 @@ def __getattr__(name):
         return settings.Settings().get(name.lower())
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-# clips: one per text, in order; together: how many texts each model call generated.
-Generated = namedtuple("Generated", "clips sample_rate together")
+# clips: one per text, in order; together: how many texts each model call generated; frames: for each
+# clip, the limit on the codec frames of the call that made it.
+Generated = namedtuple("Generated", "clips sample_rate together frames")
 # hash: the voice's `narrator_hash`; wav: the path of its reference clip; ref_text: the words spoken in it.
 Voice = namedtuple("Voice", "hash wav ref_text")
+
+
+def max_frames(texts):
+    """The most codec frames one model call for `texts` may generate: 3 s, and 1.5 s for each word of
+    the longest text."""
+    return math.ceil((3 + 1.5 * max(map(book.word_count, texts))) * FRAME_RATE)
+
+
+def at_limit(samples, frames, sample_rate):
+    """True when a clip of `samples` is within one codec frame of the length of `frames`."""
+    return samples >= (frames - 1) * sample_rate / FRAME_RATE
 
 
 def in_batch_or_singly(items, call, out_of_memory, recover):
@@ -84,12 +99,16 @@ class QwenEngine:
     def generate(self, texts, seed, voices):
         torch = self._torch
         rates = set()
+        frames = []
         items = list(zip(texts, [self.prompt(v) for v in voices], strict=True))
 
         def call(group):
+            spoken = [t for t, _ in group]
+            limit = max_frames(spoken)
             wavs, sr = self._model.generate_voice_clone(
-                text=[t for t, _ in group], language=[LANGUAGE] * len(group),
-                voice_clone_prompt=[p for _, p in group])
+                text=spoken, language=[LANGUAGE] * len(group),
+                voice_clone_prompt=[p for _, p in group], max_new_tokens=limit)
+            frames.extend([limit] * len(group))
             rates.add(sr)
             return wavs
 
@@ -102,7 +121,7 @@ class QwenEngine:
         clips, together = in_batch_or_singly(items, call, torch.OutOfMemoryError, recover)
         if len(rates) != 1:
             raise RuntimeError(f"the model returned sample rates {sorted(rates)}")
-        return Generated(clips, rates.pop(), together)
+        return Generated(clips, rates.pop(), together, frames)
 
     def memory(self):
         """PyTorch's peak allocated and reserved memory since the last `generate` began, and the card's
@@ -183,7 +202,7 @@ class FakeEngine:
         self.voices.append([v.hash for v in voices])
         clips = [array.array("f", bytes(4 * round(len(t.split()) * self.seconds_per_word * self.sample_rate)))
                  for t in texts]
-        return Generated(clips, self.sample_rate, len(texts))
+        return Generated(clips, self.sample_rate, len(texts), [max_frames(texts)] * len(texts))
 
     def memory(self):
         return {}

@@ -1,8 +1,8 @@
 """The narration worker, `python -m booknar.worker`: the process `narrate` starts to load the model.
 
 It narrates in-process and prints one JSON line per message, each with a `booknar` key: `"plan"`,
-`"memory"` once the model has loaded, and `"batch"` (each with `text` and `record`), then `"done"`
-(with `made`). Exit codes: 0 done, 1 refused or
+`"memory"` once the model has loaded, `"capped"` for each clip that reached the length limit, and
+`"batch"` (each with `text` and `record`), then `"done"` (with `made`). Exit codes: 0 done, 1 refused or
 failed, 3 a guarded program is running, 4 paused.
 
 With `--pause-file`, the worker exits with 4 before its next batch once that file exists.

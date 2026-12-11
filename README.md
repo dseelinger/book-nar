@@ -150,7 +150,10 @@ sentences and 0.8 s between paragraphs, and a sentence's parts with none added, 
 Opus at 32 kbps: chapter 19 becomes `books/moby-dick/audio/019.opus`. It then writes
 `books/moby-dick/manifest.json`, which lists every chapter, paragraph and sentence with where each
 sentence starts and ends in its chapter's file. [docs/manifest.md](docs/manifest.md) documents the
-format. A chapter is encoded again when any of its clips changes; the FLAC clips are kept.
+format. A chapter is encoded again when any of its clips changes; the FLAC clips are kept. The clips of a batch are limited to 3 s
+plus 1.5 s for each word of its longest text, so that a sentence the model does not end stops there. A
+clip that reaches the limit is kept and flagged, as **Sounds wrong?** flags it, and the next run makes
+it again with another seed.
 
 `encode` encodes the finished chapters whose file is missing or out of date (all of them with
 `--force`) and writes the manifest; `manifest` writes only the manifest:

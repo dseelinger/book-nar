@@ -335,7 +335,7 @@ class QwenRetry(unittest.TestCase):
         calls = []
 
         class Model:
-            def generate_voice_clone(self, text, language, voice_clone_prompt):
+            def generate_voice_clone(self, text, language, voice_clone_prompt, max_new_tokens):
                 calls.append((list(text), list(voice_clone_prompt)))
                 if len(text) > 1:
                     raise OutOfMemory()
