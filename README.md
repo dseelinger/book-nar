@@ -58,8 +58,8 @@ the key. `python -m booknar --settings <file>` reads another file.
 arguments are relative to the current folder.
 
 Import a book from a plain-text or EPUB file, such as one downloaded from Project Gutenberg. A text
-with no blank lines is read one paragraph per line. This
-writes `books/moby-dick/book.json` with an ID, word count and SHA-256 for every chapter, paragraph and
+with no blank lines, other than at its start or end, is read one paragraph per line. This writes
+`books/moby-dick/book.json` with an ID, word count and SHA-256 for every chapter, paragraph and
 sentence:
 
 ```powershell

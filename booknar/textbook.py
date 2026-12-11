@@ -1,11 +1,11 @@
 """Reads a plain-text book.
 
-Paragraphs are separated by blank lines. In a text with no blank line at all, every line is a
-paragraph. A block whose first line is a chapter heading starts a chapter, unless another heading
-follows it with no paragraph between: a run of headings is a contents list and starts none. A Project
-Gutenberg license header and footer are dropped, and the header's `Title:` and `Author:` lines are
-kept. `read` replaces each character in `sentences.CONTROLS` with a space. A book that passes a limit
-of `sentences.Tally` raises `sentences.TooLong`.
+Paragraphs are separated by blank lines. In a text with no blank line between its first and last
+lines of text, every line is a paragraph. A block whose first line is a chapter heading starts a
+chapter, unless another heading follows it with no paragraph between: a run of headings is a contents
+list and starts none. A Project Gutenberg license header and footer are dropped, and the header's
+`Title:` and `Author:` lines are kept. `read` replaces each character in `sentences.CONTROLS` with a
+space. A book that passes a limit of `sentences.Tally` raises `sentences.TooLong`.
 """
 
 import itertools
@@ -181,10 +181,9 @@ def read(data, default_title):
 
 
 def _has_blank_line(text):
-    lines = LINE_BREAK.split(text)
-    if not lines[-1]:
-        lines.pop()  # What follows the last line break is not a line.
-    return any(not line.strip() for line in lines)
+    """Whether a blank line lies between two lines of text; those before the first or after the last
+    do not count."""
+    return any(not line.strip() for line in LINE_BREAK.split(text.strip()))
 
 
 def _pieces(parser, text):

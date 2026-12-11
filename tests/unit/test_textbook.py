@@ -148,6 +148,14 @@ class Chapters(unittest.TestCase):
                 self.assertEqual(paragraphs(data["chapters"][0]),
                                  ["\u201cMay I?\u201d she asked.", "#", "He said no."])
 
+    def test_blank_lines_before_or_after_the_text_do_not_join_its_lines(self):
+        text = "Chapter 1\nThe lamp was lit.\nIt burned all night."
+        for before, after in (("\n", ""), ("", "\n\n"), ("\r\n \t\r\n", "\r\n\r\n  \r\n")):
+            with self.subTest(before=before, after=after):
+                data = read(before + text + after)[2]
+                self.assertEqual(titles(data), ["Chapter 1"])
+                self.assertEqual(paragraphs(data["chapters"][0]), ["The lamp was lit.", "It burned all night."])
+
     def test_a_hard_wrapped_text_with_a_blank_line_joins_its_lines(self):
         _, _, data = read("CHAPTER 1\n\nThe lamp was lit\nat dusk.\nIt burned\nall night.\n\n"
                           "CHAPTER 2\n\nThe tide\nwas out.\n")
