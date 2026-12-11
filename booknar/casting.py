@@ -234,9 +234,10 @@ def _marked(parsed, quotation_id):
 
 def voice_view(book_dir, character_id):
     """The Voice page's data for a character: it, and the candidates made for it, each `current` when
-    the character has that voice. `description` is the language model's description of the voice, or
-    None. `preselected` is the seed of the first candidate made from it while the character has no
-    voice, or None. Raises `cast.Unknown` when the cast has no such character."""
+    the character has that voice. `description` is the language model's description of the voice and
+    `sample_line` the line the samples made from it read, or None. `preselected` is the seed of the
+    first candidate made from it while the character has no voice, or None. Raises `cast.Unknown` when
+    the cast has no such character."""
     stored = cast.read(book_dir)
     found = None if stored is None else cast.character(stored, character_id)
     if found is None:
@@ -248,10 +249,10 @@ def voice_view(book_dir, character_id):
                    "current": design.candidate_hash(r) in current} for r in design.candidates(book_dir)
                   if r.get("character") == character_id]
     record = cast.read_description(book_dir, character_id)
-    description = record["description"] if record else None
+    description, sample_line = (record["description"], record["ref_text"]) if record else (None, None)
     preselected = None if voices else next((c["seed"] for c in candidates if c["description"] == description), None)
     return {"character": {"id": found["id"], "name": found["name"], "voices": voices},
-            "description": description, "preselected": preselected,
+            "description": description, "sample_line": sample_line, "preselected": preselected,
             "narrator": None, "done": 0, "candidates": candidates, "languages": list(design.LANGUAGES)}
 
 

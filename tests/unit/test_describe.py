@@ -257,6 +257,11 @@ class GiveSample(Book):
         self.assertEqual((view["character"]["voices"], view["preselected"], view["description"]),
                          ([], 1, "A voice for Mr. Lorry."))
 
+    def test_the_voice_page_is_given_the_line_the_samples_read(self):
+        for character_id, seed in (("k1", 1), ("k2", 4)):
+            self.assertEqual(casting.voice_view(self.book_dir, character_id)["sample_line"],
+                             design.read(self.book_dir, seed)["ref_text"])
+
     def test_a_voice_given_by_hand_is_not_replaced_and_nothing_is_preselected(self):
         cast.set_speakers(self.book_dir, False)
         voice = self.give("k1", "lorry")
@@ -267,7 +272,7 @@ class GiveSample(Book):
     def test_a_character_gemma_has_not_described_has_no_description_and_no_preselected_sample(self):
         cast.add_character(self.book_dir, "Jerry")
         view = casting.voice_view(self.book_dir, "k3")
-        self.assertEqual((view["description"], view["preselected"]), (None, None))
+        self.assertEqual((view["description"], view["sample_line"], view["preselected"]), (None, None, None))
 
 
 class Api(Book):

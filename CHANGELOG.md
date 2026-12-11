@@ -12,7 +12,7 @@
   samples. Gemma describes each voice from the book, three samples are made of each, and the first
   becomes the character's voice. When that would generate finished audio again, the sample is only
   checked on the character's **Voice** page, which asks first. The page opens with Gemma's
-  description in the text box.
+  description in the text box and the line the samples read.
 
 - Changed: **Voice** lists only the samples made for its speaker, the narrator or one character, and
   shows **Making samples…** only on that speaker's page. A character's button reads **Use sample 4

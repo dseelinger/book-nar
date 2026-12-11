@@ -306,12 +306,13 @@ start it picks the largest batch that fits in the card's free memory.
 voice** on the card of a book with one, after **Add a book**, or from the row at the top of the
 book's other pages, designs the book's narrator with the Qwen3-TTS 1.7B VoiceDesign model. Opened
 from the cast on **Speakers**, it gives a voice to a character instead. The page of a character that
-**Make voices** described opens with Gemma's description in the text box and none of the buttons
-pressed. Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and witty, Gentle, Bright)
-and the narrator, pitch, pace and accent you want. The buttons write a description of the voice,
-which you can edit; a button pressed after an edit writes it again. Each sample reads a sentence of
-10 to 20 words taken from the book, outside its front matter, and **Pick another line** moves to the
-next one. A book with no such sentence asks you to type one. The samples are in English.
+**Make voices** described opens with Gemma's description in the text box, the line its samples read,
+and none of the buttons pressed. Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and
+witty, Gentle, Bright) and the narrator, pitch, pace and accent you want. The buttons write a
+description of the voice, which you can edit; a button pressed after an edit writes it again. Each
+sample reads a sentence of 10 to 20 words taken from the book, outside its front matter, and **Pick
+another line** moves to the next one. A book with no such sentence asks you to type one. The samples
+are in English.
 
 **Make three samples** adds a job to the queue that makes one candidate per seed, each seed one higher
 than any the book has used, as `books/moby-dick/narrator/candidates/<seed>.wav` with a JSON beside it

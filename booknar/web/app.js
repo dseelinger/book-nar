@@ -1402,6 +1402,7 @@ async function refreshVoice(force) {
   $("voice-body").hidden = false;
   $("voice-title").textContent = character ? view.character.name : view.title;
   if (first) showLine();
+  if (character) offerSampleLine(view);
   showCurrent(view);
   if (character) showCharacterVoices(view);
   if (character) showDescription(view);
@@ -1480,13 +1481,23 @@ function voiceStart() {
   return $("voice-from-paragraph").value || undefined;
 }
 
+// Puts the line the character's samples read first, unless the user has picked or typed another.
+function offerSampleLine(view) {
+  const own = view.sample_line;
+  if (!own || voice.line || $("design-line").value || (voice.lines[0] && voice.lines[0].text === own)) return;
+  const found = voice.lines.find((l) => l.text === own);
+  voice.lines = [found || { text: own, chapter: null }, ...voice.lines.filter((l) => l !== found)];
+  showLine();
+}
+
 function showLine() {
   const line = voice.lines[voice.line];
   $("line-found").hidden = !line;
   $("line-typed").hidden = !!line;
   if (!line) return;
   $("line-quote").textContent = `“${line.text}”`;
-  $("line-chapter").textContent = `From chapter ${line.chapter}.`;
+  $("line-chapter").textContent = line.chapter === null ? "The line the first samples read."
+    : `From chapter ${line.chapter}.`;
   $("line-next").hidden = voice.lines.length < 2;
 }
 
