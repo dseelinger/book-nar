@@ -4,6 +4,10 @@ const POLL_MS = 2000;
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["library", "listen", "voice", "speakers", "add-view"];
 let books = [];
+// The screen on show; `book` is null on the Library and Add a book.
+const shown = { name: "library", book: null, character: null };
+// The book the row of page buttons is titled for.
+const row = { book: null, title: "", author: "" };
 
 function el(tag, text, cls) {
   const e = document.createElement(tag);
@@ -364,6 +368,8 @@ function deleteBook(b) {
 function forgetBook(book) {
   forgetChapters(book);
   if (savedPosition().book === book) localStorage.removeItem(POSITION);
+  if (row.book === book) Object.assign(row, { book: null, title: "", author: "" });
+  for (const key of drafts.keys()) if (key.startsWith(`${book}/`)) drafts.delete(key);
   if (voice.book === book) voice.book = null;
   if (speakers.book === book) speakers.book = null;
   if (listen.book !== book) return;
@@ -483,40 +489,91 @@ function showContents() {
   }));
 }
 
+// The address of a screen. The Library's has no fragment.
+function address(name, book, character) {
+  if (name === "library") return location.pathname;
+  return `#${[name, book, character].filter(Boolean).map(encodeURIComponent).join("/")}`;
+}
+
+// Shows a screen and writes its address: a new history entry, unless `replace` or already there.
 // `character` is the ID of the character the Voice page is for; without one it is for the narrator.
-function showView(name, book, character) {
+// Now playing without a book opens the last one played.
+function showView(name, book, character, replace) {
+  if ((name === "voice" || name === "speakers") && !book) {
+    name = "library";
+    replace = true;
+  }
+  if (name === "listen") book = book || savedPosition().book || listen.book;
+  if (name === "library" || name === "add-view") book = null;
+  if (name !== "voice") character = null;
+  const url = address(name, book, character);
+  const push = !replace && new URL(url, location.href).href !== location.href;
+  history[push ? "pushState" : "replaceState"](null, "", url);
+
+  Object.assign(shown, { name, book: book || null, character: character || null });
+  if (shown.book && shown.book !== row.book) Object.assign(row, { book: shown.book, title: "", author: "" });
   for (const tab of document.querySelectorAll(".tab")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.view === name));
   }
   for (const view of document.querySelectorAll(".view")) view.hidden = view.id !== name;
-  showListenHead();
-  const parts = [name];
-  if (book && (name === "voice" || name === "speakers")) parts.push(book);
-  if (name === "voice" && character) parts.push(character);
-  history.replaceState(null, "", name === "library" ? location.pathname : `#${parts.join("/")}`);
+  showBookRow();
   stopSample();
   window.scrollTo(0, 0);
   if (name === "library") refresh();
   if (name === "add-view") loadBooks();
-  if (name === "listen") enterListen(book);
-  if (name === "voice") loadVoice(book, character || null);
-  if (name === "speakers") loadSpeakers(book);
+  if (name === "listen") enterListen(shown.book);
+  if (name === "voice") loadVoice(shown.book, shown.character);
+  if (name === "speakers") loadSpeakers(shown.book);
+}
+
+// Shows the screen the address names, in the current history entry.
+function showAddress() {
+  let parts;
+  try {
+    parts = location.hash.slice(1).split("/").map(decodeURIComponent);
+  } catch (e) {
+    parts = [];
+  }
+  const [name, book, character] = parts;
+  showView(VIEWS.includes(name) ? name : "library", book, character, true);
 }
 
 function openListen(book) {
   showView("listen", book);
 }
 
-// The pinned book title, shown on Now playing once a book is open.
-function showListenHead() {
-  $("listen-head").hidden = $("listen").hidden || !$("listen-title").textContent;
+// The pinned row of the shown book's pages. A character's voice is marked as part of Speakers.
+function showBookRow() {
+  $("book-row").hidden = !shown.book;
+  setText($("row-title"), row.title);
+  setText($("row-author"), row.author ? `· ${row.author}` : "");
+  const current = shown.character ? "speakers" : shown.name;
+  for (const b of document.querySelectorAll("#book-row [data-page]")) {
+    if (b.dataset.page !== current) b.removeAttribute("aria-current");
+    else b.setAttribute("aria-current", shown.character ? "true" : "page");
+  }
+}
+
+// Titles the row from a page's data. Data for a book other than the one on show is ignored.
+function nameBook(book, title, author) {
+  if (book !== shown.book) return;
+  Object.assign(row, { book, title, author });
+  showBookRow();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   const top = $("top");
   new ResizeObserver(() => document.documentElement.style.setProperty("--top", `${top.offsetHeight}px`))
     .observe(top);
-  for (const tab of document.querySelectorAll(".tab")) tab.onclick = () => showView(tab.dataset.view);
+  history.scrollRestoration = "manual";
+  for (const tab of document.querySelectorAll(".tab")) {
+    // Now playing, pressed while open, keeps its book.
+    tab.onclick = () => showView(tab.dataset.view,
+      tab.dataset.view === "listen" && shown.name === "listen" ? shown.book : null);
+  }
+  for (const b of document.querySelectorAll("#book-row [data-page]")) {
+    b.onclick = () => showView(b.dataset.page, shown.book);
+  }
   $("start").onclick = () => change(() => api("POST", "/api/start"));
   $("pause").onclick = () => change(() => api("POST", "/api/pause"));
   $("stop").onclick = () => change(() => api("POST", "/api/stop"));
@@ -546,8 +603,8 @@ document.addEventListener("DOMContentLoaded", () => {
   setupListen();
   setupVoice();
   setupSpeakers();
-  const [view, book, character] = location.hash.slice(1).split("/");
-  showView(VIEWS.includes(view) ? view : "library", book, character);
+  window.addEventListener("popstate", showAddress);
+  showAddress();
   setInterval(refresh, POLL_MS);
 });
 
@@ -803,8 +860,12 @@ function enterListen(book) {
     listenMessage("Nothing has been played yet. Choose Listen on a book in the Library.");
     return;
   }
-  if (name === listen.book) refreshListen(true);
-  else openBook(name, saved.book === name ? saved.sentence : null);
+  if (name === listen.book) {
+    showBook();
+    refreshListen(true);
+  } else {
+    openBook(name, saved.book === name ? saved.sentence : null);
+  }
 }
 
 function bookPath(name) {
@@ -836,9 +897,7 @@ function playable() {
 // The header, the chapter list and the chapter buttons; the list is redrawn only when it changes.
 function showBook() {
   const contents = listen.contents;
-  $("listen-title").textContent = contents ? contents.title : "";
-  $("listen-author").textContent = contents && contents.author ? `· ${contents.author}` : "";
-  showListenHead();
+  if (contents) nameBook(listen.book, contents.title, contents.author);
   $("listen-body").hidden = !contents;
   $("listen-text").hidden = !listen.chapter;
   const at = neighbors();
@@ -1218,6 +1277,12 @@ const voice = {
   confirm: null, reuseDrawn: null, voicesDrawn: null, busy: false,
 };
 const sample = { player: new Audio(), url: null };
+// Each voice page's picks and description as left, by book and character.
+const drafts = new Map();
+
+function keepDraft() {
+  drafts.set(`${voice.book}/${voice.character || ""}`, { picks: voice.picks, text: $("design-description").value });
+}
 
 function voicePath(name) {
   return `/api/voice/${encodeURIComponent(name)}`;
@@ -1239,6 +1304,7 @@ function pick(key, index) {
   voice.picks[key] = index;
   showPicks();
   $("design-description").value = describeVoice(voice.picks);
+  keepDraft();
 }
 
 function showPicks() {
@@ -1255,13 +1321,11 @@ function pickButton(key, index, label) {
 }
 
 function loadVoice(book, character) {
-  if (!book) {
-    showView("library");
-    return;
-  }
   if (voice.book !== book || voice.character !== character) {
+    const draft = drafts.get(`${book}/${character || ""}`);
+    const picks = draft ? draft.picks : { mood: 0, who: 0, pitch: 0, pace: 0, accent: 0 };
     Object.assign(voice, {
-      book, character, view: null, picks: { mood: 0, who: 0, pitch: 0, pace: 0, accent: 0 }, lines: null,
+      book, character, view: null, picks, lines: null,
       line: 0, kept: null, confirm: null, reuseDrawn: null, voicesDrawn: null,
     });
     voice.items = new Map();
@@ -1276,7 +1340,7 @@ function loadVoice(book, character) {
     $("voice-back").hidden = !character;
     $("voice-after").hidden = !!character;
     $("design-line").value = "";
-    $("design-description").value = describeVoice(voice.picks);
+    $("design-description").value = draft ? draft.text : describeVoice(voice.picks);
     $("voice-body").hidden = true;
     $("voice-confirm").hidden = true;
     voiceMessage("");
@@ -1308,6 +1372,7 @@ async function refreshVoice(force) {
   const first = !voice.lines;
   voice.view = view;
   voice.lines = lines;
+  nameBook(book, view.title, view.author);
   $("voice-body").hidden = false;
   $("voice-title").textContent = character ? view.character.name : view.title;
   if (first) showLine();
@@ -1693,6 +1758,7 @@ function setupVoice() {
     voice.line = (voice.line + 1) % voice.lines.length;
     showLine();
   };
+  $("design-description").oninput = keepDraft;
   $("design").addEventListener("submit", (event) => {
     event.preventDefault();
     makeSamples();
@@ -1731,10 +1797,6 @@ function speakersMessage(text) {
 }
 
 function loadSpeakers(book) {
-  if (!book) {
-    showView("library");
-    return;
-  }
   if (speakers.book !== book) {
     Object.assign(speakers, { book, view: null, drawn: null, chosen: {}, open: new Set(), paragraphs: new Map() });
     $("speakers-body").hidden = true;
@@ -1765,6 +1827,7 @@ async function refreshSpeakers() {
   }
   if (book !== speakers.book) return;
   speakers.view = view;
+  nameBook(book, view.title, view.author);
   speakersMessage("");
   $("speakers-body").hidden = false;
   $("speakers-title").textContent = view.title;

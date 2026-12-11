@@ -542,7 +542,8 @@ class Api:
             setup = dict(llm.status(), running=llm.running, narration=llm.narration_pending())
             if not setup["running"] and setup["state"] in ("failed", "stopped"):
                 self._awaiting.clear()
-        return js(200, dict(casting.view(folder), book=name, title=narration.load_book(folder)["title"],
+        b = narration.load_book(folder)
+        return js(200, dict(casting.view(folder), book=name, title=b["title"], author=b["author"],
                             jobs=queued, active=view["active"], queue_running=view["running"], setup=setup,
                             awaiting=name in self._awaiting))
 
@@ -722,14 +723,15 @@ class Api:
         view = self.runner.queue_view()
         queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.DESIGN and j["book"] == name]
         books = self.library.view(view)["books"]
-        title = next((b["title"] for b in books if b["book"] == name), name)
+        entry = next((b for b in books if b["book"] == name), {"title": name, "author": ""})
+        title, author = entry["title"], entry["author"]
         if query.get("character"):
             data = casting.voice_view(folder, query["character"][0])
             current = {v["voice"] for v in data["character"]["voices"]}
-            return js(200, dict(data, book=name, title=title, jobs=queued, active=view["active"],
+            return js(200, dict(data, book=name, title=title, author=author, jobs=queued, active=view["active"],
                                 reuse=self.offered_voices(name, books, current)))
         data = design.view(folder)
-        return js(200, dict(data, book=name, title=title, jobs=queued, active=view["active"],
+        return js(200, dict(data, book=name, title=title, author=author, jobs=queued, active=view["active"],
                             reuse=self.reusable(folder, name, books, data["again"])))
 
     def reusable(self, folder, name, books, again):

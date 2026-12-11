@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+- Added: **Now playing**, **Speakers** and **Voice** have the same row under the header: the book's
+  title and author, then **Listen**, **Speakers** and **Voice**. The browser's Back and Forward go to
+  the previous and next screen instead of leaving book-nar, and **Now playing**'s address names its
+  book, so a reload shows the book that was open.
+
 - Changed: **Stop now** is on the now-playing card, beside **Pause narration**, and no longer under
   **Details**. It shows while a job is running, waiting or pausing, for narration, voice samples and speakers.
 

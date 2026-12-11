@@ -302,8 +302,9 @@ folder and chapters (as `--chapters` takes them). The page asks for no batch siz
 start it picks the largest batch that fits in the card's free memory.
 
 **Voice**, opened by **Choose a voice** on the card of a book without a narrator, by **Change voice**
-on the card of a book with one, or after **Add a book**, designs the book's narrator with the
-Qwen3-TTS 1.7B VoiceDesign model. Opened from **Speakers**, it gives a voice to a character instead.
+on the card of a book with one, after **Add a book**, or from the row at the top of the book's other
+pages, designs the book's narrator with the Qwen3-TTS 1.7B VoiceDesign model. Opened from the cast on
+**Speakers**, it gives a voice to a character instead.
 Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and witty, Gentle, Bright) and the
 narrator, pitch, pace and accent you want. The buttons write a
 description of the voice, which you can edit; a button pressed after an edit writes it again. Each
@@ -331,12 +332,13 @@ then reads **Narrate with the current voice** unless a sample is kept. When sent
 narrated with the current voice, the page says how many would be generated again and asks for
 confirmation before switching. The narrator cannot be changed while the book is being narrated.
 
-**Speakers**, opened from a book's card, is where its characters are cast. **Find speakers** turns
-speakers on and queues a speakers job ahead of the book's narration job; **Run the queue** starts it
-when the queue is paused. While `setup --llm` is pending, the page first says what that downloads, and
-after a confirmation runs it and queues the job when it finishes. A speakers job whose model is not
-installed fails with that reason. **Turn off speakers** says how many sentences would then be generated
-again whole, and turns them off after a confirmation.
+**Speakers**, opened from a book's card or from the row at the top of the book's other pages, is where
+its characters are cast. **Find speakers** turns speakers on and queues a speakers job ahead of the
+book's narration job; **Run the queue** starts it when the queue is paused. While `setup --llm` is
+pending, the page first says what that downloads, and after a confirmation runs it and queues the job
+when it finishes. A speakers job whose model is not installed fails with that reason. **Turn off
+speakers** says how many sentences would then be generated again whole, and turns them off after a
+confirmation.
 
 - **Cast** lists every character, and every name Gemma proposed that no character has, each with its
   number of lines, most first. A name can be made a character, or added to a character as another

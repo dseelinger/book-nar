@@ -202,6 +202,13 @@ class Voices(Case):
         self.assertEqual([(c["seed"], c["current"]) for c in view["candidates"]], [(1, False), (2, False)])
         self.assertEqual(self.call("GET", "/api/voice/tale?character=k9")[0], 404)
 
+    def test_the_speakers_and_voice_pages_name_the_books_author(self):
+        self.assertTrue(self.book["author"])
+        for target in ("/api/speakers/tale", "/api/voice/tale", "/api/voice/tale?character=k1"):
+            with self.subTest(target=target):
+                status, view = self.call("GET", target)
+                self.assertEqual((status, view["author"]), (200, self.book["author"]))
+
     def test_a_voice_change_needs_the_count_of_parts_to_be_generated_again(self):
         status, preview = self.post("voice", character="k1", seed=1, preview=True)
         self.assertEqual(status, 200)

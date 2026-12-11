@@ -264,8 +264,11 @@ select {
 }
 
 .view#listen { max-width: 72rem; }
-.listen-title { margin: 0; padding: 1rem 1.25rem 0.5rem; font-size: 1.1rem; overflow-wrap: anywhere; }
-#listen-author { font-weight: 400; color: var(--muted); }
+.book-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; padding: 0.6rem 1.25rem;
+  border-bottom: 1px solid var(--line); }
+.book-row h2 { margin: 0; min-width: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.book-row [aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+#row-author { font-weight: 400; color: var(--muted); }
 .listen {
   display: grid;
   grid-template-columns: 17rem minmax(0, 1fr);
