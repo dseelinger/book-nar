@@ -273,16 +273,16 @@ how many chapters are ready, the sentences narrated so far and the finish time. 
 narrated now", "Waiting for EliteDangerous64.exe to close" (the guarded program that is running),
 "Pausing after this batch", "Narration is paused", "Making voice samples for" a book, or the error of
 a job that failed. **Pause narration** lets the worker finish the batch in progress, then it exits and
-the GPU is released. **Resume** runs the jobs in order, each as `narrate` would, Elite guard and
-encoding included, and removes each one when it finishes.
+the GPU is released. **Stop now**, beside **Pause narration** while a job is running, waiting or
+pausing, kills the worker, losing at most the batch in progress. After either one the job stays first
+in the queue, and **Resume** carries on from where it stopped. **Resume** runs the jobs in order, each
+as `narrate` would, Elite guard and encoding included, and removes each one when it finishes.
 
 **Details**, collapsed under the library, shows the job's book and chapter, sentences done in the chapter
 and in the job, the speed, the finish time, the batch size the worker is using, which guarded
 programs are running and since when (such as "EliteDangerous64.exe running since 21:04"), the card's
 free memory and the last lines of the log. The figures are the worker's own, as in `narrate`'s
-progress line. **Stop now**, also there, kills the
-worker, losing at most the batch in progress. After **Pause narration** or **Stop now** the job stays
-first in the queue, and **Resume** carries on from where it stopped. A job whose book is being narrated
+progress line. A job whose book is being narrated
 by another process fails with a message naming that process, and the queue stops. A server stopped
 while the queue was running starts it again when it next starts.
 

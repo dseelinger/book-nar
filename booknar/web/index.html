@@ -51,6 +51,7 @@
       <div class="now-actions">
         <button type="button" id="now-listen">Listen</button>
         <button type="button" id="pause" title="Finish the batch in progress, then release the GPU">Pause narration</button>
+        <button type="button" id="stop" class="danger" title="Kill the worker now; at most one batch is lost" hidden>Stop now</button>
         <button type="button" id="start" class="primary">Resume</button>
       </div>
     </section>
@@ -90,7 +91,6 @@
       <p id="line" class="console"></p>
       <h3>Log</h3>
       <pre id="log" class="log"></pre>
-      <button type="button" id="stop" class="danger" title="Kill the worker now; at most one batch is lost">Stop now</button>
     </details>
   </section>
 

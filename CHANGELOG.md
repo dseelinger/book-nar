@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Changed: **Stop now** is on the now-playing card, beside **Pause narration**, and no longer under
+  **Details**. It shows while a job is running, waiting or pausing, for narration, voice samples and speakers.
+
 - Changed: on **Now playing**, a click on a sentence or a chapter no longer starts the player; only
   **Play** does. A clicked sentence is the one **Sounds wrong?** and **Wrong speaker** act on, and is
   where the book opens next time. A click during playback still plays from there.

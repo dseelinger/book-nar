@@ -264,6 +264,7 @@ function showNow(s, q, books) {
   $("now-listen").hidden = design || !entry || !entry.chapters.complete;
   $("now-listen").onclick = () => openListen(entry.book);
   $("pause").hidden = !(state === "waiting" || (state === "running" && (!design || data.started)));
+  $("stop").hidden = !["running", "waiting", "pausing"].includes(state);
   $("start").hidden = live;
 }
 
