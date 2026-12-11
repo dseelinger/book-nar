@@ -18,7 +18,8 @@ stops it.
 
 Do not re-derive the order. Run `/triage` and reason from its report. If you disagree with its
 ranking, say so and give the reason; do not quietly substitute your own order. Re-run it when the
-ground moves (an issue closed or opened), not every turn.
+ground moves (an issue closed or opened), not every turn. Skip its **Offer the next issue** section: you
+make the recommendation yourself.
 
 The work is finishing issues. Say nothing about releases, versions or whether something is ready to
 cut; the maintainer decides that.

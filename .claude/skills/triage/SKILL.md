@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Read the open book-nar GitHub issues that are ready to be implemented and report a build order — what to do next, the model and effort each issue is worth, and the few that are worth a code review. Writes the grid to .claude/triage-state.json for /implement. Reports only; files, labels and starts nothing. Use when the user invokes /triage, or says "what should I work on", "triage the issues", "what's next".
+description: Read the open book-nar GitHub issues that are ready to be implemented and report a build order — what to do next, the model and effort each issue is worth, and the few that are worth a code review. Writes the grid to .claude/triage-state.json for /implement, then offers to start the next issue in its own /implement session, one at a time, until the queue is empty. Files and labels nothing, and starts a session only when the maintainer accepts the offer. Use when the user invokes /triage, or says "what should I work on", "triage the issues", "what's next".
 ---
 
 # Triage
@@ -165,6 +165,86 @@ reads it for the size and the review. The file is not tracked.
 
 Say it was written in one line at the end, with the issue count.
 
+## Offer the next issue
+
+After the grid is written, offer to start the first row of **Next up** in its own session. When that
+issue lands, offer the next one, until the queue is empty. Every session works in the main checkout on
+`main`, so only one may be open at a time, and only one offer.
+
+Skip this section when `/coordinator` ran the triage: it makes its own recommendation.
+
+### Before each offer
+
+All of these must hold. If one does not, offer nothing, say which one failed, and stop:
+
+- `git status --porcelain` prints nothing.
+- `mcp__ccd_session_mgmt__list_sessions` shows no other session working on an issue in this checkout,
+  whether this session started it or not. One that waits for the maintainer's answer counts as
+  working.
+- No earlier offer is still open.
+
+### The offer
+
+Call `mcp__ccd_session__start_session` (load it with `ToolSearch` if needed). It shows a card, and
+nothing runs until the maintainer accepts it. Make one call, for one issue:
+
+| Parameter | Value |
+| --- | --- |
+| `initiation` | `own_initiative`, for every issue. Never `user_asked`: it starts without asking. |
+| `title` | `Implement #<N>: <short title>`, under 60 characters |
+| `name` | `implement-<N>` |
+| `prompt` | `/implement <N>`, and nothing else |
+| `background` | The issue's title and link, that `/triage` chose it, the review the grid names, and that the session works in the main checkout on `main` with no branch or worktree |
+| `context` | `fresh` |
+| `use_worktree` | `false`, always set |
+| `model` | The full model id for the row's model |
+| `effort` | The row's effort |
+
+Above the card, name the issue as a link with its model and effort, in one line. Add a line for each of
+these that applies:
+
+- The row has an advisor. The call cannot set one, so the maintainer sets it in the new session.
+- The row asks for a higher model or effort than this session has. The app ignores a higher value, so
+  the new session would run at this session's level. The maintainer can raise this session first, or
+  start `/implement <N>` by hand.
+
+Then end the turn. Do not poll the session or schedule a check on it.
+
+Where `start_session` is not available, give the `/implement <N>` line with its model and effort
+instead.
+
+### When the session reports back
+
+The app continues this session when the started one ends a turn. The end of a turn does not mean the
+issue landed, and neither does the session's own report. Check:
+
+```bash
+gh issue view <N> --json state -q .state
+git status --porcelain
+```
+
+- **`CLOSED`, and the tree is clean:** it landed. Say so in one line, with the issue as a link. Then
+  rank again: run the eligible set, the needs check and the sizes afresh, because the landed issue may
+  unblock a waiting one and its session may have filed a new one. Write the grid again and offer the
+  new first row. Show the full report again only when the order changed beyond the landed row leaving
+  it. Do not repeat the `needs-architect` question; give new ones one line.
+- **Anything else:** it did not land. Say what the session is waiting for or where it stopped, link the
+  session, and offer nothing. Never go on to the next issue past one that did not land.
+
+The app does not continue this session after a turn the maintainer drove in the other one, such as
+answering its question. When the maintainer next writes here, "next" for example, run this check
+first.
+
+### When it stops
+
+- **No rows are left in Next up.** Say that the queue is empty, and list what is in **Not now**.
+- **The maintainer declines an offer, or says to stop.** Do not offer that issue again in this session.
+  On "skip", withdraw the card with `mcp__ccd_session__dismiss_task` if it is still open, and offer the
+  next row whose needed issues are all done.
+- **The maintainer chooses "Do it here".** Run `/implement <N>` in this session, then make the same
+  check and go on to the next offer.
+
 ## What this does not do
 
-It files nothing, labels nothing, closes nothing and starts no work.
+It files nothing, labels nothing and closes nothing. It changes no code unless the maintainer chooses
+"Do it here", and it starts no session the maintainer has not accepted.
