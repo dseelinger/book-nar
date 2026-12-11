@@ -34,13 +34,14 @@ to their number, and is refused while the book is being narrated.
 `POST /api/narrate` queues a book unless a narration job for it is queued, and starts the queue.
 
 `GET /api/speakers/<book>` is the Speakers page's data (see `casting.view`), `/review` its
-unattributed lines and `/chapters/<chapter id>` a chapter's paragraphs. Its `making` is the characters
+unattributed lines, `/names/<name>` the lines proposed under a name that no character has, and
+`/chapters/<chapter id>` a chapter's paragraphs. Its `making` is the characters
 that a queued job makes samples for. `POST /api/speakers/<book>/` `find` turns speakers on and queues
 a speakers job, running `setup --llm` first when `confirm` is true and it is pending; `voices` queues
 a voices job for every character with neither a voice nor samples, which runs at once as a design job
 does; `off` turns speakers off; `character` and `name` add a character and another name for one;
-`voice` gives a character a voice; `assign` says who speaks a line, or every
-unattributed line of a chapter; `narrator` marks the narrator from a paragraph. `off` and `voice`
+`voice` gives a character a voice; `assign` says who speaks a `quotation`, every
+unattributed line of a `chapter`, or every line listed under a `name`; `narrator` marks the narrator from a paragraph. `off` and `voice`
 only count what they would generate again when `preview` is true, and otherwise need `confirm` set to
 that number. Both are refused while the book is being narrated. The others answer with `again`, the
 number of parts to be generated again. `reassign` is Listen's `assign` of one `quotation`: it also
@@ -91,7 +92,7 @@ LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio
 VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)"
                    r"(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines)|/voices/([0-9a-f]{64})\.wav)?$")
 SPEAKERS = re.compile(r"^/api/speakers/([A-Za-z0-9][A-Za-z0-9._-]*)"
-                      r"(?:/(review)|/chapters/(c\d+)|/(find|off|character|name|voices?|assign|reassign|narrator))?$")
+                      r"(?:/(review)|/chapters/(c\d+)|/names/([^/]+)|/(find|off|character|name|voices?|assign|reassign|narrator))?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
@@ -301,7 +302,7 @@ class Api:
         if m:
             return self.voice(m, headers, query or {})
         m = SPEAKERS.match(path)
-        if m and not m.group(4):
+        if m and not m.group(5):
             return self.speakers(m)
         m = LISTEN.match(path)
         if m:
@@ -427,8 +428,8 @@ class Api:
                 self.llm_setup.stop()
             return js(200, self.status())
         m = SPEAKERS.match(path)
-        if m and m.group(4) and method == "POST":
-            return self.speakers_change(m.group(1), m.group(4), data)
+        if m and m.group(5) and method == "POST":
+            return self.speakers_change(m.group(1), m.group(5), data)
         if method == "POST" and path in ("/api/start", "/api/narrate", "/api/voice/design"):
             self.refuse_during_setup()
         if method == "POST" and path == "/api/gutenberg/add":
@@ -545,6 +546,8 @@ class Api:
             return js(200, casting.review(folder))
         if m.group(3):
             return js(200, {"paragraphs": casting.paragraphs(folder, m.group(3))})
+        if m.group(4):
+            return js(200, casting.name_review(folder, urllib.parse.unquote(m.group(4))))
         view = self.runner.queue_view()
         queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.SPEAKERS and j["book"] == name]
         setup, llm = None, self.speakers_install()
@@ -588,7 +591,10 @@ class Api:
         elif action == "name":
             cast.add_name(folder, data.get("character"), data.get("name"))
         elif action == "assign":
-            if data.get("chapter") is None:
+            if isinstance(data.get("name"), str):
+                lines = [line for c in narration.load_book(folder)["chapters"]
+                         for line in casting.proposed_under(before, c, data["name"])]
+            elif data.get("chapter") is None:
                 lines = [data.get("quotation")]
             else:
                 lines = casting.unattributed(before, casting.chapter(folder, data["chapter"]))

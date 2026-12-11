@@ -352,6 +352,8 @@ confirmation.
   narrator of a stretch alike. A name holds for every chapter, and the page cannot remove it. For a
   label such as "the narrator", which can mean different people in different chapters, assign lines
   instead: a quotation that runs over several paragraphs follows what its first line is assigned.
+  **Show lines** on a name's row lists the lines proposed under it, each with its paragraph, to assign one
+  by one or all at once. A line that continues a listed one is counted but not listed.
 - **Make voices** gives a voice to every character that has neither a voice nor samples. It shows
   while there is one. Gemma reads the paragraphs that name the character or hold its lines, and
   describes the voice: sex, age, pitch, accent, pace and manner. Where the book says nothing, it
@@ -369,9 +371,9 @@ confirmation.
   being narrated.
 - **Narrators** shows who tells each stretch of a chapter. Open a chapter, choose a paragraph and a
   narrator, and **Mark from here**.
-- **Review** lists the quotations with no speaker in book order, each with its paragraph and the one
-  before. Assign one to a character or to the narrator, or all of a chapter's at once, such as the
-  creature's story in chapters 16 to 19 of Frankenstein.
+- **Review** lists only the quotations with no speaker, in book order, each with its paragraph and the
+  one before. Assign one to a character or to the narrator, or all of a chapter's at once, such as the
+  creature's story in chapters 16 to 19 of Frankenstein. Lines proposed under a name are on that name's row in **Cast**.
 
 **Make voices** adds one job, which runs at once as **Make three samples** does, also while narration
 is paused. A job that gives at least one character a voice stops the queue after it, as **Pause**

@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.parse
 
 from booknar import (atomic, cast, cli, clips, design, jobs, library, narration, narrator, parts, runner, runtime,
                      settings, speakers_worker, web)
@@ -341,6 +342,41 @@ class LinesAndNarrators(Case):
         (chapter,) = self.view()["chapters"]
         self.assertEqual(chapter["marks"], [{"from": "c004.p100", "character": "k1"}])
         self.assertEqual(self.post("narrator", paragraph="c004.p999", character="k1")[0], 404)
+
+    def names_lines(self, name):
+        status, reply = self.call("GET", f"/api/speakers/tale/names/{urllib.parse.quote(name)}")
+        self.assertEqual(status, 200, reply)
+        return [line["id"] for c in reply["chapters"] for line in c["lines"]]
+
+    def row(self, name):
+        return next(r for r in self.view()["cast"] if r["name"] == name)
+
+    def test_a_proposed_line_is_listed_under_its_name_and_assigned_from_the_list(self):
+        self.cast_lorry()
+        self.assertEqual(self.names_lines("The  Strong Woman"), ["c004.p100.q1"])
+        self.assertEqual(self.row("the strong woman")["lines"], 1)
+        status, reply = self.call("GET", "/api/speakers/tale/names/the%20strong%20woman")
+        line = reply["chapters"][0]["lines"][0]
+        self.assertEqual(set(line), {"id", "before", "text"})
+        self.assertTrue(any(inside for _, inside in line["text"]))
+        status, reply = self.post("assign", quotation="c004.p100.q1", character="k1")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.names_lines("the strong woman"), [])
+        self.assertEqual(self.row("the strong woman")["lines"], 0)
+        self.assertEqual(self.row("Mr. Lorry")["lines"], 4)
+
+    def test_every_line_of_a_name_is_assigned_at_once(self):
+        self.cast_lorry()
+        self.assertEqual(self.names_lines("Miss Pross"), ["c004.p100.q2"])
+        status, reply = self.post("assign", name="miss pross", character=cast.NARRATOR)
+        self.assertEqual((status, reply["assigned"]), (200, 1))
+        self.assertEqual(self.names_lines("Miss Pross"), [])
+        self.assertEqual(self.names_lines("the strong woman"), ["c004.p100.q1"])
+        self.assertEqual(self.post("assign", name="Miss Pross", character="k9")[0], 404)
+
+    def test_a_name_a_character_has_lists_no_lines(self):
+        self.cast_lorry()
+        self.assertEqual(self.names_lines("Mr. Lorry"), [])
 
     def test_the_review_gives_each_line_with_its_paragraph_and_the_one_before(self):
         self.cast_lorry()

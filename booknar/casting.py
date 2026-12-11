@@ -198,9 +198,28 @@ def review(book_dir):
     "lines"}]}`. A line is `{"id", "before", "text"}`: `before` is the previous paragraph's text or
     None, and `text` the line's own paragraph as `[text, whether it is the line]` pairs."""
     found = resolver(book_dir)
+    return _listed(book_dir, lambda c: unattributed(found, c))
+
+
+def proposed_under(found, chapter, name):
+    """The IDs of the chapter's chain heads proposed under `name` (matched by `cast.name_key`) that
+    no character has, `found` being a `parts.Resolver`. Continuations are not listed."""
+    key = cast.name_key(name)
+    return [line["id"] for line in found.lines(chapter)
+            if line["state"] == "proposed" and not line["character"] and isinstance(line["name"], str)
+            and cast.name_key(line["name"]) == key]
+
+
+def name_review(book_dir, name):
+    """The lines proposed under `name` that no character has, in `review`'s shape."""
+    found = resolver(book_dir)
+    return _listed(book_dir, lambda c: proposed_under(found, c, name))
+
+
+def _listed(book_dir, ids_of):
     result = []
     for number, c in enumerate(narration.load_book(book_dir)["chapters"]):
-        wanted = set(unattributed(found, c)) if cast.read_speakers(book_dir, c) is not None else set()
+        wanted = set(ids_of(c)) if cast.read_speakers(book_dir, c) is not None else set()
         if not wanted:
             continue
         lines = []

@@ -1827,7 +1827,7 @@ const NARRATOR = "narrator"; // the book's narrator, where a character ID is exp
 // chosen: a select's key to the value picked in it, kept across redraws. open: the chapters whose
 // narrators are shown. paragraphs: chapter ID to its paragraphs, once read.
 const speakers = {
-  book: null, view: null, drawn: null, chosen: {}, open: new Set(), paragraphs: new Map(), busy: false,
+  book: null, view: null, drawn: null, chosen: {}, open: new Set(), namesOpen: new Set(), paragraphs: new Map(), busy: false,
 };
 
 function speakersPath(name) {
@@ -1845,7 +1845,7 @@ function speakersMessage(text) {
 
 function loadSpeakers(book) {
   if (speakers.book !== book) {
-    Object.assign(speakers, { book, view: null, drawn: null, chosen: {}, open: new Set(), paragraphs: new Map() });
+    Object.assign(speakers, { book, view: null, drawn: null, chosen: {}, open: new Set(), namesOpen: new Set(), paragraphs: new Map() });
     $("speakers-body").hidden = true;
     $("speakers-title").textContent = "";
     $("speakers-again").hidden = true;
@@ -2033,6 +2033,7 @@ function castRow(view, row) {
   head.append(el("strong", row.name), " ", el("span", counted(row.lines, "line"), "muted"));
   about.append(head);
   const actions = el("div", null, "cast-actions");
+  let lines = null;  // a name's lines, shown on demand
   if (row.id) {
     const others = row.aliases.filter((a) => a !== row.name);
     if (others.length) about.append(el("p", `Also called ${others.join(", ")}`, "muted"));
@@ -2052,7 +2053,22 @@ function castRow(view, row) {
       () => showView("voice", speakers.book, row.id)));
   } else {
     about.append(el("p", chapterTitles(view, row.chapters), "muted"));
-    actions.append(button("Make a character", () => speakersPost("character", { name: row.name })));
+    const key = nameKey(row.name);
+    lines = el("div", null, "name-lines");
+    lines.hidden = !speakers.namesOpen.has(key);
+    const toggle = button(lines.hidden ? "Show lines" : "Hide lines", () => {
+      if (speakers.namesOpen.delete(key)) {
+        lines.hidden = true;
+        toggle.textContent = "Show lines";
+        return;
+      }
+      speakers.namesOpen.add(key);
+      lines.hidden = false;
+      toggle.textContent = "Hide lines";
+      fillNameLines(view, row, lines);
+    });
+    if (!lines.hidden) fillNameLines(view, row, lines);
+    actions.append(toggle, button("Make a character", () => speakersPost("character", { name: row.name })));
     if (characters(view).length) {
       const select = picker(`name:${row.name}`, `The character ${row.name} is another name of`,
         [["", "Another name of…"], ...characters(view).map((c) => [c.id, c.name])]);
@@ -2063,7 +2079,47 @@ function castRow(view, row) {
     }
   }
   li.append(about, actions);
+  if (lines) li.append(lines);
   return li;
+}
+
+function nameKey(name) {
+  return name.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+}
+
+// The lines proposed under an uncast name, read when its row is opened and after each change.
+async function fillNameLines(view, row, box) {
+  const book = speakers.book;
+  let reply;
+  try {
+    reply = await api("GET", `${speakersPath(book)}/names/${encodeURIComponent(row.name)}`);
+  } catch (e) {
+    notice(e.message);
+    return;
+  }
+  if (book !== speakers.book) return;
+  const listed = reply.chapters.reduce((n, c) => n + c.lines.length, 0);
+  const children = [];
+  if (listed < row.lines) {
+    children.push(el("p", `${counted(listed, "line")} listed. The other ${number(row.lines - listed)} continue a `
+      + "listed line and take its speaker.", "muted"));
+  }
+  if (listed) {
+    const all = el("div", null, "mark");
+    const select = picker(`name-all:${nameKey(row.name)}`, `Who speaks every line listed under ${row.name}`,
+      speakerOptions(view));
+    all.append(select, button(`Assign all ${counted(listed, "line")}`, () => {
+      if (select.value) speakersPost("assign", { name: row.name, character: select.value });
+      else notice("Choose who speaks the lines first.");
+    }));
+    children.push(all);
+  }
+  for (const c of reply.chapters) {
+    const list = el("ul");
+    list.append(...c.lines.map((line) => reviewLine(view, line)));
+    children.push(el("h4", c.title), list);
+  }
+  box.replaceChildren(...children);
 }
 
 function showCast(view) {

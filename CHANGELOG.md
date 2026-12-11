@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Added: **Show lines** on a name's row in **Cast** on **Speakers** lists the lines Gemma proposed under
+  that name, each with its paragraph, so a wrong proposal can be fixed there: assign each line, or all of
+  them to one speaker.
 - Changed: **Make voices** stops the queue after it gives a character a voice, as **Pause** does, so
   the voices can be heard on **Speakers** and changed before the book is narrated. **Resume**
   narrates. The Library's card reads "Voices are made for" the book. A job that gives no voice leaves
