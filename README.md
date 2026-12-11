@@ -359,7 +359,8 @@ confirmation.
   the character's own lines of 10 to 20 words, or the line **Voice** offers first when it has none.
   The first sample becomes the voice from the start of the book. When that would generate finished
   parts again, the character gets no voice: its **Voice** page has the sample checked, and asks before
-  the change. A character that has a voice is never changed.
+  the change. A character that has a voice is never changed. When it gave at least one voice, the
+  queue stops after the job until **Resume**, so the voices can be heard and changed first.
 - **Choose a voice** on a character opens **Voice** for it. The page lists only the samples made for
   that character. Make samples and **Keep** one, or take another book's narrator or character voice.
   After **Make voices** a character with no voice has its first sample checked already. A character
@@ -373,7 +374,9 @@ confirmation.
   creature's story in chapters 16 to 19 of Frankenstein.
 
 **Make voices** adds one job, which runs at once as **Make three samples** does, also while narration
-is paused. It loads Gemma once, then the VoiceDesign model once, never both. Each step waits for the
+is paused. A job that gives at least one character a voice stops the queue after it, as **Pause**
+does; **Resume** carries on, with the narration job still queued. A job that gives no voice leaves the
+queue as it was. It loads Gemma once, then the VoiceDesign model once, never both. Each step waits for the
 guarded programs to close and for its own free memory: 12,600 MB for Gemma, 6,500 MB for the samples.
 A description is kept as `books/moby-dick/descriptions/<character>.json`, with the model and a hash of
 what it was asked. A job that is stopped carries on without making a finished description or sample

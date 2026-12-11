@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+- Changed: **Make voices** stops the queue after it gives a character a voice, as **Pause** does, so
+  the voices can be heard on **Speakers** and changed before the book is narrated. **Resume**
+  narrates. The Library's card reads "Voices are made for" the book. A job that gives no voice leaves
+  the queue running.
+
 - Added: `import` and **Upload a file** read a Word `.docx`. Chapters start at Heading 1 and Heading 2
   paragraphs, else at the styles used for "Chapter 1" lines, else at those lines. A `.docx` needs an
   author: the account name saved in the file is not used.

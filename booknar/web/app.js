@@ -54,6 +54,7 @@ const STATES = {
   stopping: "Stopping",
   paused: "Paused",
   stopped: "Stopped",
+  voiced: "Idle: voices are made, press Resume to narrate",
   failed: "Failed",
 };
 
@@ -242,6 +243,9 @@ function showNow(s, q, books) {
   else if (state === "waiting") line = `Waiting for ${data.guarded.join(" and ") || "a guarded program"} to close`;
   else if (state === "pausing" || state === "stopping") {
     line = `Pausing after this ${speakers ? "chapter" : voices ? "voice" : "batch"}`;
+  }
+  else if (state === "voiced") {
+    line = `Voices are made for ${title}. Listen to them on Speakers, then press Resume to narrate`;
   }
   else if (state === "failed") line = data.error || "Narration failed";
   $("now-line").textContent = line;

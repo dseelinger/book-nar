@@ -19,6 +19,9 @@ has its own guard and free-memory checks, and one with nothing left to make is n
 character gets the first of its samples as its voice, here and not in a worker, since only this
 process writes `cast.json`; one with a voice, or whose finished parts would be generated again, does not.
 
+A voices job that gives a character a voice stops the queue after it, as Pause does, and the state is
+"voiced", so the voices can be heard and changed before the book is narrated; Resume carries on.
+
 A design or voices job added through the `Runner` runs at once. A running narration or speakers job is
 paused as Pause does it, after its batch or chapter, but the queue stays started and the job runs
 again after the design jobs. On a stopped queue the design jobs run and the runner stops at the
@@ -128,6 +131,7 @@ class Runner:
         self._job = None
         self._shown = None  # the job the progress figures belong to
         self._state = "idle"
+        self._voices_given = 0  # voices the running voices job gave
         self._error = None
         self._plan = None
         self._batch = None
@@ -267,6 +271,7 @@ class Runner:
                 self._job, self._shown, self._halt, self._process = job["id"], job, None, None
                 self._plan = self._batch = self._batch_text = self._batch_size = None
                 self._state = "running"
+                self._voices_given = 0
                 self._wake.clear()
             self.log.write(describe(job) + "\n")
             try:
@@ -284,7 +289,12 @@ class Runner:
                         self.queue.remove(job["id"])
                     except jobs.NotFound:
                         pass
-                    self._state = "idle"
+                    if jobs.kind(job) == jobs.VOICES and self._voices_given and self.queue.running:
+                        self._go.clear()
+                        self.queue.set_running(False)
+                        self._state = "voiced"
+                    else:
+                        self._state = "idle"
                     continue
                 if self._closing or self._quitting:
                     return
@@ -365,7 +375,7 @@ class Runner:
             if code:
                 return code
         try:
-            self._give_voices(folder, seeds)
+            self._voices_given = self._give_voices(folder, seeds)
         except (cast.CastError, design.DesignError, narration.NarrationError, OSError) as e:
             self.log.write(f"booknar: {e}\n")
             return 1
@@ -373,7 +383,8 @@ class Runner:
 
     def _give_voices(self, folder, seeds):
         """Gives each character of `seeds`, `{character id: [seed, ...]}`, that has no voice the first
-        of its samples, unless that would generate a part again."""
+        of its samples, unless that would generate a part again. Returns how many it gave."""
+        gave = 0
         stored = cast.read(folder)
         for c in stored["characters"] if stored else []:
             first = seeds.get(c["id"], [None])[0]
@@ -388,10 +399,12 @@ class Runner:
                         raise
                     time.sleep(GIVE_RETRY_S)
             if given:
+                gave += 1
                 self.log.write(f"{c['name']} has sample {first} as their voice\n")
             elif count:
                 self.log.write(f"{c['name']}: sample {first} would generate {count:,} parts again; "
                                f"choose it on their Voice page\n")
+        return gave
 
     def _started(self, command):
         process = self._start(command)

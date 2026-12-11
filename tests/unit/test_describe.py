@@ -441,7 +441,7 @@ class VoicesJob(Book):
         self.commands, self.open_workers, self.opened = [], 0, []
         cast.add_name(self.book_dir, "k1", "Mr. Jarvis Lorry")
         self.free = gpu.DESIGN_FREE_MB
-        self.run_job()
+        self.run_job("voiced")
         self.assertEqual((self.modules(), self.opened), (["design_worker"], ["designer"]))
         self.assertEqual([c[3] for c in self.designer.calls], [5, 6])
         self.assertEqual({s: design.sha256_file(design.wav_path(self.book_dir, s)) for s in before}, before)
@@ -470,15 +470,14 @@ class VoicesJob(Book):
         self.run_job()
         self.assertEqual(self.modules(), ["design_worker"])
 
-    def test_a_running_narration_pauses_and_carries_on_once_the_voices_are_given(self):
-        self.forget_narration()
+    def started_queue_with_voices(self):
+        """A started queue narrating, then a voices job added; returns the runner, the workers and the
+        number of narration workers started."""
         self.queue.add("tale", "4")
         narrations = [Worker(hold=True), Worker()]
         workers = list(narrations)
-        voiced = []
 
         def start(command):
-            voiced.append(len(self.voice_of("k1")))
             self.commands.append(command)
             return workers.pop(0) if "booknar.worker" in command else MakingWorker(command, self)
 
@@ -487,10 +486,27 @@ class VoicesJob(Book):
         r.start()
         wait_for(lambda: r.status()["progress"] is not None)
         r.add_voices("tale")
-        wait_for(lambda: not self.queue.jobs())
+        return r, narrations
+
+    def test_a_voices_job_that_gives_a_voice_stops_the_queue_with_the_narration_still_queued(self):
+        self.forget_narration()
+        r, narrations = self.started_queue_with_voices()
+        wait_for(lambda: r.status()["state"] == "voiced")
         self.assertEqual((narrations[0].paused, narrations[0].stopped), (True, False))
-        self.assertEqual(list(zip(self.modules(), voiced)),
-                         [("worker", 0), ("speakers_worker", 0), ("design_worker", 0), ("worker", 1)])
+        self.assertEqual((self.modules(), [jobs.kind(j) for j in self.queue.jobs()]),
+                         (["worker", "speakers_worker", "design_worker"], [jobs.NARRATE]))
+        self.assertEqual((r.status()["running"], jobs.Queue(self.root).running), (False, False))
+        r.start()
+        wait_for(lambda: not self.queue.jobs())
+        self.assertEqual(self.modules()[-1], "worker")
+
+    def test_a_voices_job_that_gives_no_voice_leaves_a_started_queue_started(self):
+        self.narrate()
+        r, narrations = self.started_queue_with_voices()
+        wait_for(lambda: not self.queue.jobs())
+        self.assertEqual((self.voice_of("k1"), self.voice_of("k2")), ([], []))
+        self.assertEqual((narrations[0].paused, r.status()["state"]), (True, "idle"))
+        self.assertEqual(self.modules()[-1], "worker")
 
     def test_a_book_narrated_by_another_process_fails_the_job_which_gives_the_voices_when_run_again(self):
         self.forget_narration()
