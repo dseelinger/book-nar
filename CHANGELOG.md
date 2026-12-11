@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Changed: **Voice** lists only the samples made for its speaker, the narrator or one character, and
+  shows **Making samples…** only on that speaker's page. A character's button reads **Use sample 4
+  for Emma**. Samples made before this change are listed on the narrator's page only.
+
 - Added: **Now playing**, **Speakers** and **Voice** have the same row under the header: the book's
   title and author, then **Listen**, **Speakers** and **Voice**. The browser's Back and Forward go to
   the previous and next screen instead of leaving book-nar, and **Now playing**'s address names its

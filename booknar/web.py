@@ -45,7 +45,9 @@ number of parts to be generated again. `reassign` is Listen's `assign` of one `q
 queues the quotation's chapter, as `/api/flag` does, when a sentence of the chapter is then shown as
 flagged or the chapter's file or manifest entry is behind, and answers `{"flagged", "job"}`.
 `GET /api/voice/<book>?character=<id>` is the Voice page's data for a character, and
-`/api/voice/<book>/voices/<voice hash>.wav` a character voice's clip.
+`/api/voice/<book>/voices/<voice hash>.wav` a character voice's clip. `POST /api/voice/design` takes
+the same `character` to make samples for it. A Voice page lists only its speaker's samples and design
+jobs.
 
 `POST /api/books-folder` writes the `books` setting for the next start; the running server keeps its
 folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
@@ -446,10 +448,16 @@ class Api:
         if method == "POST" and path == "/api/flag":
             return self.flag(data.get("book"), data.get("sentence"))
         if method == "POST" and path == "/api/voice/design":
-            if self.book_folder(data.get("book")) is None:
+            folder = self.book_folder(data.get("book"))
+            if folder is None:
                 raise jobs.NotFound(f"no book {data.get('book')}")
+            character = data.get("character")
+            if character is not None:
+                stored = cast.read(folder)
+                if stored is None or cast.character(stored, character) is None:
+                    raise cast.Unknown(f"the cast has no character {character!r}")
             job = self.runner.add_design(data.get("book"), data.get("description"), data.get("ref_text"),
-                                         data.get("language"), data.get("count", 3))
+                                         data.get("language"), data.get("count", 3), character)
             return js(201, job)
         if method == "POST" and path == "/api/voice/choose":
             return self.choose(data.get("book"), data.get("seed"), data.get("confirm"))
@@ -721,12 +729,14 @@ class Api:
         if m.group(4):
             return js(200, {"lines": design.sample_lines(folder)})
         view = self.runner.queue_view()
-        queued = [j for j in view["jobs"] if jobs.kind(j) == jobs.DESIGN and j["book"] == name]
+        character = query["character"][0] if query.get("character") else None
+        queued = [j for j in view["jobs"]
+                  if jobs.kind(j) == jobs.DESIGN and j["book"] == name and j.get("character") == character]
         books = self.library.view(view)["books"]
         entry = next((b for b in books if b["book"] == name), {"title": name, "author": ""})
         title, author = entry["title"], entry["author"]
-        if query.get("character"):
-            data = casting.voice_view(folder, query["character"][0])
+        if character is not None:
+            data = casting.voice_view(folder, character)
             current = {v["voice"] for v in data["character"]["voices"]}
             return js(200, dict(data, book=name, title=title, author=author, jobs=queued, active=view["active"],
                                 reuse=self.offered_voices(name, books, current)))

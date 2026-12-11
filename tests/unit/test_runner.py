@@ -366,6 +366,16 @@ class Runner(unittest.TestCase):
         self.assertIn("job 1: Typee (typee), design 2 German voices, seeds 1-2", log)
         self.assertIn("designed 2 candidates", log)
 
+    def test_a_design_job_for_a_character_passes_it_to_the_design_worker(self):
+        self.queue.add_design("typee", "A low voice.", "A line of words.", "English", 1, "k1")
+        self.assertEqual(jobs.Queue(self.root).jobs()[0]["character"], "k1")
+        self.workers = [Worker(batches=0, extra=[self.candidate_line(1, 1, 1)])]
+        r = self.runner()
+        r.start()
+        wait_for(lambda: not self.queue.jobs() and r.status()["state"] == "idle")
+        design = self.commands[0]
+        self.assertEqual(design[design.index("--character") + 1], "k1")
+
     def test_a_design_job_shows_its_candidates_done_as_the_jobs_count(self):
         self.queue.add_design("typee", "A low voice.", "A line of words.", "English", 2)
         self.workers = [Worker(batches=0, hold=True, extra=[self.candidate_line(1, 1, 2)])]

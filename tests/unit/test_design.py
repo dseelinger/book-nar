@@ -34,10 +34,10 @@ class DiesAt(engine.FakeDesigner):
 
 
 def run_design(book_dir, seeds, designer=None, elite=lambda: False, paused=None, description=DESCRIPTION,
-               reports=None):
+               reports=None, character=None):
     designer = designer or engine.FakeDesigner()
     made = design.design(book_dir, open_designer=lambda: designer, description=description, ref_text=LINE,
-                         language="English", seeds=seeds, model="Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+                         language="English", seeds=seeds, model="Qwen3-TTS-12Hz-1.7B-VoiceDesign", character=character,
                          elite_running=elite, pause_requested=paused,
                          report=(lambda kind, text, record: reports.append((kind, record))) if reports is not None
                          else (lambda kind, text, record: None))
@@ -118,6 +118,22 @@ class Candidates(unittest.TestCase):
         with self.assertRaisesRegex(design.DesignError, "candidate 1 already exists"):
             run_design(self.book_dir, [1], description="A bright young narrator.")
         self.assertEqual(design.sha256_file(design.wav_path(self.book_dir, 1)), before)
+
+    def test_a_sample_with_no_character_is_the_narrators_and_is_never_made_again_for_one(self):
+        run_design(self.book_dir, [1])
+        before = design.sha256_file(design.wav_path(self.book_dir, 1))
+        self.assertNotIn("character", design.read(self.book_dir, 1))
+        self.assertEqual(run_design(self.book_dir, [1])[0], 0)
+        with self.assertRaisesRegex(design.DesignError, "candidate 1 already exists"):
+            run_design(self.book_dir, [1], character="k1")
+        self.assertEqual(design.sha256_file(design.wav_path(self.book_dir, 1)), before)
+
+    def test_a_characters_sample_records_it_and_is_not_made_again(self):
+        run_design(self.book_dir, [1], character="k1")
+        self.assertEqual(design.read(self.book_dir, 1)["character"], "k1")
+        self.assertEqual(run_design(self.book_dir, [1], character="k1")[0], 0)
+        with self.assertRaisesRegex(design.DesignError, "candidate 1 already exists"):
+            run_design(self.book_dir, [1])
 
     def test_elite_running_stops_the_run_before_the_model_loads(self):
         opened = []
@@ -288,6 +304,11 @@ class Worker(unittest.TestCase):
         self.assertEqual(messages[1]["record"]["description"], f"-{DESCRIPTION}")
         self.assertEqual(messages[1]["record"]["model"], engine.DESIGN_MODEL_NAME)
 
+    def test_the_design_workers_character_reaches_each_candidates_record(self):
+        code, messages, err, _ = self.run_worker([False] * 3, ["--character", "k1"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([m["record"]["character"] for m in messages[1:3]], ["k1", "k1"])
+
     def test_elite_starting_mid_run_ends_the_design_worker_with_code_3_before_the_next_candidate(self):
         code, messages, err, _ = self.run_worker([False, False, True])
         self.assertEqual((code, [m["booknar"] for m in messages]), (3, ["plan", "candidate"]))
@@ -304,6 +325,7 @@ class Worker(unittest.TestCase):
                                             language="English", seeds=[1, 2], model="m", python="py")
         args = design_worker.parser().parse_args(command[4:])
         self.assertEqual((args.description, args.ref_text, args.seeds), ("-low voice", "--Hello.", "1,2"))
+        self.assertNotIn("--character", command)
 
 
 class Memory(unittest.TestCase):

@@ -1585,7 +1585,7 @@ function showKept() {
     : narrator ? "Narrate with the current voice" : "Keep a sample to narrate";
   if (voice.character) {
     const name = voice.view ? voice.view.character.name : "the character";
-    label = kept ? `Give sample ${kept.seed} to ${name}` : `Keep a sample for ${name}`;
+    label = kept ? `Use sample ${kept.seed} for ${name}` : `Keep a sample for ${name}`;
   }
   setText($("voice-narrate"), label);
   $("voice-narrate").disabled = voice.busy || !(kept || narrator);
@@ -1728,6 +1728,7 @@ async function makeSamples() {
     ref_text: line ? line.text : $("design-line").value.trim(),
     language: "English",
     count: 3,
+    character: voice.character,
   };
   if (!job.description || !job.ref_text) {
     notice(job.description ? "Type a line for the samples to read." : "Describe the voice first.");

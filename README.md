@@ -314,8 +314,8 @@ are in English.
 
 **Make three samples** adds a job to the queue that makes one candidate per seed, each seed one higher
 than any the book has used, as `books/moby-dick/narrator/candidates/<seed>.wav` with a JSON beside it
-giving the description, line, language, seed and model. The samples are made at once: the job goes
-ahead of every narration job, behind any design job already queued. A narration job that is running
+giving the description, line, language, seed, model and, for a character's sample, the character. The
+samples are made at once: the job goes ahead of every narration job, behind any design job already queued. A narration job that is running
 pauses after its batch, and carries on when the samples are made. While narration is paused the
 samples are still made, and it stays paused. **Pause narration** or **Stop now** during a design job
 stops it and leaves narration paused until **Resume**; the stopped job runs again on **Resume** or
@@ -323,8 +323,8 @@ with the next **Make three samples**. The job has the same Elite guard and free-
 (6,500 MB) as narration; it loads only the VoiceDesign model, a stopped job makes only the candidates
 it has not made yet, and a failed one stops the queue.
 
-Samples are listed newest first, below the current voice when the book has one. Play them and check
-**Keep** on one. **Narrate with sample 2** makes it the book's narrator, exactly as `voice import`
+The page lists the samples made for its speaker, newest first, below the current voice when the book
+has one. Play them and check **Keep** on one. **Narrate with sample 2** makes it the book's narrator, exactly as `voice import`
 does, queues the book unless a narration job for it is already queued (the chapters checked on **Add a
 book**, else all but front matter), starts the queue and opens the Library. Under **Or reuse a voice
 you already have**, **Moby-Dick's narrator** copies that book's narrator to this one; the button below
@@ -346,9 +346,9 @@ confirmation.
   narrator of a stretch alike. A name holds for every chapter, and the page cannot remove it. For a
   label such as "the narrator", which can mean different people in different chapters, assign lines
   instead: a quotation that runs over several paragraphs follows what its first line is assigned.
-- **Choose a voice** on a character opens **Voice** for it. Make samples and **Keep** one, or take
-  another book's narrator or character voice. A character that has a voice can take a second one from
-  a chosen paragraph on. The page says how many parts would be generated again before the voice
+- **Choose a voice** on a character opens **Voice** for it. The page lists only the samples made for
+  that character. Make samples and **Keep** one, or take another book's narrator or character voice.
+  A character that has a voice can take a second one from a chosen paragraph on. The page says how many parts would be generated again before the voice
   changes, and a voice cannot change while the book is being narrated.
 - **Narrators** shows who tells each stretch of a chapter. Open a chapter, choose a paragraph and a
   narrator, and **Mark from here**.

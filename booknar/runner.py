@@ -148,13 +148,13 @@ class Runner:
             self.queue.set_running(True)
             self._go.set()
 
-    def add_design(self, folder, description, ref_text, language, count=3):
+    def add_design(self, folder, description, ref_text, language, count=3, character=None):
         """`Queue.add_design`, and runs the job without waiting for `start`: a running narration or
         speakers job yields to it after its batch or chapter."""
         process = None
         with self._lock:
             self._refuse_when_quitting()
-            job = self.queue.add_design(folder, description, ref_text, language, count)
+            job = self.queue.add_design(folder, description, ref_text, language, count, character)
             self._go.set()
             if self._job is not None and self._halt is None and jobs.kind(self._shown) in HELD:
                 self.log.write(f"job {self._job}: pausing for voice design\n")
@@ -288,6 +288,7 @@ class Runner:
             command = supervisor.design_command(folder, description=job["description"], ref_text=job["ref_text"],
                                                 language=job["language"], seeds=job["seeds"],
                                                 model=self.design_model or config.design_model,
+                                                character=job.get("character"),
                                                 python=config.python, guarded=config.guarded_programs)
             return self._supervise(command, batch=1, min_free_mb=gpu.DESIGN_FREE_MB, need_for="voice design",
                                    elite_running=self._check_elite, gpu_memory=self._gpu_memory,

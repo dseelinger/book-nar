@@ -1,8 +1,8 @@
-"""Designs narrator candidates for a book into `<book>/narrator/candidates/`, and makes one the narrator.
+"""Designs voice candidates for a book into `<book>/narrator/candidates/`, and makes one the narrator.
 
 A candidate is `<seed>.wav`, 16-bit mono PCM, then `<seed>.json` beside it, each written through a
 temporary file and a rename. The JSON records the description, reference line, language, seed and
-model and the WAV's SHA-256. A candidate exists when its JSON does and the WAV's SHA-256 matches it;
+model and the WAV's SHA-256, and, for a candidate made for a character, its cast ID as `character`. A candidate exists when its JSON does and the WAV's SHA-256 matches it;
 a design run makes only the seeds that do not exist. Each seed is one model call with that seed set.
 """
 
@@ -112,9 +112,10 @@ def wav_bytes(clip, sample_rate):
 
 
 def design(book_dir, *, open_designer, description, ref_text, language, seeds, model, elite_running,
-           pause_requested=None, report=None, wallclock=time.time):
+           character=None, pause_requested=None, report=None, wallclock=time.time):
     """Makes the candidates among `seeds` that do not exist. Returns the number made.
 
+    `character` is the cast ID the candidates are for, None for the narrator.
     `open_designer()` is called only when there is one to make. `elite_running()` and
     `pause_requested()` are checked before that and before each candidate, as in `narration.narrate`.
     `report(kind, text, record)` receives a `"plan"` message and a `"candidate"` message for each
@@ -135,8 +136,10 @@ def design(book_dir, *, open_designer, description, ref_text, language, seeds, m
         record = read(book_dir, seed)
         if record is None:
             pending.append(seed)
-        elif any(record.get(k) != v for k, v in settings.items()):
+        elif record.get("character") != character or any(record.get(k) != v for k, v in settings.items()):
             raise DesignError(f"candidate {seed} already exists with other settings")
+    if character is not None:
+        settings["character"] = character
     total = len(seeds)
     done = total - len(pending)
     report("plan", f"{done}/{total} candidates done; {len(pending)} to design",
@@ -244,13 +247,15 @@ def choose(book_dir, seed):
 
 def view(book_dir):
     """The Voice page's data: the current narrator, how many sentences are done with it, how many of
-    those another narrator would generate again (`again`), and every candidate with its length,
-    whether it is the narrator, and how many sentences choosing it would generate again."""
+    those another narrator would generate again (`again`), and every candidate made for the narrator
+    with its length, whether it is the narrator, and how many sentences choosing it would generate again."""
     current = current_narrator(book_dir)
     current_sha = current.get("narrator_hash") if current else None
     done, again = done_counts(book_dir, current) if current_sha else (0, 0)
     shown = []
     for r in candidates(book_dir):
+        if r.get("character") is not None:
+            continue
         is_current = candidate_hash(r) == current_sha
         shown.append({"seed": r["seed"], "description": r["description"], "ref_text": r["ref_text"],
                       "language": r["language"], "model": r["model"], "made_at": r.get("made_at"),

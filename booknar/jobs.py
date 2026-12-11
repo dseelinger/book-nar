@@ -5,7 +5,7 @@ A narration job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the
 relative to the books folder, with `/` separators, `chapters` a `--chapters` value or None, and
 `batch` a batch size, or None for one chosen from the card's free memory at each worker start. A
 design job is `{"id", "kind": "design", "book", "title", "description", "ref_text", "language",
-"seeds"}`. A speakers job is `{"id", "kind": "speakers", "book", "title", "chapters"}`. A job without
+"seeds"}`, with `"character"`, a cast ID, when the voice is for a character. A speakers job is `{"id", "kind": "speakers", "book", "title", "chapters"}`. A job without
 `kind` is a narration job. A narration job added for a book with speakers on, one of whose chapters
 waits for its speakers, gets a speakers job for the same chapters directly ahead of it, unless the
 book's queued speakers jobs select every such chapter. Every change is written through a temporary
@@ -172,9 +172,10 @@ class Queue:
             self._save()
             return _copy(job)
 
-    def add_design(self, folder, description, ref_text, language, count=3):
+    def add_design(self, folder, description, ref_text, language, count=3, character=None):
         """Adds a design job for `count` candidates, ahead of the first narration or speakers job, and returns it.
-        Its seeds follow every seed used by the book's candidates and its queued design jobs. Raises
+        Its seeds follow every seed used by the book's candidates and its queued design jobs.
+        `character` is the cast ID the candidates are for, None for the narrator. Raises
         QueueError when refused."""
         if not isinstance(folder, str) or not folder.strip():
             raise QueueError("give the book's folder")
@@ -194,6 +195,8 @@ class Queue:
             first = max(used, default=0) + 1
             job = {"id": self._next, "kind": DESIGN, "book": rel, "title": b["title"], "description": description,
                    "ref_text": ref_text, "language": language, "seeds": list(range(first, first + count))}
+            if character is not None:
+                job["character"] = character
             at = next((i for i, j in enumerate(self._jobs) if kind(j) in (NARRATE, SPEAKERS)), len(self._jobs))
             self._jobs.insert(at, job)
             self._next += 1

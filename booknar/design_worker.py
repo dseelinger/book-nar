@@ -17,13 +17,14 @@ from booknar.guard import EliteRunning
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="booknar.design_worker", description="Design narrator candidates.")
+    p = argparse.ArgumentParser(prog="booknar.design_worker", description="Design voice candidates.")
     p.add_argument("--book", required=True)
     p.add_argument("--description", required=True)
     p.add_argument("--ref-text", required=True)
     p.add_argument("--language", required=True)
     p.add_argument("--seeds", required=True, help="comma-separated seeds, one candidate each")
     p.add_argument("--model", required=True, help="the VoiceDesign model folder")
+    p.add_argument("--character", help="the cast ID the candidates are for (default: the narrator)")
     p.add_argument("--guarded", type=worker.program_list,
                    help="the programs to wait out, as a JSON list (default: Elite Dangerous)")
     p.add_argument("--pause-file", help="pause before the next candidate once this file exists")
@@ -45,7 +46,7 @@ def main(argv=None):
     try:
         made = design.design(
             args.book, description=args.description, ref_text=args.ref_text, language=args.language,
-            seeds=parse_seeds(args.seeds), model=design.model_name(args.model),
+            seeds=parse_seeds(args.seeds), model=design.model_name(args.model), character=args.character,
             open_designer=lambda: engine.QwenDesigner.load(args.model), elite_running=lambda: guard.running(programs),
             pause_requested=(lambda: os.path.exists(pause_file)) if pause_file else None,
             report=lambda kind, text, record: worker.emit(kind, text=text, record=record))

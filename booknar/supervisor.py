@@ -42,13 +42,17 @@ def worker_command(book, *, batch, model, chapters=None, python=None, guarded=No
     return command + guarded_args(guarded)
 
 
-def design_command(book, *, description, ref_text, language, seeds, model, python=None, guarded=None):
+def design_command(book, *, description, ref_text, language, seeds, model, character=None, python=None,
+                   guarded=None):
     """`python` and `guarded` default as in `worker_command`."""
     python = python or settings.Settings().python
     guarded = settings.Settings().guarded_programs if guarded is None else guarded
-    return [python, "-B", "-m", "booknar.design_worker", "--book", book, f"--description={description}",
-            f"--ref-text={ref_text}", f"--language={language}", "--seeds", ",".join(map(str, seeds)),
-            "--model", model, *guarded_args(guarded)]
+    command = [python, "-B", "-m", "booknar.design_worker", "--book", book, f"--description={description}",
+               f"--ref-text={ref_text}", f"--language={language}", "--seeds", ",".join(map(str, seeds)),
+               "--model", model]
+    if character is not None:
+        command += ["--character", character]
+    return command + guarded_args(guarded)
 
 
 def speakers_command(book, *, model, path, chapters=None, again=False, python=None, guarded=None):

@@ -197,10 +197,39 @@ class Voices(Case):
         return [(v["from"], v["voice"]) for v in cast.read(self.book_dir)["characters"][0]["voices"]]
 
     def test_the_voice_page_lists_the_candidates_for_a_character(self):
+        run_design(self.book_dir, [3, 4], character="k1")
         status, view = self.call("GET", "/api/voice/tale?character=k1")
         self.assertEqual((status, view["character"]["name"], view["narrator"]), (200, "Mr. Lorry", None))
-        self.assertEqual([(c["seed"], c["current"]) for c in view["candidates"]], [(1, False), (2, False)])
+        self.assertEqual([(c["seed"], c["current"]) for c in view["candidates"]], [(3, False), (4, False)])
         self.assertEqual(self.call("GET", "/api/voice/tale?character=k9")[0], 404)
+
+    def listed(self, query=""):
+        status, view = self.call("GET", f"/api/voice/tale{query}")
+        self.assertEqual(status, 200, view)
+        return [c["seed"] for c in view["candidates"]], [j["id"] for j in view["jobs"]]
+
+    def design_job(self, character):
+        return self.call("POST", "/api/voice/design", {"book": "tale", "description": "A voice.",
+                                                       "ref_text": "A line to read.", "language": "English",
+                                                       "character": character})
+
+    def test_each_voice_page_lists_only_the_samples_made_for_its_speaker(self):
+        cast.add_character(self.book_dir, "Miss Pross")
+        run_design(self.book_dir, [3], character="k1")
+        run_design(self.book_dir, [4], character="k2")
+        self.assertEqual([self.listed(q)[0] for q in ("", "?character=k1", "?character=k2")],
+                         [[1, 2], [3], [4]])
+
+    def test_a_design_job_shows_only_on_the_page_of_its_speaker(self):
+        cast.add_character(self.book_dir, "Miss Pross")
+        status, job = self.design_job("k1")
+        self.assertEqual((status, job["character"]), (201, "k1"))
+        self.assertEqual([self.listed(q)[1] for q in ("", "?character=k1", "?character=k2")],
+                         [[], [job["id"]], []])
+
+    def test_a_design_job_for_a_character_the_cast_does_not_have_is_refused(self):
+        self.assertEqual(self.design_job("k9")[0], 404)
+        self.assertEqual(self.runner.queue.jobs(), [])
 
     def test_the_speakers_and_voice_pages_name_the_books_author(self):
         self.assertTrue(self.book["author"])

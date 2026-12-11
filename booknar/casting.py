@@ -197,8 +197,8 @@ def _marked(parsed, quotation_id):
 
 
 def voice_view(book_dir, character_id):
-    """The Voice page's data for a character: it, and the book's candidates, each `current` when the
-    character has that voice. Raises `cast.Unknown` when the cast has no such character."""
+    """The Voice page's data for a character: it, and the candidates made for it, each `current` when
+    the character has that voice. Raises `cast.Unknown` when the cast has no such character."""
     stored = cast.read(book_dir)
     found = None if stored is None else cast.character(stored, character_id)
     if found is None:
@@ -207,7 +207,8 @@ def voice_view(book_dir, character_id):
     current = {v["voice"] for v in voices}
     candidates = [{"seed": r["seed"], "description": r["description"],
                    "duration_s": round(r["samples"] / r["sample_rate"], 2),
-                   "current": design.candidate_hash(r) in current} for r in design.candidates(book_dir)]
+                   "current": design.candidate_hash(r) in current} for r in design.candidates(book_dir)
+                  if r.get("character") == character_id]
     return {"character": {"id": found["id"], "name": found["name"], "voices": voices},
             "narrator": None, "done": 0, "candidates": candidates, "languages": list(design.LANGUAGES)}
 
