@@ -34,10 +34,12 @@ to their number, and is refused while the book is being narrated.
 `POST /api/narrate` queues a book unless a narration job for it is queued, and starts the queue.
 
 `GET /api/speakers/<book>` is the Speakers page's data (see `casting.view`), `/review` its
-unattributed lines and `/chapters/<chapter id>` a chapter's paragraphs. `POST /api/speakers/<book>/`
-`find` turns speakers on and queues a speakers job, running `setup --llm` first when `confirm` is
-true and it is pending; `off` turns speakers off; `character` and `name` add a character and another
-name for one; `voice` gives a character a voice; `assign` says who speaks a line, or every
+unattributed lines and `/chapters/<chapter id>` a chapter's paragraphs. Its `making` is the characters
+that a queued job makes samples for. `POST /api/speakers/<book>/` `find` turns speakers on and queues
+a speakers job, running `setup --llm` first when `confirm` is true and it is pending; `voices` queues
+a voices job for every character with neither a voice nor samples, which runs at once as a design job
+does; `off` turns speakers off; `character` and `name` add a character and another name for one;
+`voice` gives a character a voice; `assign` says who speaks a line, or every
 unattributed line of a chapter; `narrator` marks the narrator from a paragraph. `off` and `voice`
 only count what they would generate again when `preview` is true, and otherwise need `confirm` set to
 that number. Both are refused while the book is being narrated. The others answer with `again`, the
@@ -89,7 +91,7 @@ LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio
 VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)"
                    r"(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines)|/voices/([0-9a-f]{64})\.wav)?$")
 SPEAKERS = re.compile(r"^/api/speakers/([A-Za-z0-9][A-Za-z0-9._-]*)"
-                      r"(?:/(review)|/chapters/(c\d+)|/(find|off|character|name|voice|assign|reassign|narrator))?$")
+                      r"(?:/(review)|/chapters/(c\d+)|/(find|off|character|name|voices?|assign|reassign|narrator))?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
@@ -553,11 +555,15 @@ class Api:
         b = narration.load_book(folder)
         return js(200, dict(casting.view(folder), book=name, title=b["title"], author=b["author"],
                             jobs=queued, active=view["active"], queue_running=view["running"], setup=setup,
-                            awaiting=name in self._awaiting))
+                            awaiting=name in self._awaiting,
+                            making=sorted({c for j in view["jobs"] if j["book"] == name
+                                           for c in jobs.sampled(j) if c is not None})))
 
     def speakers_change(self, name, action, data):
         if action == "find":
             return self.find_speakers(name, data.get("confirm"))
+        if action == "voices":
+            return self.make_voices(name)
         with self._narrators:
             if action == "off":
                 return self.turn_off(name, data)
@@ -617,6 +623,17 @@ class Api:
             else:
                 self._awaiting.add(name)
         return js(202, {"setup": True, "job": None})
+
+    def make_voices(self, name):
+        """Queues a voices job for the book. Refused while the language model is not installed."""
+        if self.book_folder(name) is None:
+            raise jobs.NotFound(f"no book {name}")
+        self.refuse_during_setup()
+        llm = self.speakers_install()
+        if llm is not None and (llm.running or llm.status()["needed"]):
+            raise runner.Busy("the speaker model is not installed; run "
+                              "`python -m booknar setup --data <folder> --llm`")
+        return js(201, {"job": self.runner.add_voices(name)})
 
     def queue_speakers(self, name):
         """Turns the book's speakers on and queues a speakers job for it, returning the job, or None
@@ -731,7 +748,7 @@ class Api:
         view = self.runner.queue_view()
         character = query["character"][0] if query.get("character") else None
         queued = [j for j in view["jobs"]
-                  if jobs.kind(j) == jobs.DESIGN and j["book"] == name and j.get("character") == character]
+                  if j["book"] == name and character in jobs.sampled(j)]
         books = self.library.view(view)["books"]
         entry = next((b for b in books if b["book"] == name), {"title": name, "author": ""})
         title, author = entry["title"], entry["author"]

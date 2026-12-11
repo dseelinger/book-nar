@@ -271,12 +271,13 @@ using them, move them while book-nar is stopped.
 While the queue holds a job, a card above the library names the book, the chapter being recorded,
 how many chapters are ready, the sentences narrated so far and the finish time. It reads "Being
 narrated now", "Waiting for EliteDangerous64.exe to close" (the guarded program that is running),
-"Pausing after this batch", "Narration is paused", "Making voice samples for" a book, or the error of
-a job that failed. **Pause narration** lets the worker finish the batch in progress, then it exits and
-the GPU is released. **Stop now**, beside **Pause narration** while a job is running, waiting or
-pausing, kills the worker, losing at most the batch in progress. After either one the job stays first
-in the queue, and **Resume** carries on from where it stopped. **Resume** runs the jobs in order, each
-as `narrate` would, Elite guard and encoding included, and removes each one when it finishes.
+"Pausing after this batch", "Narration is paused", "Making voice samples for" a book, "Making voices
+for the characters of" a book, or the error of a job that failed. **Pause narration** lets the
+worker finish the batch in progress, then it exits and the GPU is released. **Stop now**, beside
+**Pause narration** while a job is running, waiting or pausing, kills the worker, losing at most the
+batch in progress. After either one the job stays first in the queue, and **Resume** carries on from
+where it stopped. **Resume** runs the jobs in order, each as `narrate` would, Elite guard and
+encoding included, and removes each one when it finishes.
 
 **Details**, collapsed under the library, shows the job's book and chapter, sentences done in the chapter
 and in the job, the speed, the finish time, the batch size the worker is using, which guarded
@@ -301,16 +302,16 @@ first time, in the same browser. Under **Queue chapters of a book you have**, a 
 folder and chapters (as `--chapters` takes them). The page asks for no batch size: before each worker
 start it picks the largest batch that fits in the card's free memory.
 
-**Voice**, opened by **Choose a voice** on the card of a book without a narrator, by **Change voice**
-on the card of a book with one, after **Add a book**, or from the row at the top of the book's other
-pages, designs the book's narrator with the Qwen3-TTS 1.7B VoiceDesign model. Opened from the cast on
-**Speakers**, it gives a voice to a character instead.
-Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and witty, Gentle, Bright) and the
-narrator, pitch, pace and accent you want. The buttons write a
-description of the voice, which you can edit; a button pressed after an edit writes it again. Each
-sample reads a sentence of 10 to 20 words taken from the book, outside its front matter, and **Pick
-another line** moves to the next one. A book with no such sentence asks you to type one. The samples
-are in English.
+**Voice**, opened by **Choose a voice** on the card of a book without a narrator, by **Change
+voice** on the card of a book with one, after **Add a book**, or from the row at the top of the
+book's other pages, designs the book's narrator with the Qwen3-TTS 1.7B VoiceDesign model. Opened
+from the cast on **Speakers**, it gives a voice to a character instead. The page of a character that
+**Make voices** described opens with Gemma's description in the text box and none of the buttons
+pressed. Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and witty, Gentle, Bright)
+and the narrator, pitch, pace and accent you want. The buttons write a description of the voice,
+which you can edit; a button pressed after an edit writes it again. Each sample reads a sentence of
+10 to 20 words taken from the book, outside its front matter, and **Pick another line** moves to the
+next one. A book with no such sentence asks you to type one. The samples are in English.
 
 **Make three samples** adds a job to the queue that makes one candidate per seed, each seed one higher
 than any the book has used, as `books/moby-dick/narrator/candidates/<seed>.wav` with a JSON beside it
@@ -346,15 +347,34 @@ confirmation.
   narrator of a stretch alike. A name holds for every chapter, and the page cannot remove it. For a
   label such as "the narrator", which can mean different people in different chapters, assign lines
   instead: a quotation that runs over several paragraphs follows what its first line is assigned.
+- **Make voices** gives a voice to every character that has neither a voice nor samples. It shows
+  while there is one. Gemma reads the paragraphs that name the character or hold its lines, and
+  describes the voice: sex, age, pitch, accent, pace and manner. Where the book says nothing, it
+  picks something that fits. The VoiceDesign model then makes three samples of each, reading one of
+  the character's own lines of 10 to 20 words, or the line **Voice** offers first when it has none.
+  The first sample becomes the voice from the start of the book. When that would generate finished
+  parts again, the character gets no voice: its **Voice** page has the sample checked, and asks before
+  the change. A character that has a voice is never changed.
 - **Choose a voice** on a character opens **Voice** for it. The page lists only the samples made for
   that character. Make samples and **Keep** one, or take another book's narrator or character voice.
-  A character that has a voice can take a second one from a chosen paragraph on. The page says how many parts would be generated again before the voice
-  changes, and a voice cannot change while the book is being narrated.
+  After **Make voices** a character with no voice has its first sample checked already. A character
+  that has a voice can take a second one from a chosen paragraph on. The page says how many parts
+  would be generated again before the voice changes, and a voice cannot change while the book is
+  being narrated.
 - **Narrators** shows who tells each stretch of a chapter. Open a chapter, choose a paragraph and a
   narrator, and **Mark from here**.
 - **Review** lists the quotations with no speaker in book order, each with its paragraph and the one
   before. Assign one to a character or to the narrator, or all of a chapter's at once, such as the
   creature's story in chapters 16 to 19 of Frankenstein.
+
+**Make voices** adds one job, which runs at once as **Make three samples** does, also while narration
+is paused. It loads Gemma once, then the VoiceDesign model once, never both. Each step waits for the
+guarded programs to close and for its own free memory: 12,600 MB for Gemma, 6,500 MB for the samples.
+A description is kept as `books/moby-dick/descriptions/<character>.json`, with the model and a hash of
+what it was asked. A job that is stopped carries on without making a finished description or sample
+again, and a failed one stops the queue. When Gemma's answer for a character cannot be read, the log
+names the character and the others carry on; give that one a voice with **Choose a voice**, since Gemma
+would answer the same again.
 
 A wrong speaker can also be fixed where it is heard: **Listen** names who speaks each quotation of the
 current sentence, and **Wrong speaker** assigns that quotation to another character or to the

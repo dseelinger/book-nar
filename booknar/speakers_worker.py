@@ -1,11 +1,14 @@
-"""The speakers worker, `python -m booknar.speakers_worker`: the process a speakers run starts to load
-the language model.
+"""The speakers worker, `python -m booknar.speakers_worker`: the process a speakers run or a voices job
+starts to load the language model.
 
 It puts the `--path` entries ahead of everything else on `sys.path` and sets `runtime.LLM_ENV` before
 any third-party import. It prints JSON lines as `booknar.worker` does: `"plan"`, `"memory"` once the
 model has loaded, one `"chapter"` per chapter written or `"skipped"` per chapter too long for the
 card (each with `text` and `record`), then `"done"` (with `made`). Exit codes: 0 done, 1 refused or
 failed, 3 a guarded program is running, 4 paused before the next chapter because `--pause-file` exists.
+
+With `--describe` it describes characters' voices (see `describe.py`) and attributes nothing: one
+`"description"` or `"skipped"` per character takes the place of those per chapter.
 """
 
 import argparse
@@ -13,7 +16,7 @@ import json
 import os
 import sys
 
-from booknar import cast, narration, runtime, speakers, worker
+from booknar import cast, describe, narration, runtime, speakers, worker
 from booknar.guard import EliteRunning
 
 
@@ -36,9 +39,11 @@ def parser():
                    help="folders to put ahead of the rest of sys.path, as a JSON list")
     p.add_argument("--chapters")
     p.add_argument("--again", action="store_true", help="run chapters made with an older prompt or model too")
+    p.add_argument("--describe", type=describe.seed_map,
+                   help="describe these characters' voices: a JSON object of cast IDs and their samples' seeds")
     p.add_argument("--guarded", type=worker.program_list,
                    help="the programs to wait out, as a JSON list (default: Elite Dangerous)")
-    p.add_argument("--pause-file", help="pause before the next chapter once this file exists")
+    p.add_argument("--pause-file", help="pause before the next chapter or character once this file exists")
     p.add_argument("--window-tokens", type=int, default=speakers.WINDOW_TOKENS,
                    help="the longest prompt, for tests that force a chapter into windows")
     return p
@@ -60,14 +65,18 @@ def main(argv=None):
     os.environ.update(runtime.LLM_ENV)
     pause_file = args.pause_file
     programs = list(guard.DEFAULT) if args.guarded is None else args.guarded
+    options = {"model_folder": args.model,
+               "open_model": lambda: worker.opened(speakers.GemmaModel.load(args.model)),
+               "elite_running": lambda: guard.running(programs),
+               "pause_requested": (lambda: os.path.exists(pause_file)) if pause_file else None,
+               "report": lambda kind, text, record: worker.emit(kind, text=text, record=record)}
     try:
-        numbers = narration.parse_chapters(args.chapters) if args.chapters else None
-        made = speakers.attribute(
-            args.book, model_folder=args.model, numbers=numbers, again=args.again, window_tokens=args.window_tokens,
-            open_model=lambda: worker.opened(speakers.GemmaModel.load(args.model)),
-            elite_running=lambda: guard.running(programs),
-            pause_requested=(lambda: os.path.exists(pause_file)) if pause_file else None,
-            report=lambda kind, text, record: worker.emit(kind, text=text, record=record))
+        if args.describe is not None:
+            made = describe.describe(args.book, args.describe, **options)
+        else:
+            numbers = narration.parse_chapters(args.chapters) if args.chapters else None
+            made = speakers.attribute(args.book, numbers=numbers, again=args.again,
+                                      window_tokens=args.window_tokens, **options)
     except EliteRunning as e:
         print(f"booknar: {e}", file=sys.stderr, flush=True)
         return 3

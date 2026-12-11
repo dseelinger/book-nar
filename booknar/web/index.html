@@ -234,7 +234,8 @@
   <section id="speakers" class="view" hidden>
     <h2>Speakers in <em id="speakers-title"></em></h2>
     <p class="muted">Gemma, a language model, proposes who speaks each line. Give a character a voice to hear them in
-      it. Everyone else is read by the book’s narrator.</p>
+      it, or press Make voices and Gemma describes one from the book for each character that has none. Everyone else is
+      read by the book’s narrator.</p>
     <p id="speakers-message" class="muted" role="status" hidden></p>
 
     <div id="speakers-body" hidden>
@@ -254,6 +255,10 @@
       </div>
 
       <h3>Cast</h3>
+      <div id="cast-voices" class="make-row" hidden>
+        <button type="button" id="cast-make" class="primary">Make voices</button>
+        <span id="cast-make-note" class="muted" role="status"></span>
+      </div>
       <p id="cast-empty" class="muted" hidden>No names yet.</p>
       <ul id="cast" class="cast"></ul>
       <h3>Narrators</h3>

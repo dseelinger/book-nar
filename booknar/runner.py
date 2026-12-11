@@ -13,7 +13,13 @@ A speakers job runs the speakers worker under the same checks, with the language
 from the data folder that holds the settings file, and is held on a stopped queue as a narration
 job is.
 
-A design job added through `Runner.add_design` runs at once. A running narration or speakers job is
+A voices job runs two workers, one after the other: the speakers worker, where the language model
+describes each character's voice, then the design worker, which makes every character's samples. Each
+has its own guard and free-memory checks, and one with nothing left to make is not started. Then each
+character gets the first of its samples as its voice, here and not in a worker, since only this
+process writes `cast.json`; one with a voice, or whose finished parts would be generated again, does not.
+
+A design or voices job added through the `Runner` runs at once. A running narration or speakers job is
 paused as Pause does it, after its batch or chapter, but the queue stays started and the job runs
 again after the design jobs. On a stopped queue the design jobs run and the runner stops at the
 first narration or speakers job.
@@ -26,12 +32,15 @@ import sys
 import threading
 import time
 
-from booknar import cli, gpu, guard, jobs, narration, runtime, speakers, supervisor
+from booknar import (cast, casting, cli, describe as describing, design, gpu, guard, jobs, narration, runtime, speakers,
+                     supervisor)
 from booknar.settings import Settings, SettingsError
 
 LOG = 40
 PROBE_S = 5
-HELD = (jobs.NARRATE, jobs.SPEAKERS)  # the kinds that wait for a started queue and yield to a design job
+HELD = (jobs.NARRATE, jobs.SPEAKERS)  # the kinds that wait for a started queue and yield to the others
+GIVE_TRIES = 20  # tries to give a voice while another handle holds the book's narration lock
+GIVE_RETRY_S = 0.25
 
 
 class Busy(Exception):
@@ -86,6 +95,8 @@ def describe(job):
         return f"{head}, design {len(seeds)} {job['language']} voices, seeds {seeds[0]}-{seeds[-1]}"
     if jobs.kind(job) == jobs.SPEAKERS:
         return f"{head}, attribute speakers in chapters {job['chapters'] or 'all'}"
+    if jobs.kind(job) == jobs.VOICES:
+        return f"{head}, make voices for {len(job['characters'])} characters"
     return f"{head}, chapters {job['chapters'] or 'all'}, batch {job['batch'] or 'automatic'}"
 
 
@@ -112,7 +123,7 @@ class Runner:
         self._wake = threading.Event()
         self._closing = False
         self._quitting = False
-        self._halt = None  # None, "pause", "stop", or "yield": pause narration for a design job
+        self._halt = None  # None, "pause", "stop", or "yield": pause narration for a design or voices job
         self._process = None
         self._job = None
         self._shown = None  # the job the progress figures belong to
@@ -151,10 +162,18 @@ class Runner:
     def add_design(self, folder, description, ref_text, language, count=3, character=None):
         """`Queue.add_design`, and runs the job without waiting for `start`: a running narration or
         speakers job yields to it after its batch or chapter."""
+        return self._run_ahead(
+            lambda: self.queue.add_design(folder, description, ref_text, language, count, character))
+
+    def add_voices(self, folder):
+        """`Queue.add_voices`, and runs the job as `add_design` does."""
+        return self._run_ahead(lambda: self.queue.add_voices(folder))
+
+    def _run_ahead(self, add):
         process = None
         with self._lock:
             self._refuse_when_quitting()
-            job = self.queue.add_design(folder, description, ref_text, language, count, character)
+            job = add()
             self._go.set()
             if self._job is not None and self._halt is None and jobs.kind(self._shown) in HELD:
                 self.log.write(f"job {self._job}: pausing for voice design\n")
@@ -270,7 +289,7 @@ class Runner:
                 if self._closing or self._quitting:
                     return
                 if code == supervisor.PAUSED and halted:
-                    # `_go` is left alone: `_halt_job` cleared it, and `add_design` sets it again.
+                    # `_go` is left alone: `_halt_job` cleared it, and `_run_ahead` sets it again.
                     self._state = {"yield": "idle", "pause": "paused", "stop": "stopped"}[halted]
                     continue
                 self._go.clear()
@@ -295,6 +314,8 @@ class Runner:
                                    start=self._started, sleep=self._sleep, out=self.log, err=self.log,
                                    halt=self._halted, on_message=self._message, unit="candidates",
                                    verb="designed")
+        if jobs.kind(job) == jobs.VOICES:
+            return self._run_voices(job, folder)
         if jobs.kind(job) == jobs.SPEAKERS:
             llm = config.for_speakers()
             command = supervisor.speakers_command(folder, chapters=job["chapters"], model=llm.speakers_model,
@@ -319,6 +340,58 @@ class Runner:
                                gpu_memory=self._gpu_memory, start=self._started, finish=finish,
                                sleep=self._sleep, out=self.log, err=self.log, halt=self._halted,
                                on_message=self._message, held=lambda: narration.holder(folder))
+
+    def _run_voices(self, job, folder):
+        config = self.config
+        design_model = self.design_model or config.design_model
+        llm = config.for_speakers()
+        seeds = {c["id"]: c["seeds"] for c in job["characters"]}
+        options = {"batch": 1, "elite_running": self._check_elite, "gpu_memory": self._gpu_memory,
+                   "start": self._started, "sleep": self._sleep, "out": self.log, "err": self.log,
+                   "halt": self._halted, "on_message": self._message}
+        if describing.wanted(folder, seeds, speakers.identity(llm.speakers_model)):
+            command = supervisor.speakers_command(folder, describe=seeds, model=llm.speakers_model,
+                                                  path=runtime.llm_path(os.path.dirname(llm.path)),
+                                                  python=llm.python, guarded=config.guarded_programs)
+            code = self._supervise(command, min_free_mb=gpu.SPEAKERS_FREE_MB, need_for="describing voices",
+                                   unit="voices", verb="described", **options)
+            if code:
+                return code
+        if design.missing(folder, describing.samples(folder, seeds)):
+            command = supervisor.samples_command(folder, seeds=seeds, language=job["language"], model=design_model,
+                                                 python=config.python, guarded=config.guarded_programs)
+            code = self._supervise(command, min_free_mb=gpu.DESIGN_FREE_MB, need_for="voice design",
+                                   unit="candidates", verb="designed", **options)
+            if code:
+                return code
+        try:
+            self._give_voices(folder, seeds)
+        except (cast.CastError, design.DesignError, narration.NarrationError, OSError) as e:
+            self.log.write(f"booknar: {e}\n")
+            return 1
+        return 0
+
+    def _give_voices(self, folder, seeds):
+        """Gives each character of `seeds`, `{character id: [seed, ...]}`, that has no voice the first
+        of its samples, unless that would generate a part again."""
+        stored = cast.read(folder)
+        for c in stored["characters"] if stored else []:
+            first = seeds.get(c["id"], [None])[0]
+            if first is None or c["voices"] or design.read(folder, first) is None:
+                continue
+            for left in reversed(range(GIVE_TRIES)):
+                try:
+                    given, count = casting.give_sample(folder, c["id"], first)
+                    break
+                except narration.Held:
+                    if not left:
+                        raise
+                    time.sleep(GIVE_RETRY_S)
+            if given:
+                self.log.write(f"{c['name']} has sample {first} as their voice\n")
+            elif count:
+                self.log.write(f"{c['name']}: sample {first} would generate {count:,} parts again; "
+                               f"choose it on their Voice page\n")
 
     def _started(self, command):
         process = self._start(command)
@@ -361,7 +434,8 @@ class Runner:
         with self._lock:
             if m.get("booknar") == "plan":
                 self._plan = m.get("record")
-            elif m.get("booknar") in ("candidate", "chapter", "skipped") and isinstance(m.get("record"), dict):
+            elif m.get("booknar") in ("candidate", "chapter", "description", "skipped") \
+                    and isinstance(m.get("record"), dict):
                 r = m["record"]
                 self._plan = dict(self._plan or {}, run_done=r.get("run_done"), run_total=r.get("run_total"))
             elif m.get("booknar") == "batch":

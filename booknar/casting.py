@@ -65,6 +65,39 @@ def again_with_voice(book_dir, character_id, voice_hash, start):
     return generated_again(book_dir, before, after)[0]
 
 
+def give_sample(book_dir, character_id, seed):
+    """Gives the character candidate `seed` as its voice from the start of the book, unless it has a
+    voice or that would generate a part again. Returns `(given, parts)`, `parts` being how many parts
+    it would generate again. Raises `narration.Held` while the book is being narrated."""
+    record = design.read(book_dir, seed)
+    if record is None:
+        raise design.DesignError(f"no candidate {seed}")
+    count = 0
+
+    def refuse(character, voice_hash):
+        nonlocal count
+        if character["voices"]:
+            return True
+        count = again_with_voice(book_dir, character_id, voice_hash, None)
+        return count > 0
+
+    given = cast.give_voice(book_dir, character_id, design.wav_path(book_dir, seed), ref_text=record["ref_text"],
+                            description=record["description"], seed=seed, model=record["model"], refuse=refuse)
+    return given is not None, count
+
+
+def sample_counts(book_dir):
+    """A Counter of the candidates made for each character, by its ID."""
+    return Counter(r["character"] for r in design.candidates(book_dir) if r.get("character") is not None)
+
+
+def without_voice(book_dir):
+    """The IDs of the characters that have neither a voice nor a candidate, in cast order."""
+    stored = cast.read(book_dir)
+    made = sample_counts(book_dir)
+    return [c["id"] for c in (stored["characters"] if stored else []) if not c["voices"] and not made[c["id"]]]
+
+
 def unattributed(found, chapter):
     """The IDs of the chapter's quotations with no proposed or assigned speaker, `found` being a
     `parts.Resolver`. A chapter with no current `speakers/` file has none."""
@@ -74,8 +107,9 @@ def unattributed(found, chapter):
 def view(book_dir):
     """`{"on", "cast", "chapters", "waiting"}`.
 
-    `cast` is every character, `{"id", "name", "aliases", "lines", "voices"}`, and every proposed
-    name that no character has, `{"id": None, "name", "lines", "chapters"}`, most lines first.
+    `cast` is every character, `{"id", "name", "aliases", "lines", "voices", "samples"}`, with
+    `samples` the number of candidates made for it, and every proposed name that no character has,
+    `{"id": None, "name", "lines", "chapters"}`, most lines first.
     `chapters` is those with a current `speakers/` file: `{"id", "number", "title", "stretches",
     "marks", "unattributed"}`. `waiting` counts the others, front matter left out.
     """
@@ -124,8 +158,10 @@ def view(book_dir):
         chapters.append({"id": c["id"], "number": number, "title": c["title"], "stretches": stretches,
                          "marks": marks, "unattributed": sum(line["state"] == "unattributed" for line in lines)})
 
+    made = sample_counts(book_dir)
     rows = [{"id": c["id"], "name": c["name"], "aliases": c["aliases"], "lines": counts[c["id"]],
-             "voices": voices_of(book_dir, c)} for c in (stored["characters"] if stored else [])]
+             "voices": voices_of(book_dir, c), "samples": made[c["id"]]}
+            for c in (stored["characters"] if stored else [])]
     rows += [{"id": None, "name": entry["spellings"].most_common(1)[0][0], "lines": entry["lines"],
               "chapters": sorted(entry["chapters"])} for entry in unmapped.values()]
     rows.sort(key=lambda r: (-r["lines"], r["name"].casefold()))
@@ -198,7 +234,9 @@ def _marked(parsed, quotation_id):
 
 def voice_view(book_dir, character_id):
     """The Voice page's data for a character: it, and the candidates made for it, each `current` when
-    the character has that voice. Raises `cast.Unknown` when the cast has no such character."""
+    the character has that voice. `description` is the language model's description of the voice, or
+    None. `preselected` is the seed of the first candidate made from it while the character has no
+    voice, or None. Raises `cast.Unknown` when the cast has no such character."""
     stored = cast.read(book_dir)
     found = None if stored is None else cast.character(stored, character_id)
     if found is None:
@@ -209,7 +247,11 @@ def voice_view(book_dir, character_id):
                    "duration_s": round(r["samples"] / r["sample_rate"], 2),
                    "current": design.candidate_hash(r) in current} for r in design.candidates(book_dir)
                   if r.get("character") == character_id]
+    record = cast.read_description(book_dir, character_id)
+    description = record["description"] if record else None
+    preselected = None if voices else next((c["seed"] for c in candidates if c["description"] == description), None)
     return {"character": {"id": found["id"], "name": found["name"], "voices": voices},
+            "description": description, "preselected": preselected,
             "narrator": None, "done": 0, "candidates": candidates, "languages": list(design.LANGUAGES)}
 
 

@@ -7,6 +7,8 @@ Files in the book's folder:
   paragraph it starts at (`null` is the start of the book). Written only by the functions here.
 - `voices/<voice hash>.wav` and `voices/<voice hash>.json`: a character's reference clip and its
   record, with the fields of `narrator.json`. The voice hash is `narrator.narrator_hash`.
+- `descriptions/<character id>.json`: the language model's description of a character's voice and the
+  line its samples read, written by `describe.py`.
 - `speakers/<chapter id>.json`: the speaker stage's proposals for a chapter.
 - `speakers/assigned.jsonl`: the maintainer's line assignments and narrator marks. The last line for
   an ID wins; a winning line whose `paragraph_sha` no longer matches its paragraph is ignored.
@@ -30,6 +32,9 @@ SPEAKERS = "speakers"
 SPEAKERS_FORMAT = "booknar-speakers"
 SPEAKERS_VERSION = 1
 ASSIGNED = "assigned.jsonl"
+DESCRIPTIONS = "descriptions"
+DESCRIPTION_FORMAT = "booknar-description"
+DESCRIPTION_VERSION = 1
 NARRATOR = "narrator"  # the book's narrator, where a character ID is expected
 
 _writing = threading.Lock()  # held while `cast.json` is read and written back
@@ -53,6 +58,10 @@ def speakers_path(book_dir, chapter_id):
 
 def assigned_path(book_dir):
     return os.path.join(book_dir, SPEAKERS, ASSIGNED)
+
+
+def description_path(book_dir, character_id):
+    return os.path.join(book_dir, DESCRIPTIONS, f"{character_id}.json")
 
 
 def name_key(name):
@@ -161,6 +170,20 @@ def read_speakers(book_dir, chapter):
     return record
 
 
+def read_description(book_dir, character_id):
+    """`descriptions/<character_id>.json`'s object, or None when there is none that can be read."""
+    try:
+        with open(description_path(book_dir, character_id), encoding="utf-8") as f:
+            record = json.load(f)
+    except (FileNotFoundError, ValueError):
+        return None
+    if not (isinstance(record, dict) and record.get("format") == DESCRIPTION_FORMAT
+            and record.get("version") == DESCRIPTION_VERSION and record.get("character") == character_id
+            and isinstance(record.get("description"), str) and isinstance(record.get("ref_text"), str)):
+        return None
+    return record
+
+
 def read_assigned(book_dir):
     """The last line of `speakers/assigned.jsonl` for each ID."""
     return narration.read_done(assigned_path(book_dir))
@@ -242,11 +265,14 @@ def add_name(book_dir, character_id, name):
             _write(book_dir, cast)
 
 
-def give_voice(book_dir, character_id, wav, *, ref_text, description, seed, model, start=None):
+def give_voice(book_dir, character_id, wav, *, ref_text, description, seed, model, start=None, refuse=None):
     """Gives the character the voice of the clip `wav` from paragraph `start` (None: the start of the
     book), replacing any voice it had from there. Writes `voices/<voice hash>.wav` and `.json`, then
     `cast.json`; returns the voice hash. Holds the book's narration lock; raises `narration.Held` while
-    another handle holds it."""
+    another handle holds it.
+
+    `refuse(character, voice hash)` is called while nothing else can write `cast.json`. When it
+    returns true, nothing is written and the result is None."""
     if start is not None:
         check_paragraph(book_dir, start)
     narrator.check(wav, ref_text)
@@ -257,6 +283,8 @@ def give_voice(book_dir, character_id, wav, *, ref_text, description, seed, mode
     with narration.holding(book_dir), _writing:
         cast = read(book_dir)
         found = _require(cast, character_id)
+        if refuse is not None and refuse(found, voice_hash):
+            return None
         if atomic.copy(wav, os.path.join(folder, f"{voice_hash}.wav")) != wav_sha256:
             raise CastError(f"{wav} changed while it was copied; nothing was given")
         atomic.write_json(os.path.join(folder, f"{voice_hash}.json"),

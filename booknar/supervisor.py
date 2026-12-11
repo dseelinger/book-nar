@@ -55,9 +55,19 @@ def design_command(book, *, description, ref_text, language, seeds, model, chara
     return command + guarded_args(guarded)
 
 
-def speakers_command(book, *, model, path, chapters=None, again=False, python=None, guarded=None):
+def samples_command(book, *, seeds, language, model, python=None, guarded=None):
+    """The design worker's command for `seeds`, `{character id: [seed, ...]}`, from the characters'
+    `descriptions/` files. `python` and `guarded` default as in `worker_command`."""
+    python = python or settings.Settings().python
+    guarded = settings.Settings().guarded_programs if guarded is None else guarded
+    return [python, "-B", "-m", "booknar.design_worker", "--book", book, "--characters", json.dumps(seeds),
+            f"--language={language}", "--model", model] + guarded_args(guarded)
+
+
+def speakers_command(book, *, model, path, chapters=None, again=False, describe=None, python=None, guarded=None):
     """The speakers worker's command, started with `-S` so that only `path` (see `runtime.llm_path`)
-    and the repository give it packages. `python` and `guarded` default as in `worker_command`."""
+    and the repository give it packages. With `describe`, `{character id: [seed, ...]}`, it describes
+    those characters' voices instead. `python` and `guarded` default as in `worker_command`."""
     python = python or settings.Settings().python
     guarded = settings.Settings().guarded_programs if guarded is None else guarded
     command = [python, "-B", "-S", "-m", "booknar.speakers_worker", "--book", book, "--model", model,
@@ -66,6 +76,8 @@ def speakers_command(book, *, model, path, chapters=None, again=False, python=No
         command += ["--chapters", chapters]
     if again:
         command.append("--again")
+    if describe is not None:
+        command += ["--describe", json.dumps(describe)]
     return command + guarded_args(guarded)
 
 
@@ -163,7 +175,8 @@ def memory_refusal(batch, min_free_mb, gpu_memory, need_for=None):
 def run_worker(process, out, on_chapter=None, on_message=None):
     """Prints the worker's progress text until it exits, calling `on_message(message)` for each
     message and `on_chapter(chapter id)` after a batch that finishes a chapter. `made` counts the
-    sentences of each batch, each candidate and each attributed chapter. Returns `(exit code, last lines, made)`."""
+    sentences of each batch, each candidate, each attributed chapter and each described voice. Returns
+    `(exit code, last lines, made)`."""
     tail = collections.deque(maxlen=TAIL)
     made = 0
     try:
@@ -183,7 +196,7 @@ def run_worker(process, out, on_chapter=None, on_message=None):
                 total = record.get("chapter_total")
                 if on_chapter and total is not None and record.get("chapter_done") == total:
                     on_chapter(record["chapter"])
-            elif m[worker.MARK] in ("candidate", "chapter"):
+            elif m[worker.MARK] in ("candidate", "chapter", "description"):
                 made += 1
         return process.wait(), list(tail), made
     finally:

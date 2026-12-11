@@ -22,6 +22,9 @@ class FakeRunner:
     def pause(self):
         self.calls.append("pause")
 
+    def add_voices(self, *args):
+        return self.queue.add_voices(*args)
+
     def add_design(self, *args):
         return self.queue.add_design(*args)
 

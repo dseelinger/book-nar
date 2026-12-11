@@ -80,8 +80,10 @@ function showStatus(s) {
   const active = ["running", "waiting", "pausing", "stopping"].includes(s.state);
   const designing = s.job && s.job.kind === "design";
   const attributing = s.job && s.job.kind === "speakers";
+  const voicing = s.job && s.job.kind === "voices";
   $("chapter").textContent = p ? `${p.chapter} ${p.title}`
     : designing && active ? `designing ${s.job.seeds.length} ${s.job.language} voices`
+    : voicing && active ? `making voices for ${counted(s.job.characters.length, "character")}`
     : attributing && active ? "finding who speaks each line" : (active ? "starting" : "");
   $("chapter-count").textContent = p ? `${number(p.chapter_done)} / ${number(p.chapter_total)}` : "–";
   const run = p || s.plan;
@@ -198,11 +200,16 @@ function lengthText(seconds) {
   return h ? `${h} h ${minutes % 60} min` : `${minutes} min`;
 }
 
+// Whether a job makes voice samples, which it does without waiting for the queue to be started.
+function makesSamples(job) {
+  return job.kind === "design" || job.kind === "voices";
+}
+
 // The job the card is about: the running one, else the failed one, else the first narration job.
 function cardJob(s, q) {
   const find = (id) => q.jobs.find((j) => j.id === id);
   return find(q.active) || (s.state === "failed" && s.job && find(s.job.id))
-    || q.jobs.find((j) => j.kind !== "design") || q.jobs[0];
+    || q.jobs.find((j) => !makesSamples(j)) || q.jobs[0];
 }
 
 function showNow(s, q, books) {
@@ -222,16 +229,20 @@ function showNow(s, q, books) {
   if (!data) return;
 
   const { entry, state, progress } = data;
-  const design = data.kind === "design";
+  const voices = data.kind === "voices";
+  const design = makesSamples(data);
   const speakers = data.kind === "speakers";
   const title = entry ? entry.title : data.title;
   const live = ["running", "waiting", "pausing", "stopping"].includes(state);
   let line = "Narration is paused";
   if (state === "running") {
-    line = design ? `Making voice samples for ${title}` : speakers ? "Finding who speaks each line" : "Being narrated now";
+    line = voices ? `Making voices for the characters of ${title}`
+      : design ? `Making voice samples for ${title}` : speakers ? "Finding who speaks each line" : "Being narrated now";
   }
   else if (state === "waiting") line = `Waiting for ${data.guarded.join(" and ") || "a guarded program"} to close`;
-  else if (state === "pausing" || state === "stopping") line = speakers ? "Pausing after this chapter" : "Pausing after this batch";
+  else if (state === "pausing" || state === "stopping") {
+    line = `Pausing after this ${speakers ? "chapter" : voices ? "voice" : "batch"}`;
+  }
   else if (state === "failed") line = data.error || "Narration failed";
   $("now-line").textContent = line;
   $("now-line").className = `now-line ${state === "failed" ? "bad" : live ? "warn" : ""}`;
@@ -239,7 +250,10 @@ function showNow(s, q, books) {
   $("now-title").textContent = title;
 
   const parts = [];
-  if (design) {
+  if (voices) {
+    parts.push(live ? "Gemma describes each character’s voice from the book, then three samples are made of each."
+      : "The characters’ voices are waiting to be made.");
+  } else if (design) {
     if (!live) parts.push("Voice samples are waiting to be made.");
   } else if (speakers) {
     parts.push(live ? "Gemma reads each chapter and names who speaks each line. It takes about a minute a chapter."
@@ -1271,9 +1285,11 @@ const PLAY_PATH = "M8 5v14l11-7z";
 const PAUSE_PATH = "M7 5h4v14H7zM13 5h4v14h-4z";
 // character: the character ID the page chooses a voice for, or null for the narrator.
 // kept: the seed the user chose to keep, or null. items: seed to that sample's row, updated in place.
-// confirm: the change of voice waiting for the user's Switch.
+// confirm: the change of voice waiting for the user's Switch. described: whether the description is
+// Gemma's, not the one the picks write.
 const voice = {
-  book: null, character: null, view: null, picks: null, lines: null, line: 0, kept: null, items: new Map(),
+  book: null, character: null, view: null, picks: null, described: false, lines: null, line: 0, kept: null,
+  items: new Map(),
   confirm: null, reuseDrawn: null, voicesDrawn: null, busy: false,
 };
 const sample = { player: new Audio(), url: null };
@@ -1281,7 +1297,8 @@ const sample = { player: new Audio(), url: null };
 const drafts = new Map();
 
 function keepDraft() {
-  drafts.set(`${voice.book}/${voice.character || ""}`, { picks: voice.picks, text: $("design-description").value });
+  drafts.set(`${voice.book}/${voice.character || ""}`,
+    { picks: voice.picks, text: $("design-description").value, described: voice.described });
 }
 
 function voicePath(name) {
@@ -1302,6 +1319,7 @@ function describeVoice(picks) {
 // A pressed button rewrites the description, replacing any edit.
 function pick(key, index) {
   voice.picks[key] = index;
+  voice.described = false;
   showPicks();
   $("design-description").value = describeVoice(voice.picks);
   keepDraft();
@@ -1309,8 +1327,16 @@ function pick(key, index) {
 
 function showPicks() {
   for (const b of document.querySelectorAll("#design [data-pick]")) {
-    b.setAttribute("aria-pressed", String(voice.picks[b.dataset.pick] === Number(b.dataset.index)));
+    b.setAttribute("aria-pressed", String(!voice.described && voice.picks[b.dataset.pick] === Number(b.dataset.index)));
   }
+}
+
+// Puts Gemma's description of the character in the text box until the user changes what is there.
+function showDescription(view) {
+  if (!view.description || drafts.has(`${voice.book}/${voice.character}`)) return;
+  voice.described = true;
+  if ($("design-description").value !== view.description) $("design-description").value = view.description;
+  showPicks();
 }
 
 function pickButton(key, index, label) {
@@ -1326,7 +1352,7 @@ function loadVoice(book, character) {
     const picks = draft ? draft.picks : { mood: 0, who: 0, pitch: 0, pace: 0, accent: 0 };
     Object.assign(voice, {
       book, character, view: null, picks, lines: null,
-      line: 0, kept: null, confirm: null, reuseDrawn: null, voicesDrawn: null,
+      line: 0, kept: null, confirm: null, reuseDrawn: null, voicesDrawn: null, described: !!draft && draft.described,
     });
     voice.items = new Map();
     $("candidates").replaceChildren();
@@ -1378,6 +1404,7 @@ async function refreshVoice(force) {
   if (first) showLine();
   showCurrent(view);
   if (character) showCharacterVoices(view);
+  if (character) showDescription(view);
   showSamples(view);
   showReuse(view);
   if (!character) showAfter(queue);
@@ -1525,12 +1552,12 @@ function showCurrent(view) {
   showPlayButtons();
 }
 
-// The sample "Narrate with" would use: the kept one, else the one that is the narrator. A character
-// is given only a kept one.
+// The sample "Narrate with" would use: the kept one, else the one that is the narrator. For a
+// character it is the kept one, else the one the server preselects.
 function keptSample() {
   const all = voice.view ? voice.view.candidates : [];
   return all.find((c) => c.seed === voice.kept)
-    || (!voice.character && all.find((c) => c.current)) || null;
+    || all.find((c) => (voice.character ? c.seed === voice.view.preselected : c.current)) || null;
 }
 
 // Rows are added newest first and updated in place, so a poll leaves focus and playback alone.
@@ -1612,7 +1639,7 @@ function showReuse(view) {
 }
 
 function showAfter(queue) {
-  const narration = queue.jobs.filter((j) => j.kind !== "design");
+  const narration = queue.jobs.filter((j) => !makesSamples(j));
   const mine = narration.findIndex((j) => j.book === voice.book);
   const before = (mine < 0 ? narration : narration.slice(0, mine)).filter((j) => j.book !== voice.book);
   setText($("voice-after"), before.length
@@ -1809,7 +1836,8 @@ function loadSpeakers(book) {
 }
 
 function findingSpeakers(view) {
-  return !!view && (view.jobs.length > 0 || view.awaiting || !!(view.setup && view.setup.running));
+  return !!view && (view.jobs.length > 0 || view.making.length > 0 || view.awaiting
+    || !!(view.setup && view.setup.running));
 }
 
 async function refreshSpeakers() {
@@ -1833,7 +1861,8 @@ async function refreshSpeakers() {
   $("speakers-body").hidden = false;
   $("speakers-title").textContent = view.title;
   showFinding(view);
-  const key = JSON.stringify([view.cast, view.chapters, review]);
+  showMaking(view);
+  const key = JSON.stringify([view.cast, view.chapters, view.making, review]);
   if (key === speakers.drawn) return;
   speakers.drawn = key;
   showCast(view);
@@ -1877,6 +1906,33 @@ function showFinding(view) {
   $("speakers-stop").hidden = !downloading;
   $("speakers-run").hidden = !view.on || !job || view.queue_running;
   $("speakers-off").hidden = !view.on;
+}
+
+// The characters with neither a voice nor samples that no job makes samples for.
+function lackingVoices(view) {
+  return characters(view).filter((c) => !c.voices.length && !c.samples && !view.making.includes(c.id));
+}
+
+// Their Voice pages open with Gemma's description, not with a draft from before it was asked for.
+function makeVoices() {
+  for (const c of lackingVoices(speakers.view)) drafts.delete(`${speakers.book}/${c.id}`);
+  return speakersPost("voices", {});
+}
+
+// Make voices, and how many are being made.
+function showMaking(view) {
+  const lacking = lackingVoices(view);
+  $("cast-voices").hidden = !lacking.length && !view.making.length;
+  $("cast-make").hidden = !lacking.length;
+  const notes = [];
+  if (view.making.length) {
+    notes.push(`Making voices for ${counted(view.making.length, "character")}.`
+      + (view.active === null ? " Press Resume in the Library to run the job." : ""));
+  }
+  if (lacking.length) {
+    notes.push(`For ${lacking.map((c) => c.name).join(", ")}. Takes about a minute, and half a minute more a character.`);
+  }
+  setText($("cast-make-note"), notes.join(" "));
 }
 
 // A select of `[value, text]` pairs that keeps what was picked when the page is redrawn.
@@ -1967,6 +2023,11 @@ function castRow(view, row) {
         `${voicePath(speakers.book)}/voices/${v.voice}.wav`),
       el("span", [v.description, voiceFrom(v)].filter(Boolean).join(" · "), "muted"));
       about.append(line);
+    }
+    if (!row.voices.length && view.making.includes(row.id)) {
+      about.append(el("p", "Being given a voice.", "muted"));
+    } else if (!row.voices.length && row.samples) {
+      about.append(el("p", `No voice yet. ${counted(row.samples, "sample")} to choose from.`, "muted"));
     }
     actions.append(button(row.voices.length ? "Change voice" : "Choose a voice",
       () => showView("voice", speakers.book, row.id)));
@@ -2084,6 +2145,7 @@ function showReview(view, review) {
 
 function setupSpeakers() {
   $("speakers-find").onclick = findSpeakers;
+  $("cast-make").onclick = makeVoices;
   $("speakers-off").onclick = turnOffSpeakers;
   $("speakers-stop").onclick = () => speakersAction(async () => { await api("POST", "/api/setup/stop"); });
   $("speakers-run").onclick = () => speakersAction(async () => { await api("POST", "/api/start"); });

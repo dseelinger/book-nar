@@ -1,22 +1,25 @@
 """The narration queue, `<books>/queue.json`: jobs in the order they run, and whether the queue is started.
-A new design job goes ahead of the narration and speakers jobs.
+A new design or voices job goes ahead of the narration and speakers jobs.
 
 A narration job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the book's folder
 relative to the books folder, with `/` separators, `chapters` a `--chapters` value or None, and
 `batch` a batch size, or None for one chosen from the card's free memory at each worker start. A
 design job is `{"id", "kind": "design", "book", "title", "description", "ref_text", "language",
-"seeds"}`, with `"character"`, a cast ID, when the voice is for a character. A speakers job is `{"id", "kind": "speakers", "book", "title", "chapters"}`. A job without
-`kind` is a narration job. A narration job added for a book with speakers on, one of whose chapters
-waits for its speakers, gets a speakers job for the same chapters directly ahead of it, unless the
-book's queued speakers jobs select every such chapter. Every change is written through a temporary
-file and a rename.
+"seeds"}`, with `"character"`, a cast ID, when the voice is for a character. A voices job is `{"id",
+"kind": "voices", "book", "title", "language", "characters"}`, `characters` being `{"id", "seeds"}` for
+each character it describes and makes samples for. A speakers job is `{"id", "kind": "speakers",
+"book", "title", "chapters"}`. A job without `kind` is a narration job. A narration job added for a
+book with speakers on, one of whose chapters waits for its speakers, gets a speakers job for the same
+chapters directly ahead of it, unless the book's queued speakers jobs select every such chapter. Every
+change is written through a temporary file and a rename.
 """
 
+import copy
 import json
 import os
 import threading
 
-from booknar import atomic, book, cast, design, gpu, narration
+from booknar import atomic, book, cast, casting, design, gpu, narration
 
 FORMAT = "booknar-queue"
 VERSION = 1
@@ -25,6 +28,8 @@ MAX_BATCH = max(gpu.REQUIRED_FREE_MB)
 NARRATE = "narrate"
 DESIGN = "design"
 SPEAKERS = "speakers"
+VOICES = "voices"
+SAMPLES = 3  # the candidates a voices job makes for each character
 
 
 class QueueError(ValueError):
@@ -39,16 +44,26 @@ class NotFound(QueueError):
     pass
 
 
+def sampled(job):
+    """Whom the job makes voice candidates for: cast IDs, and None for the narrator."""
+    if kind(job) == DESIGN:
+        return [job.get("character")]
+    return [c["id"] for c in job["characters"]] if kind(job) == VOICES else []
+
+
+def _seeds(job):
+    """The seeds the job makes candidates with."""
+    if kind(job) == DESIGN:
+        return job["seeds"]
+    return [s for c in job["characters"] for s in c["seeds"]] if kind(job) == VOICES else []
+
+
 def _chapter_ids(b, chapters):
     """The IDs of the chapters a `--chapters` value selects, or none when it no longer fits the book."""
     try:
         return {c["id"] for c in narration.select(b, narration.parse_chapters(chapters) if chapters else None)}
     except (narration.NarrationError, ValueError):
         return set()
-
-
-def _copy(job):
-    return {k: list(v) if isinstance(v, list) else v for k, v in job.items()}
 
 
 class Queue:
@@ -78,11 +93,11 @@ class Queue:
 
     def jobs(self):
         with self._lock:
-            return [_copy(j) for j in self._jobs]
+            return copy.deepcopy(self._jobs)
 
     def first(self):
         with self._lock:
-            return _copy(self._jobs[0]) if self._jobs else None
+            return copy.deepcopy(self._jobs[0]) if self._jobs else None
 
     @property
     def running(self):
@@ -163,14 +178,28 @@ class Queue:
         with self._lock:
             for j in self._jobs:
                 if kind(j) == SPEAKERS and j["book"] == rel and j["chapters"] is None:
-                    return _copy(j)
+                    return copy.deepcopy(j)
             job = {"id": self._next, "kind": SPEAKERS, "book": rel, "title": b["title"], "chapters": None}
             at = next((i for i, j in enumerate(self._jobs) if kind(j) == NARRATE and j["book"] == rel),
                       len(self._jobs))
             self._jobs.insert(at, job)
             self._next += 1
             self._save()
-            return _copy(job)
+            return copy.deepcopy(job)
+
+    def _free_seed(self, rel):
+        """The seed after every one used by the book's candidates and its queued jobs."""
+        used = design.used_seeds(os.path.join(self.root, *rel.split("/")))
+        used.update(s for j in self._jobs if j["book"] == rel for s in _seeds(j))
+        return max(used, default=0) + 1
+
+    def _insert_ahead(self, job):
+        """Saves `job` ahead of the first narration or speakers job, and returns a copy."""
+        at = next((i for i, j in enumerate(self._jobs) if kind(j) in (NARRATE, SPEAKERS)), len(self._jobs))
+        self._jobs.insert(at, job)
+        self._next += 1
+        self._save()
+        return copy.deepcopy(job)
 
     def add_design(self, folder, description, ref_text, language, count=3, character=None):
         """Adds a design job for `count` candidates, ahead of the first narration or speakers job, and returns it.
@@ -190,18 +219,39 @@ class Queue:
         except (narration.NarrationError, OSError, ValueError) as e:
             raise QueueError(str(e)) from None
         with self._lock:
-            used = design.used_seeds(book_dir)
-            used.update(s for j in self._jobs if kind(j) == DESIGN and j["book"] == rel for s in j["seeds"])
-            first = max(used, default=0) + 1
+            first = self._free_seed(rel)
             job = {"id": self._next, "kind": DESIGN, "book": rel, "title": b["title"], "description": description,
                    "ref_text": ref_text, "language": language, "seeds": list(range(first, first + count))}
             if character is not None:
                 job["character"] = character
-            at = next((i for i, j in enumerate(self._jobs) if kind(j) in (NARRATE, SPEAKERS)), len(self._jobs))
-            self._jobs.insert(at, job)
-            self._next += 1
-            self._save()
-            return _copy(job)
+            return self._insert_ahead(job)
+
+    def add_voices(self, folder):
+        """Adds a voices job, where `add_design` would add a design job, for every character that has
+        neither a voice nor a candidate and that no queued job makes candidates for, and returns it.
+        The book's queued voices job is returned when that is nobody. Raises QueueError when refused."""
+        if not isinstance(folder, str) or not folder.strip():
+            raise QueueError("give the book's folder")
+        rel = self.resolve(folder.strip())
+        book_dir = os.path.join(self.root, *rel.split("/"))
+        try:
+            b = narration.load_book(book_dir)
+            with self._lock:
+                mine = [j for j in self._jobs if j["book"] == rel]
+                queued = {c for j in mine for c in sampled(j)}
+                ids = [c for c in casting.without_voice(book_dir) if c not in queued]
+                if not ids:
+                    waiting = next((j for j in mine if kind(j) == VOICES), None)
+                    if waiting is None:
+                        raise QueueError("every character has a voice or samples")
+                    return copy.deepcopy(waiting)
+                first = self._free_seed(rel)
+                return self._insert_ahead(
+                    {"id": self._next, "kind": VOICES, "book": rel, "title": b["title"], "language": "English",
+                     "characters": [{"id": c, "seeds": list(range(first + n * SAMPLES, first + (n + 1) * SAMPLES))}
+                                    for n, c in enumerate(ids)]})
+        except (cast.CastError, narration.NarrationError, OSError) as e:
+            raise QueueError(str(e)) from None
 
     def remove(self, job_id):
         with self._lock:

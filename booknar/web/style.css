@@ -409,6 +409,7 @@ textarea {
 #line-quote { margin: 0; padding: 0.9rem 1.1rem; border-radius: 10px; background: var(--bg); font-family: Georgia, serif; font-size: 1.15rem; overflow-wrap: anywhere; }
 .voice-design .link-button { margin-left: 0.4rem; }
 .make-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+#cast-voices { margin-bottom: 0.9rem; }
 .make-row button, .voice-footer button { min-height: 3rem; padding: 0 1.4rem; }
 .voice-samples { flex: 1 1 20rem; min-width: 0; margin-top: 1rem; }
 .voice-samples h3 { margin: 1rem 0 0.5rem; font-size: 1.15rem; color: var(--fg); }

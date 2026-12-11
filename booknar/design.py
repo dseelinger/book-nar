@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+from typing import NamedTuple
 
 from booknar import atomic, book, clips, narration, narrator, parts
 
@@ -111,12 +112,29 @@ def wav_bytes(clip, sample_rate):
     return f.getvalue()
 
 
-def design(book_dir, *, open_designer, description, ref_text, language, seeds, model, elite_running,
-           character=None, pause_requested=None, report=None, wallclock=time.time):
-    """Makes the candidates among `seeds` that do not exist. Returns the number made.
+class Samples(NamedTuple):
+    """Candidates to make from one description, one per seed, for a cast ID or None, the narrator."""
+    description: str
+    ref_text: str
+    seeds: list
+    character: str | None = None
 
-    `character` is the cast ID the candidates are for, None for the narrator.
-    `open_designer()` is called only when there is one to make. `elite_running()` and
+
+def missing(book_dir, samples):
+    """Whether a seed of `samples`, a list of `Samples`, has no candidate."""
+    return any(read(book_dir, seed) is None for s in samples for seed in s.seeds)
+
+
+def design(book_dir, *, description, ref_text, seeds, character=None, **options):
+    """`design_all` for one `Samples`."""
+    return design_all(book_dir, [Samples(description, ref_text, seeds, character)], **options)
+
+
+def design_all(book_dir, samples, *, open_designer, language, model, elite_running, pause_requested=None,
+               report=None, wallclock=time.time):
+    """Makes the candidates of `samples`, a list of `Samples`, that do not exist. Returns the number made.
+
+    `open_designer()` is called once, and only when there is one to make. `elite_running()` and
     `pause_requested()` are checked before that and before each candidate, as in `narration.narrate`.
     `report(kind, text, record)` receives a `"plan"` message and a `"candidate"` message for each
     candidate made. Raises DesignError when a seed is taken by a candidate with other settings.
@@ -124,22 +142,22 @@ def design(book_dir, *, open_designer, description, ref_text, language, seeds, m
     if report is None:
         def report(kind, text, record):
             print(text, flush=True)
-    description, ref_text = check(description, ref_text, language, 1)
-    if not seeds or len(set(seeds)) != len(seeds) or \
+    seeds = [seed for s in samples for seed in s.seeds]
+    if any(not s.seeds for s in samples) or len(set(seeds)) != len(seeds) or \
             any(isinstance(s, bool) or not isinstance(s, int) or s < 0 for s in seeds):
         raise DesignError("the seeds must be distinct whole numbers")
     if not os.path.isfile(os.path.join(book_dir, book.FILE)):
         raise DesignError(f"{book_dir}: no {book.FILE}; import the book first")
-    settings = {"description": description, "ref_text": ref_text, "language": language, "model": model}
-    pending = []
-    for seed in seeds:
-        record = read(book_dir, seed)
-        if record is None:
-            pending.append(seed)
-        elif record.get("character") != character or any(record.get(k) != v for k, v in settings.items()):
-            raise DesignError(f"candidate {seed} already exists with other settings")
-    if character is not None:
-        settings["character"] = character
+    pending = []  # (seed, settings)
+    for s in samples:
+        description, ref_text = check(s.description, s.ref_text, language, 1)
+        settings = {"description": description, "ref_text": ref_text, "language": language, "model": model}
+        for seed in s.seeds:
+            record = read(book_dir, seed)
+            if record is None:
+                pending.append((seed, settings if s.character is None else dict(settings, character=s.character)))
+            elif record.get("character") != s.character or any(record.get(k) != v for k, v in settings.items()):
+                raise DesignError(f"candidate {seed} already exists with other settings")
     total = len(seeds)
     done = total - len(pending)
     report("plan", f"{done}/{total} candidates done; {len(pending)} to design",
@@ -148,9 +166,9 @@ def design(book_dir, *, open_designer, description, ref_text, language, seeds, m
         return 0
     narration.guard(elite_running, pause_requested)
     designer = open_designer()
-    for seed in pending:
+    for seed, settings in pending:
         narration.guard(elite_running, pause_requested)
-        clip, sample_rate = designer.design(ref_text, description, language, seed)
+        clip, sample_rate = designer.design(settings["ref_text"], settings["description"], language, seed)
         data = wav_bytes(clip, sample_rate)
         atomic.write_bytes(wav_path(book_dir, seed), data)
         record = {"format": FORMAT, "version": VERSION, "seed": seed, **settings,
