@@ -12,9 +12,9 @@ import tempfile
 import threading
 import unicodedata
 
-from booknar import importer
+from booknar import book, importer
 
-MAX_BYTES = {".txt": 16 * 1024 * 1024, ".epub": 50 * 1024 * 1024}
+MAX_BYTES = {".txt": 16 * 1024 * 1024, ".epub": 50 * 1024 * 1024, ".docx": 50 * 1024 * 1024}
 CHUNK = 1 << 20
 STAGING = ".booknar-upload-"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
@@ -57,8 +57,10 @@ def add(root, stream, length, name, *, title=None, author=None, source=None, fol
     """
     name = _file_name(name)
     extension = _extension(name)
+    if extension == ".doc":
+        raise UploadError(book.DOC_REFUSED)
     if extension not in MAX_BYTES:
-        raise UploadError("a book is added from a .txt or .epub file")
+        raise UploadError("a book is added from a .txt, .epub or .docx file")
     folder = _line(folder)
     if folder and not folder_name(folder):
         raise UploadError(f"{folder}: not a folder name")

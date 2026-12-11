@@ -20,12 +20,13 @@ import hashlib
 import json
 import os
 
-from booknar import atomic, epub, sentences, textbook
+from booknar import atomic, docx, epub, sentences, textbook
 
 FORMAT = "booknar-book"
 VERSION = 1
 LANGUAGE = "en"
 FILE = "book.json"
+DOC_REFUSED = "a .doc file cannot be read; save it as .docx in Word"
 
 
 class BookError(ValueError):
@@ -121,11 +122,11 @@ def import_chapters_json(path, book_dir, *, title, author, source):
 
 
 def parse(raw, path, *, title=None, author=None, source=None):
-    """The book.json object for the bytes of a `.txt`, `.epub` or `.json` file, read by `path`'s
-    extension.
+    """The book.json object for the bytes of a `.txt`, `.epub`, `.docx` or `.json` file, read by
+    `path`'s extension.
 
     A title or author not given is the one the file names; with neither, the book is refused. A
-    `.json` file names neither. `source` defaults to the file's name.
+    `.json` file names neither, and a `.docx` no author. `source` defaults to the file's name.
     """
     name = os.path.basename(path)
     stem, extension = os.path.splitext(name)
@@ -150,14 +151,22 @@ def parse(raw, path, *, title=None, author=None, source=None):
             file_title, file_author, data = epub.read(raw)
         except epub.EpubError as e:
             raise BookError(f"{path}: {e}") from e
+    elif extension == ".docx":
+        layout = "docx"
+        try:
+            file_title, file_author, data = docx.read(raw)
+        except docx.DocxError as e:
+            raise BookError(f"{path}: {e}") from e
+    elif extension == ".doc":
+        raise BookError(f"{path}: {DOC_REFUSED}")
     else:
-        raise BookError(f"{path}: import reads .txt, .epub and .json files")
+        raise BookError(f"{path}: import reads .txt, .epub, .docx and .json files")
     for option, value in (("--title", title or file_title), ("--author", author or file_author)):
         if not value:
             raise BookError(f"{path}: the file names no {option[2:]}; give {option}")
-    if layout == "text" and data["frontMatter"]:
+    if layout in ("text", "docx") and data["frontMatter"]:
         data["chapters"][0]["title"] = title or file_title
-        # A text with no headings is the book itself, which narration must not skip.
+        # A file with no headings is the book itself, which narration must not skip.
         data["frontMatter"] = len(data["chapters"]) > 1
     book = from_chapters_json(data, title=title or file_title, author=author or file_author,
                               source=source or name, source_sha256=hashlib.sha256(raw).hexdigest(),

@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Added: `import` and **Upload a file** read a Word `.docx`. Chapters start at Heading 1 and Heading 2
+  paragraphs, else at the styles used for "Chapter 1" lines, else at those lines. A `.docx` needs an
+  author: the account name saved in the file is not used.
+
 - Added: **Make voices** on **Speakers** gives a voice to every character that has neither a voice nor
   samples. Gemma describes each voice from the book, three samples are made of each, and the first
   becomes the character's voice. When that would generate finished audio again, the sample is only

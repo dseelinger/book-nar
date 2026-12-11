@@ -624,7 +624,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 // Add a book: upload a file or pasted text, then choose its chapters.
 
-const MAX_UPLOAD = { txt: 16, epub: 50 }; // MB
+const MAX_UPLOAD = { txt: 16, epub: 50, docx: 50 }; // MB
 const PICKS = "booknar.chapters";
 const upload = { source: "file", found: null };
 
@@ -743,8 +743,12 @@ async function addBook() {
     return;
   }
   // The server refuses these before reading the body, which the browser may report as a failed fetch.
-  if (!paste && !/\.(txt|epub)$/i.test(file.name)) {
-    uploadMessage("A book is added from a .txt or .epub file.");
+  if (!paste && /\.doc$/i.test(file.name)) {
+    uploadMessage("A .doc file cannot be read. Save it as .docx in Word.");
+    return;
+  }
+  if (!paste && !/\.(txt|epub|docx)$/i.test(file.name)) {
+    uploadMessage("A book is added from a .txt, .epub or .docx file.");
     return;
   }
   const body = paste ? new Blob([text]) : file;

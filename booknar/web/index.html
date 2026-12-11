@@ -103,7 +103,7 @@
 
   <section id="add-view" class="view" hidden>
     <h2>Add a book</h2>
-    <p class="muted">book-nar finds the title and the chapters in a <code>.txt</code> or <code>.epub</code> file, in
+    <p class="muted">book-nar finds the title and the chapters in a <code>.txt</code>, <code>.epub</code> or <code>.docx</code> file, in
       text you paste, or in a book you find on Project Gutenberg.</p>
     <div class="source-tabs" role="group" aria-label="Where the text comes from">
       <button type="button" id="source-file" aria-pressed="true">Upload a file</button>
@@ -117,8 +117,8 @@
       <label class="wide">Author
         <input id="upload-author" autocomplete="off" placeholder="Optional when the file names it">
       </label>
-      <label id="upload-file-label" class="wide">A .txt or .epub file
-        <input id="upload-file" type="file" accept=".txt,.epub">
+      <label id="upload-file-label" class="wide">A .txt, .epub or .docx file
+        <input id="upload-file" type="file" accept=".txt,.epub,.docx">
       </label>
       <label id="upload-text-label" class="wide" hidden>Paste the text
         <textarea id="upload-text" rows="10"

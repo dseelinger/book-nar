@@ -6,15 +6,20 @@ from booknar import atomic, book, clips, design, narration, parts
 
 
 def import_file(path, book_dir, *, title=None, author=None, source=None, replace=False):
-    """Writes `<book_dir>/book.json` from a `.txt`, `.epub` or `.json` file.
+    """Writes `<book_dir>/book.json` from a `.txt`, `.epub`, `.docx` or `.json` file.
 
     Returns `(book, again)`. `again` is None when the folder had no `book.json`, else
     `(ids_gone, text_changed)`: how many done sentences will be generated again. A folder with a
     `book.json` is refused unless `replace`, and while it is being narrated. Writes no other file
     but the narration lock.
     """
-    with open(path, "rb") as f:
-        raw = f.read()
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except PermissionError as e:
+        if os.path.splitext(path)[1].lower() != ".docx":
+            raise
+        raise book.BookError(f"{path}: access was denied; if the file is open in Word, close it") from e
     new = book.parse(raw, path, title=title, author=author, source=source)
     target = os.path.join(book_dir, book.FILE)
     if not os.path.exists(target):

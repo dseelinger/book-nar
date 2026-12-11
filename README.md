@@ -57,17 +57,21 @@ the key. `python -m booknar --settings <file>` reads another file.
 `HF_HOME` set to `.hf-home` in the repository. Run it from the repository root; paths given as
 arguments are relative to the current folder.
 
-Import a book from a plain-text or EPUB file, such as one downloaded from Project Gutenberg. A text
-with no blank lines, other than at its start or end, is read one paragraph per line. This writes
-`books/moby-dick/book.json` with an ID, word count and SHA-256 for every chapter, paragraph and
+Import a book from a plain-text, EPUB or Word (`.docx`) file, such as one downloaded from Project
+Gutenberg. A text with no blank lines, other than at its start or end, is read one paragraph per
+line. In a Word file, paragraphs with Heading 1 or Heading 2 start chapters; with neither, the styles
+of its "Chapter 1" lines do, and failing that the lines themselves, as in a text. If chapters are not
+found, give the chapter headings Word's Heading 1 style. Tracked changes are read as if accepted.
+This writes `books/moby-dick/book.json` with an ID, word count and SHA-256 for every chapter, paragraph and
 sentence:
 
 ```powershell
 .\run.ps1 import "$HOME\Downloads\pg15.txt" --book books/moby-dick
 ```
 
-The title and author are read from the Gutenberg header or the EPUB's metadata; `--title` and
-`--author` set them, and are required when the file names none. `--source` records where the text came
+The title and author are read from the Gutenberg header or the EPUB's metadata, and a title from a
+Word file's document properties; `--title` and `--author` set them, and are required when the file
+names none. A `.docx` always needs `--author`. `--source` records where the text came
 from and defaults to the file's name. A folder that already has a `book.json` is refused unless
 `--replace` is given, which reports how many narrated sentences will be generated again. A
 `chapters.json` in the d47 spike layout is imported the same way, with `--title` and `--author`.
@@ -287,10 +291,10 @@ progress line. A job whose book is being narrated
 by another process fails with a message naming that process, and the queue stops. A server stopped
 while the queue was running starts it again when it next starts.
 
-Books are added with **Add a book**. **Upload a file** takes a `.txt` or `.epub` file and **Paste
-text** takes pasted text, imported as `import` does. A `.txt` file or pasted text may be at most
-16 MB, an `.epub` file at most 50 MB. **Title** and **Author**
-may be left blank when the text names them. **Find a book** searches Project Gutenberg's catalog by
+Books are added with **Add a book**. **Upload a file** takes a `.txt`, `.epub` or `.docx` file and
+**Paste text** takes pasted text, imported as `import` does. A `.txt` file or pasted text may be at
+most 16 MB, an `.epub` or `.docx` file at most 50 MB. **Title** and **Author** may be left blank when
+the file names them; a `.docx` always needs **Author**. **Find a book** searches Project Gutenberg's catalog by
 title or author, in English unless the language is changed, and sorts by title, author or release date.
 **Add** downloads the book's EPUB, and only if Gutenberg lists it as public domain in the US; a book still
 under US copyright is refused. The catalog is downloaded when a search first needs it and again once it

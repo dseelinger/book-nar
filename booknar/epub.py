@@ -146,10 +146,15 @@ def _chapter(markup, number, tally):
             tally.add(paragraphs, text, number)
     if not paragraphs:
         return None
-    title = headings[0] if headings else f"Chapter {number}"
+    return {"title": joined_title(headings) if headings else f"Chapter {number}", "paragraphs": paragraphs}
+
+
+def joined_title(headings):
+    """One title from consecutive headings, such as "Chapter 1. The Arrival"."""
+    title = headings[0]
     for heading in headings[1:]:
         title += f" {heading}" if title[-1] in ".:!?" else f". {heading}"
-    return {"title": title, "paragraphs": paragraphs}
+    return title
 
 
 def _blocks(markup):

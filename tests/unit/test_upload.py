@@ -8,7 +8,7 @@ import zipfile
 from unittest import mock
 
 from booknar import atomic, jobs, upload, web
-from tests.unit import test_epub
+from tests.unit import test_docx, test_epub
 from tests.unit.test_web import FakeRunner, headers
 
 TEXT = b"""Title: The Night Watch
@@ -79,6 +79,12 @@ class AddBook(unittest.TestCase):
         self.assertEqual((status, added["book"], added["author"]), (201, "the-night-watch", "H. G. Wellstone"))
         self.assertEqual(self.book("the-night-watch")["imported_from"]["layout"], "epub")
 
+    def test_a_word_document_becomes_a_book(self):
+        data = test_docx.make(test_docx.p("Chapter 1") + test_docx.p("One sentence."))
+        status, added = self.add(data, name="watch.DOCX", title="The Night Watch", author="A. Writer")
+        self.assertEqual((status, added["book"], added["author"]), (201, "the-night-watch", "A. Writer"))
+        self.assertEqual(self.book("the-night-watch")["imported_from"]["layout"], "docx")
+
     def test_a_given_title_and_author_name_the_book(self):
         status, added = self.add(b"Only a sentence.", title="Café: Alice's Day", author="Me")
         self.assertEqual((status, added["book"], added["title"], added["author"]),
@@ -96,7 +102,7 @@ class AddBook(unittest.TestCase):
 
     def test_a_body_above_the_limit_is_refused_before_it_is_read(self):
         for name, query, most in (("watch.txt", {}, 16), ("pasted.txt", {"source": "pasted text"}, 16),
-                                  ("watch.epub", {}, 50)):
+                                  ("watch.epub", {}, 50), ("watch.docx", {}, 50)):
             status, message = self.add(name=name, length=most * 1024 * 1024 + 1, **query)
             self.assertEqual((status, message), (413, f"a book file may be at most {most} MB\n"), name)
         self.assertEqual(os.listdir(self.root), [])
@@ -139,7 +145,9 @@ class AddBook(unittest.TestCase):
         for body, name, said in ((b"No names here.", "pasted.txt", "pasted.txt: the file names no title; fill in Title"),
                                  (b"not a zip", "bad.epub", "bad.epub: the file is not an EPUB"),
                                  (b"", "empty.txt", "empty.txt: the text has no paragraphs"),
-                                 (TEXT, "chapters.json", ".txt or .epub"), (TEXT, "", ".txt or .epub")):
+                                 (TEXT, "chapters.json", ".txt, .epub or .docx"),
+                                 (TEXT, "", ".txt, .epub or .docx"),
+                                 (b"old", "old.doc", "save it as .docx in Word")):
             status, message = self.add(body, name=name)
             self.assertEqual(status, 400, message)
             self.assertTrue(message.startswith(said) or said in message, message)

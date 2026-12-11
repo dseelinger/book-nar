@@ -6,7 +6,7 @@ must name the same host and port as `Host`. When listening on a loopback address
 name, which blocks DNS rebinding.
 
 `POST /api/books?name=<file name>&title=&author=&source=&folder=` is the exception to the JSON rule:
-its body is a `.txt` or `.epub` file sent as `application/octet-stream`, of at most `upload.most_bytes`
+its body is a `.txt`, `.epub` or `.docx` file sent as `application/octet-stream`, of at most `upload.most_bytes`
 for its name, which `upload.add` imports into a new folder in the books folder. Only `name` is required.
 
 `GET /api/gutenberg?q=&language=en&sort=title|author|date` searches Project Gutenberg's catalog (see
