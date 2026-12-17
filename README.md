@@ -368,7 +368,12 @@ speakers** says how many sentences would then be generated again whole, and turn
 confirmation.
 
 - **Cast** lists every character, and every name Gemma proposed that no character has, each with its
-  number of lines, most first. A name can be made a character, or added to a character as another
+  number of lines, most first. The box above it, "Hide speakers with fewer than 12 lines", hides the
+  rows below its number and says how many are hidden; 0 shows every row. The number is kept in the
+  browser, one for all books, and hiding removes nothing: the narrator goes on reading the lines of a
+  speaker with no voice. A speaker that narrates is always shown: one that a stretch of a chapter
+  names as its narrator, or that a narrator mark gives a paragraph to, since its line count covers
+  quotations only. The pickers still list every character. A name can be made a character, or added to a character as another
   name. Every name of one character means that character, for the lines proposed under it and the
   narrator of a stretch alike. A name holds for every chapter, and the page cannot take one name off a character, but **Remove** takes a
   character with all its names, or a name no character has, out of the cast: the narrator then reads its
@@ -377,8 +382,8 @@ confirmation.
   instead: a quotation that runs over several paragraphs follows what its first line is assigned.
   **Show lines** on a name's row lists the lines proposed under it, each with its paragraph, to assign one
   by one or all at once. A line that continues a listed one is counted but not listed.
-- **Make voices** gives a voice to every character that has neither a voice nor samples. It shows
-  while there is one. Gemma reads the paragraphs that name the character or hold its lines, and
+- **Make voices** gives a voice to every character shown on **Cast** that has neither a voice nor
+  samples. It shows while there is one. Gemma reads the paragraphs that name the character or hold its lines, and
   describes the voice: sex, age, pitch, accent, pace and manner. Where the book says nothing, it
   picks something that fits. The VoiceDesign model then makes three samples of each, reading one of
   the character's own lines of 10 to 20 words, or the line **Voice** offers first when it has none.

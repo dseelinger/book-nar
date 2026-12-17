@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Added: **Cast** on **Speakers** has a box, "Hide speakers with fewer than 12 lines", that hides the
+  rows below its number and says how many are hidden. A speaker that narrates is always shown, and
+  **Make voices** covers only the characters shown.
 - Added: `export --book <folder> --whole` writes the whole book as one MP3, `<folder>/mp3/<folder name>.mp3`,
   with 2 s of silence between chapters and a chapter marker with each chapter's title, so a player can go
   to a chapter by name. It is refused while a chapter that is not front matter is incomplete.

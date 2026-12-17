@@ -42,8 +42,8 @@ unattributed lines, `/names/<name>` the lines proposed under a name that no char
 `/chapters/<chapter id>` a chapter's paragraphs. Its `making` is the characters
 that a queued job makes samples for. `POST /api/speakers/<book>/` `find` turns speakers on and queues
 a speakers job, running `setup --llm` first when `confirm` is true and it is pending; `voices` queues
-a voices job for every character with neither a voice nor samples, which runs at once as a design job
-does; `off` turns speakers off; `remove` takes a `character` or a `name` out of the cast; `character` and `name` add a character and another name for one;
+a voices job for every character with neither a voice nor samples, or only those of `characters`, a list of
+cast IDs, which runs at once as a design job does; `off` turns speakers off; `remove` takes a `character` or a `name` out of the cast; `character` and `name` add a character and another name for one;
 `voice` gives a character a voice; `assign` says who speaks a `quotation`, every
 unattributed line of a `chapter`, or every line listed under a `name`; `narrator` marks the narrator from a paragraph. `off`, `voice` and `remove`
 only count what they would generate again when `preview` is true, and otherwise need `confirm` set to
@@ -597,7 +597,7 @@ class Api:
         if action == "find":
             return self.find_speakers(name, data.get("confirm"))
         if action == "voices":
-            return self.make_voices(name)
+            return self.make_voices(name, data)
         with self._narrators:
             if action == "off":
                 return self.turn_off(name, data)
@@ -663,8 +663,13 @@ class Api:
                 self._awaiting.add(name)
         return js(202, {"setup": True, "job": None})
 
-    def make_voices(self, name):
-        """Queues a voices job for the book. Refused while the language model is not installed."""
+    def make_voices(self, name, data):
+        """Queues a voices job for the book, for the `characters` of `data` when it has them. Refused
+        while the language model is not installed."""
+        characters = data.get("characters")
+        if characters is not None and not (isinstance(characters, list)
+                                           and all(isinstance(c, str) for c in characters)):
+            raise jobs.QueueError("characters is a list of cast IDs")
         if self.book_folder(name) is None:
             raise jobs.NotFound(f"no book {name}")
         self.refuse_during_setup()
@@ -672,7 +677,7 @@ class Api:
         if llm is not None and (llm.running or llm.status()["needed"]):
             raise runner.Busy("the speaker model is not installed; run "
                               "`python -m booknar setup --data <folder> --llm`")
-        return js(201, {"job": self.runner.add_voices(name)})
+        return js(201, {"job": self.runner.add_voices(name, characters)})
 
     def queue_speakers(self, name):
         """Turns the book's speakers on and queues a speakers job for it, returning the job, or None

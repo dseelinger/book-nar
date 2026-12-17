@@ -835,6 +835,8 @@ function setupUpload() {
 const LISTEN_POLL_MS = 10000;
 const POSITION = "booknar.listen";
 const SPEED = "booknar.speed";
+const MIN_LINES = "booknar.minLines";
+const DEFAULT_MIN_LINES = 12;
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 const BACK_WITHIN_S = 1;
 const FLAG_NOTE = "The highlighted sentence will be recorded again the next time narration runs. "
@@ -1954,15 +1956,36 @@ function showFinding(view) {
   $("speakers-off").hidden = !view.on;
 }
 
-// The characters with neither a voice nor samples that no job makes samples for.
+// The fewest lines a speaker needs to be listed on the Cast.
+function minLines() {
+  const stored = localStorage.getItem(MIN_LINES);
+  const n = stored === null ? NaN : Number(stored);
+  return Number.isInteger(n) && n >= 0 ? n : DEFAULT_MIN_LINES;
+}
+
+// Whether the row's speaker tells part of a chapter, which its line count does not show.
+function narrates(view, row) {
+  const key = row.id ? null : nameKey(row.name);
+  return view.chapters.some((c) => c.marks.some((m) => row.id && m.character === row.id)
+    || c.stretches.some((s) => s.told && (row.id ? s.character === row.id : !s.character && s.name && nameKey(s.name) === key)));
+}
+
+// The cast rows that the number box leaves showing.
+function shownCast(view) {
+  const least = minLines();
+  return view.cast.filter((row) => row.lines >= least || narrates(view, row));
+}
+
+// The characters with neither a voice nor samples that no job makes samples for, among those shown.
 function lackingVoices(view) {
-  return characters(view).filter((c) => !c.voices.length && !c.samples && !view.making.includes(c.id));
+  const shown = new Set(shownCast(view));
+  return characters(view).filter((c) => shown.has(c) && !c.voices.length && !c.samples && !view.making.includes(c.id));
 }
 
 // Their Voice pages open with Gemma's description, not with a draft from before it was asked for.
 function makeVoices() {
   for (const c of lackingVoices(speakers.view)) drafts.delete(`${speakers.book}/${c.id}`);
-  return speakersPost("voices", {});
+  return speakersPost("voices", { characters: lackingVoices(speakers.view).map((c) => c.id) });
 }
 
 // Make voices, and how many are being made.
@@ -2164,8 +2187,11 @@ async function fillNameLines(view, row, box) {
 }
 
 function showCast(view) {
-  $("cast").replaceChildren(...view.cast.map((row) => castRow(view, row)));
+  const shown = shownCast(view);
+  const hidden = view.cast.length - shown.length;
+  $("cast").replaceChildren(...shown.map((row) => castRow(view, row)));
   $("cast-empty").hidden = view.cast.length > 0;
+  setText($("cast-hidden"), hidden ? `${counted(hidden, "speaker")} hidden.` : "");
 }
 
 function characterName(view, id) {
@@ -2262,6 +2288,15 @@ function showReview(view, review) {
 function setupSpeakers() {
   $("speakers-find").onclick = findSpeakers;
   $("cast-make").onclick = makeVoices;
+  $("cast-min").value = String(minLines());
+  $("cast-min").oninput = () => {
+    const n = Number($("cast-min").value);
+    if ($("cast-min").value === "" || !Number.isInteger(n) || n < 0) return;
+    localStorage.setItem(MIN_LINES, String(n));
+    if (!speakers.view) return;
+    showCast(speakers.view);
+    showMaking(speakers.view);
+  };
   $("speakers-off").onclick = turnOffSpeakers;
   $("speakers-stop").onclick = () => speakersAction(async () => { await api("POST", "/api/setup/stop"); });
   $("speakers-run").onclick = () => speakersAction(async () => { await api("POST", "/api/start"); });

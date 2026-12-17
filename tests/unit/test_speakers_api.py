@@ -197,6 +197,15 @@ class Voices(Case):
     def voices(self):
         return [(v["from"], v["voice"]) for v in cast.read(self.book_dir)["characters"][0]["voices"]]
 
+    def test_a_voices_request_naming_one_of_two_characters_without_a_voice_queues_only_that_one(self):
+        cast.add_character(self.book_dir, "Jerry")
+        status, reply = self.post("voices", characters=["k2"])
+        self.assertEqual((status, [c["id"] for c in reply["job"]["characters"]]), (201, ["k2"]))
+        self.assertEqual([[c["id"] for c in j["characters"]] for j in self.runner.queue.jobs()], [["k2"]])
+
+    def test_a_voices_request_whose_characters_are_not_a_list_of_ids_is_refused(self):
+        self.assertEqual(self.post("voices", characters="k1")[0], 400)
+
     def test_the_voice_page_lists_the_candidates_for_a_character(self):
         run_design(self.book_dir, [3, 4], character="k1")
         status, view = self.call("GET", "/api/voice/tale?character=k1")

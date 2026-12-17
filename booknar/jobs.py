@@ -226,9 +226,10 @@ class Queue:
                 job["character"] = character
             return self._insert_ahead(job)
 
-    def add_voices(self, folder):
+    def add_voices(self, folder, characters=None):
         """Adds a voices job, where `add_design` would add a design job, for every character that has
         neither a voice nor a candidate and that no queued job makes candidates for, and returns it.
+        With `characters`, a list of cast IDs, only those of them are considered.
         The book's queued voices job is returned when that is nobody. Raises QueueError when refused."""
         if not isinstance(folder, str) or not folder.strip():
             raise QueueError("give the book's folder")
@@ -239,7 +240,8 @@ class Queue:
             with self._lock:
                 mine = [j for j in self._jobs if j["book"] == rel]
                 queued = {c for j in mine for c in sampled(j)}
-                ids = [c for c in casting.without_voice(book_dir) if c not in queued]
+                ids = [c for c in casting.without_voice(book_dir) if c not in queued
+                       and (characters is None or c in characters)]
                 if not ids:
                     waiting = next((j for j in mine if kind(j) == VOICES), None)
                     if waiting is None:

@@ -169,9 +169,9 @@ class Runner:
         return self._run_ahead(
             lambda: self.queue.add_design(folder, description, ref_text, language, count, character))
 
-    def add_voices(self, folder):
+    def add_voices(self, folder, characters=None):
         """`Queue.add_voices`, and runs the job as `add_design` does."""
-        return self._run_ahead(lambda: self.queue.add_voices(folder))
+        return self._run_ahead(lambda: self.queue.add_voices(folder, characters))
 
     def _run_ahead(self, add):
         process = None

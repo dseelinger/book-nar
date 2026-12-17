@@ -256,6 +256,12 @@
       </div>
 
       <h3>Cast</h3>
+      <p class="make-row">
+        <label for="cast-min">Hide speakers with fewer than</label>
+        <input type="number" id="cast-min" min="0" step="1" value="12" aria-label="Fewest lines a speaker needs to be shown">
+        <span>lines</span>
+        <span id="cast-hidden" class="muted" role="status"></span>
+      </p>
       <div id="cast-voices" class="make-row" hidden>
         <button type="button" id="cast-make" class="primary">Make voices</button>
         <span id="cast-make-note" class="muted" role="status"></span>
