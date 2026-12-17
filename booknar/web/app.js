@@ -960,6 +960,29 @@ function neighbors() {
   };
 }
 
+async function downloadMp3() {
+  const chapter = listen.chapter;
+  if (!chapter || !chapter.complete || listen.downloading) return;
+  listen.downloading = true;
+  sync();
+  notice("");
+  setText($("flag-note"), "Making the MP3…");
+  try {
+    const r = await fetch(`${bookPath(listen.book)}/mp3/${String(chapter.number).padStart(3, "0")}.mp3`);
+    if (!r.ok) await answer(r);
+    const link = el("a");
+    link.href = URL.createObjectURL(await r.blob());
+    link.download = `${listen.book}-${String(chapter.number).padStart(3, "0")}.mp3`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  } catch (e) {
+    notice(e.message);
+  } finally {
+    listen.downloading = false;
+    sync();
+  }
+}
+
 function audioUrl(chapter) {
   const file = chapter.file.split("/").pop();
   return `${bookPath(listen.book)}/audio/${encodeURIComponent(file)}?v=${encodeURIComponent(chapter.version || "")}`;
@@ -1077,7 +1100,10 @@ function sync() {
   const marked = !!s && s.el.classList.contains("flagged");
   $("flag").disabled = !s || marked;
   setText($("flag-text"), marked ? "Sentence marked" : "Sounds wrong?");
-  setText($("flag-note"), marked ? FLAG_NOTE : "");
+  const c = listen.chapter;
+  $("download-mp3").disabled = !c || !c.complete || !!listen.downloading;
+  setText($("download-mp3"), listen.downloading ? "Making the MP3…" : "Download MP3");
+  setText($("flag-note"), listen.downloading ? "Making the MP3…" : marked ? FLAG_NOTE : "");
   showLineSpeakers();
 }
 
@@ -1250,6 +1276,7 @@ function setupListen() {
   $("prev-chapter").onclick = () => { const c = neighbors().prev; if (c) openChapter(c.id, null, !audio.paused); };
   $("next-chapter").onclick = () => { const c = neighbors().next; if (c) openChapter(c.id, null, !audio.paused); };
   $("flag").onclick = flagCurrent;
+  $("download-mp3").onclick = downloadMp3;
   $("seek").oninput = () => seekTo(Number($("seek").value));
   audio.addEventListener("play", () => {
     listen.playing = true;

@@ -25,6 +25,10 @@ request with `206 Partial Content`. `<book>` is a folder directly inside the boo
 query that is not the chapter's current version is refused with 412, so a page never gets bytes of
 two encodings of one file.
 
+`GET /api/listen/<book>/mp3/<number>.mp3` encodes a complete chapter as MP3 (see `export.encode_mp3`) and
+answers with it as an attachment named `<book>-<number>.mp3`. A chapter that is not complete is 404; a
+failed encode is 500 with ffmpeg's message.
+
 A book's voice candidates are served as WAV under `/api/voice/<book>/candidates/`, and its narrator
 clip as `/api/voice/<book>/narrator.wav`. `/api/voice/<book>/lines` gives the sentences a sample may
 read. `POST /api/voice/choose` makes a candidate the narrator and `POST /api/voice/reuse` copies
@@ -74,12 +78,13 @@ import os
 import re
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 
-from booknar import (cast, casting, design, gutenberg, jobs, library, listen, narration, narrator, runner, runtime,
-                     upload)
+from booknar import (cast, casting, design, encode, export, gutenberg, jobs, library, listen, narration, narrator,
+                     runner, runtime, upload)
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -89,7 +94,7 @@ MAX_BODY = 64 * 1024
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
 BOOK = re.compile(r"^/api/books/([A-Za-z0-9][A-Za-z0-9._-]*)$")
-LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus))?$")
+LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus)|/mp3/(\d{3,})\.mp3)?$")
 VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)"
                    r"(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines)|/voices/([0-9a-f]{64})\.wav)?$")
 SPEAKERS = re.compile(r"^/api/speakers/([A-Za-z0-9][A-Za-z0-9._-]*)"
@@ -184,11 +189,13 @@ class Api:
     `(status, content type, bytes, extra headers)`."""
 
     def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None,
-                 llm_setup=None, fetch=gutenberg.fetch):
+                 llm_setup=None, fetch=gutenberg.fetch, encoder=None):
         """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
         calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
         request. `llm_setup` is the `SetupJob` of `setup --llm`; without one, finding speakers never
-        runs it. `fetch` is how `gutenberg` reads a URL."""
+        runs it. `fetch` is how `gutenberg` reads a URL. `encoder(source, output, tags, duration_s)` makes
+        a chapter's MP3; by default `export.encode_mp3` with the `ffmpeg` setting."""
+        self.encoder = encoder or self.encode_mp3
         self.config = config
         self.setup = setup
         self.llm_setup = llm_setup
@@ -318,6 +325,8 @@ class Api:
                 if wanted and wanted[0] != listen.version(folder, "c" + m.group(3).split(".")[0]):
                     return text(412, "the chapter has been encoded again; reload it")
                 return ranged(file, AUDIO, headers.get("Range"))
+            if m.group(4):
+                return self.mp3(m.group(1), folder, int(m.group(4)))
             if m.group(2):
                 return js(200, listen.chapter(folder, m.group(2)))
             return js(200, dict(listen.contents(folder), book=m.group(1), recording=self.recording(m.group(1))))
@@ -330,6 +339,27 @@ class Api:
         if path == "/api/books":
             return js(200, {"books": self.queue.books()})
         return text(404, "not found")
+
+    def encode_mp3(self, source, output, tags, duration_s):
+        ffmpeg = self.config.ffmpeg if self.config is not None else "ffmpeg"
+        export.encode_mp3(source, output, tags, duration_s, lambda args: encode.run_ffmpeg(args, ffmpeg))
+
+    def mp3(self, name, folder, number):
+        """The complete chapter `number` of the book as an MP3 attachment."""
+        book = listen.contents(folder)
+        entry = book["chapters"][number] if number < len(book["chapters"]) else None
+        if entry is None or not entry["complete"]:
+            return text(404, f"chapter {number} is not complete")
+        with tempfile.TemporaryDirectory(prefix="booknar-mp3-") as tmp:
+            output = os.path.join(tmp, "chapter.mp3")
+            try:
+                self.encoder(os.path.join(folder, entry["file"]), output, export.tags(book, entry),
+                             entry["duration_s"])
+                with open(output, "rb") as f:
+                    data = f.read()
+            except (export.ExportError, OSError) as e:
+                return text(500, str(e))
+        return 200, "audio/mpeg", data, {"Content-Disposition": f'attachment; filename="{name}-{number:03d}.mp3"'}
 
     def status(self):
         """The runner's status, with the books folder in use and the one the settings file names,

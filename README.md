@@ -403,6 +403,12 @@ narrator. It also queues the chapter when something in it then has to be recorde
 and the sentence is marked until the chapter's file holds the new recording. While the player is
 paused, a click on a sentence selects it without playing.
 
+**Download MP3** beside **Sounds wrong?** saves the open chapter as an MP3 on the device the page is
+open on: mono at 64 kbps with title, album, artist and track tags, named after the book's folder and
+the chapter number, such as `moby-dick-019.mp3`. The page says the MP3 is being made until the file
+arrives, which takes a few seconds for a chapter. It works while the queue narrates. The button is
+disabled while the open chapter has no audio.
+
 A change generates again only the parts whose voice changes. The page says how many, and **Narrate**
 queues the book and starts the queue. Names can be added and lines assigned while the book is being
 narrated. A line can also be assigned from a console, by a character's name or any other name of

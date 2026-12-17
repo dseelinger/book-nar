@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from booknar import atomic, jobs, runner, web
+from booknar import atomic, export, jobs, runner, web
 from tests.unit.test_jobs import write_book
 
 
@@ -290,6 +290,63 @@ class Audio(unittest.TestCase):
                                         b"Host: 127.0.0.1:8470\r\n\r\n")
         self.assertEqual((status, body), (200, b""))
         self.assertIn("Content-Length: 1024", requests.head)
+
+
+class Mp3(unittest.TestCase):
+    """A complete chapter downloaded as MP3, made by a fake encoder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "books")
+        self.folder = os.path.join(self.root, "moby-dick")
+        write_book(self.folder)
+        atomic.write_bytes(os.path.join(self.folder, "audio", "001.opus"), b"opus")
+        atomic.write_json(os.path.join(self.folder, "manifest.json"), {
+            "format": "book-nar/manifest", "version": 2, "book": {"title": "Moby-Dick", "author": "Herman Melville"},
+            "chapters": [{"id": "c000", "title": "Front", "front_matter": True, "complete": False},
+                         {"id": "c001", "title": "Loomings", "front_matter": False, "complete": True,
+                          "file": "audio/001.opus", "duration_s": 12.5},
+                         {"id": "c002", "title": "The Carpet-Bag", "front_matter": False, "complete": False}]})
+        self.calls = []
+        self.failure = None
+        self.api = web.Api(FakeRunner(jobs.Queue(self.root)), encoder=self.encode)
+
+    def encode(self, source, output, tags, duration_s):
+        self.calls.append((source, tags, duration_s))
+        if self.failure:
+            raise export.ExportError(self.failure)
+        with open(source, "rb") as f, open(output, "wb") as out:
+            out.write(f.read() + b" as mp3")
+        self.outputs = output
+
+    def get(self, path):
+        return self.api.handle("GET", path, headers(Host="127.0.0.1:8470"))
+
+    def test_a_complete_chapter_is_sent_as_a_named_mp3_attachment(self):
+        status, content_type, data, extra = self.get("/api/listen/moby-dick/mp3/001.mp3")
+        self.assertEqual((status, content_type, data), (200, "audio/mpeg", b"opus as mp3"))
+        self.assertEqual(extra, {"Content-Disposition": 'attachment; filename="moby-dick-001.mp3"'})
+        source, tags, duration = self.calls[0]
+        self.assertEqual(os.path.normpath(source), os.path.join(self.folder, "audio", "001.opus"))
+        self.assertEqual((tags, duration), ({"title": "Loomings", "album": "Moby-Dick", "artist": "Herman Melville",
+                                             "track": "2/3"}, 12.5))
+
+    def test_the_temporary_file_is_removed_after_the_reply(self):
+        self.get("/api/listen/moby-dick/mp3/001.mp3")
+        self.assertFalse(os.path.exists(os.path.dirname(self.outputs)))
+
+    def test_a_chapter_that_is_not_complete_or_missing_is_404(self):
+        for path in ("/api/listen/moby-dick/mp3/002.mp3", "/api/listen/moby-dick/mp3/007.mp3",
+                     "/api/listen/typee/mp3/001.mp3", "/api/listen/../moby-dick/mp3/001.mp3"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(path)[0], 404)
+        self.assertEqual(self.calls, [])
+
+    def test_a_failed_encode_is_500_with_the_message(self):
+        self.failure = "001.opus: ffmpeg exited 1 encoding: boom"
+        status, _, data, _ = self.get("/api/listen/moby-dick/mp3/001.mp3")
+        self.assertEqual((status, data), (500, b"001.opus: ffmpeg exited 1 encoding: boom\n"))
 
 
 class Hosts(unittest.TestCase):
