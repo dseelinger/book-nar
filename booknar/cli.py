@@ -77,10 +77,12 @@ def parser():
     enc.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder, named in the manifest")
     enc.set_defaults(run=run_encode)
 
-    exp = commands.add_parser("export", help="write each complete chapter as an MP3 file in <book>/mp3/")
+    exp = commands.add_parser("export", help="write each complete chapter as an MP3 file in <book>/mp3/, or with --whole the book as one")
     exp.add_argument("--book", required=True, help="the book's folder, holding manifest.json")
     exp.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; default: every chapter")
-    exp.set_defaults(run=run_export)
+    exp.add_argument("--whole", action="store_true",
+                     help="write the whole book as one MP3 with chapter markers, <book>/mp3/<book folder>.mp3")
+    exp.set_defaults(run=run_export, parser=exp)
 
     man = commands.add_parser("manifest", help="write <book>/manifest.json")
     man.add_argument("--book", required=True, help="the book's folder, holding book.json and work/")
@@ -321,12 +323,21 @@ def run_encode(args):
 
 
 def run_export(args):
+    if args.whole and args.chapters:
+        raise export.ExportError("--whole and --chapters cannot be used together")
     numbers = narration.parse_chapters(args.chapters) if args.chapters else None
     config = settings.Settings(args.settings)
 
     def run(ffmpeg_args):
         return encode.run_ffmpeg(ffmpeg_args, config.ffmpeg)
 
+    if args.whole:
+        def report(count, seconds):
+            minutes = round(seconds / 60)
+            print(f"exporting {count} chapters, {minutes // 60} h {minutes % 60} min")
+
+        print(f"exported {export.export_whole(args.book, ffmpeg=run, report=report)}")
+        return
     written, skipped = export.export(args.book, numbers, ffmpeg=run)
     for path in written:
         print(f"exported {path}")

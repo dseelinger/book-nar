@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Added: `export --book <folder> --whole` writes the whole book as one MP3, `<folder>/mp3/<folder name>.mp3`,
+  with 2 s of silence between chapters and a chapter marker with each chapter's title, so a player can go
+  to a chapter by name. It is refused while a chapter that is not front matter is incomplete.
 - Added: **Download MP3** on the Listen page saves the open chapter as an MP3 file, such as
   `moby-dick-019.mp3`, on the device the page is open on.
 - Added: `export --book <folder>` writes each complete chapter as an MP3 file, `<folder>/mp3/019.mp3`, mono at

@@ -176,6 +176,18 @@ artist and track), for players that do not read Opus. Chapter 19 becomes `books/
 .\run.ps1 export --book books/moby-dick --chapters 19
 ```
 
+`--whole` writes the whole book as one MP3, `books/moby-dick/mp3/moby-dick.mp3`, instead of the chapter
+files, with 2 s of silence between chapters and one chapter marker for each, titled with the chapter's
+title, so a player can go to a chapter by name. It cannot be combined with `--chapters`. It is refused,
+with nothing written, while a chapter that is not front matter is incomplete; the message gives the
+number of incomplete chapters and names the first five. Complete front matter is included and
+incomplete front matter is left out. The command prints the number of chapters and their length before
+it starts, and a book of 14 hours takes a few minutes and about 400 MB:
+
+```powershell
+.\run.ps1 export --book books/now-that-the-fire-is-gone --whole
+```
+
 `serve` starts a local web page to watch and control narration, at `http://127.0.0.1:8470/`:
 
 ```powershell
