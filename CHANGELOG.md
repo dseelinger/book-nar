@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- Added: once every chapter has its speakers, the speakers run asks Gemma which names mean one person,
+  such as "Mr. Lorry", "Mr. Jarvis Lorry" and "the elderly gentleman", and **Speakers** lists each
+  group above **Cast** with **Yes**, **No** and **Yes to all**. **Yes** adds a name to the person, or
+  for a label used in one chapter, such as "the daughter", gives the person its lines. A book whose
+  speakers were found earlier gets **Group names**. **Make voices** now also makes a character of
+  each name shown on **Cast**, except labels and names waiting for an answer.
 - Added: **Cast** on **Speakers** has a box, "Hide speakers with fewer than 12 lines", that hides the
   rows below its number and says how many are hidden. A speaker that narrates is always shown, and
   **Make voices** covers only the characters shown.

@@ -86,7 +86,7 @@ def _pattern(names):
     for name in names:
         words = r"\s+".join(re.escape(word) for word in name.split())
         if words:
-            found.append(words if any(char.isupper() for char in name) else f"(?i:{words})")
+            found.append(f"(?i:{words})" if cast.is_label(name) else words)
     return re.compile(rf"(?<!\w)(?:{'|'.join(found)})(?!\w)")
 
 

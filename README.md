@@ -117,8 +117,15 @@ Count of Monte Cristo, is sent in parts of whole paragraphs, each with some earl
 context. It takes about an hour for A Tale of Two Cities; chapter 4 took 91 s. Like `narrate`, it
 waits out the guarded programs, or exits with code 3 with `--on-elite stop`, and needs 12,600 MB free
 on the card to start. It checks for them before each chapter, so when one starts mid-chapter, Gemma
-keeps the GPU until that chapter is done. Adding a narration job in **Library** for a book whose
-chapters wait for their speakers puts a speakers job ahead of it:
+keeps the GPU until that chapter is done. Since each chapter is read alone, one person can get several
+names, such as "Mr. Lorry", "Mr. Jarvis Lorry" and "the elderly gentleman". A run that leaves no chapter
+waiting, front matter left out, then asks Gemma once which names mean one person, with each name's
+number of lines, its chapters and a passage around its first line, most lines first, as many as fit
+in 9,000 tokens. The answer goes to `books/moby-dick/speakers/groups.json` and only proposes: the cast
+changes only when you answer on **Speakers**. A rerun asks again only when the chapters' speakers
+have changed; an answer Gemma gives that cannot be read is reported, and the run still succeeds.
+Adding a narration job in **Library** for a book whose chapters wait for their speakers puts a
+speakers job ahead of it:
 
 ```powershell
 .\run.ps1 speakers --book books/moby-dick --chapters 19
@@ -361,12 +368,26 @@ confirmation before switching. The narrator cannot be changed while the book is 
 
 **Speakers**, opened from a book's card or from the row at the top of the book's other pages, is where
 its characters are cast. **Find speakers** turns speakers on and queues a speakers job ahead of the
-book's narration job; **Run the queue** starts it when the queue is paused. While `setup --llm` is
+book's narration job; **Run the queue** starts it when the queue is paused. When every chapter has its
+speakers but the names are not grouped, as for a book whose speakers were found before grouping
+existed, the button reads **Group names** and queues a job that only groups them. While `setup --llm` is
 pending, the page first says what that downloads, and after a confirmation runs it and queues the job
 when it finishes. A speakers job whose model is not installed fails with that reason. **Turn off
 speakers** says how many sentences would then be generated again whole, and turns them off after a
 confirmation.
 
+- **Other names**, above **Cast**, lists each group Gemma proposed: its main name, which is the
+  group's character, else its name with a capital letter that has the most lines, then each other
+  name with its number of lines, **Show lines**, **Yes** and **No**. **Yes to all** answers a whole
+  group. **Yes** on a name makes the main name a character if it is not one, and adds the name to
+  it, for every chapter. A label, a name with no capital letter such as "the daughter", can mean
+  someone else in another chapter, so it is proposed only when all its lines are in one chapter, and
+  **Yes** gives the character those lines without adding the label as a name; a label with lines in
+  more chapters stays on **Cast**, to assign with **Show lines**. **No** is kept, and that name is not
+  proposed for that person again. Two characters are never proposed as one person, and a removed
+  name is never proposed. The line minimum below counts a group's lines added together, so "the
+  daughter" counts toward Miss Manette before you answer; a group under it is hidden. Each answer
+  says how many parts would be recorded again.
 - **Cast** lists every character, and every name Gemma proposed that no character has, each with its
   number of lines, most first. The box above it, "Hide speakers with fewer than 12 lines", hides the
   rows below its number and says how many are hidden; 0 shows every row. The number is kept in the
@@ -382,7 +403,9 @@ confirmation.
   instead: a quotation that runs over several paragraphs follows what its first line is assigned.
   **Show lines** on a name's row lists the lines proposed under it, each with its paragraph, to assign one
   by one or all at once. A line that continues a listed one is counted but not listed.
-- **Make voices** gives a voice to every character shown on **Cast** that has neither a voice nor
+- **Make voices** first makes a character of each name shown on **Cast** that has none, except a label
+  and a name waiting for its answer under **Other names**; the note beside it says how many are
+  waiting. It then gives a voice to every character shown on **Cast** that has neither a voice nor
   samples. It shows while there is one. Gemma reads the paragraphs that name the character or hold its lines, and
   describes the voice: sex, age, pitch, accent, pace and manner. Where the book says nothing, it
   picks something that fits. The VoiceDesign model then makes three samples of each, reading one of

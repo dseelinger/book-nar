@@ -1910,9 +1910,10 @@ async function refreshSpeakers() {
   $("speakers-title").textContent = view.title;
   showFinding(view);
   showMaking(view);
-  const key = JSON.stringify([view.cast, view.chapters, view.making, review]);
+  const key = JSON.stringify([view.cast, view.chapters, view.making, view.groups, review]);
   if (key === speakers.drawn) return;
   speakers.drawn = key;
+  showGroups(view);
   showCast(view);
   showNarrators(view);
   showReview(view, review);
@@ -1934,12 +1935,14 @@ function showFinding(view) {
   } else if (!view.on) {
     state = "Speakers are off: the narrator reads every line.";
   } else if (job && view.active === job.id) {
-    state = `Finding who speaks each line: ${left} to go.`;
+    state = view.waiting ? `Finding who speaks each line: ${left} to go.` : "Grouping the names that mean one speaker.";
   } else if (job) {
     state = view.queue_running ? "Finding speakers is waiting for its turn in the queue."
       : "Finding speakers is in the queue, which is paused. Its jobs run in order.";
   } else if (view.waiting) {
     state = `Speakers are not found yet for ${left}.`;
+  } else if (view.group_wanted) {
+    state = "Speakers are found for every chapter. Their names are not grouped yet: press Group names.";
   }
   setText($("speakers-state"), state);
   $("speakers-state").className = `state ${failed ? "bad" : ""}`;
@@ -1950,7 +1953,8 @@ function showFinding(view) {
   log.hidden = !lines.length;
   if (atEnd) log.scrollTop = log.scrollHeight;
   // With speakers off, a job left in the queue does nothing, so they can still be turned on.
-  $("speakers-find").hidden = downloading || (view.on && (!!job || !view.waiting));
+  $("speakers-find").hidden = downloading || (view.on && (!!job || (!view.waiting && !view.group_wanted)));
+  setText($("speakers-find"), view.on && !view.waiting && view.group_wanted ? "Group names" : "Find speakers");
   $("speakers-stop").hidden = !downloading;
   $("speakers-run").hidden = !view.on || !job || view.queue_running;
   $("speakers-off").hidden = !view.on;
@@ -1970,10 +1974,35 @@ function narrates(view, row) {
     || c.stretches.some((s) => s.told && (row.id ? s.character === row.id : !s.character && s.name && nameKey(s.name) === key)));
 }
 
-// The cast rows that the number box leaves showing.
+// A group's lines added together: its main name's and those of the names it asks about.
+function groupLines(group) {
+  return group.names.reduce((n, name) => n + name.lines, group.lines);
+}
+
+// The groups that the number box leaves showing.
+function shownGroups(view) {
+  const least = minLines();
+  return view.groups.filter((g) => groupLines(g) >= least);
+}
+
+// The keys of the names that the groups ask about.
+function waitingKeys(groups) {
+  return new Set(groups.flatMap((g) => g.names.map((n) => nameKey(n.name))));
+}
+
+// A row's lines, with those of the names its shown group asks about.
+function rowLines(view, row) {
+  const group = shownGroups(view).find((g) => (row.id ? g.character === row.id
+    : !g.character && nameKey(g.main) === nameKey(row.name)));
+  return group ? groupLines(group) : row.lines;
+}
+
+// The cast rows that the number box leaves showing, less the names a shown group asks about.
 function shownCast(view) {
   const least = minLines();
-  return view.cast.filter((row) => row.lines >= least || narrates(view, row));
+  const waiting = waitingKeys(shownGroups(view));
+  return view.cast.filter((row) => (row.id || !waiting.has(nameKey(row.name)))
+    && (rowLines(view, row) >= least || narrates(view, row)));
 }
 
 // The characters with neither a voice nor samples that no job makes samples for, among those shown.
@@ -1982,15 +2011,23 @@ function lackingVoices(view) {
   return characters(view).filter((c) => shown.has(c) && !c.voices.length && !c.samples && !view.making.includes(c.id));
 }
 
+// The names shown that Make voices makes characters of: not labels, and not asked about by a group.
+function namesToCast(view) {
+  const waiting = waitingKeys(view.groups);
+  return shownCast(view).filter((row) => !row.id && /\p{Lu}/u.test(row.name) && !waiting.has(nameKey(row.name)));
+}
+
 // Their Voice pages open with Gemma's description, not with a draft from before it was asked for.
 function makeVoices() {
   for (const c of lackingVoices(speakers.view)) drafts.delete(`${speakers.book}/${c.id}`);
-  return speakersPost("voices", { characters: lackingVoices(speakers.view).map((c) => c.id) });
+  return speakersPost("voices", { characters: lackingVoices(speakers.view).map((c) => c.id),
+    names: namesToCast(speakers.view).map((row) => row.name) });
 }
 
 // Make voices, and how many are being made.
 function showMaking(view) {
-  const lacking = lackingVoices(view);
+  const lacking = [...lackingVoices(view), ...namesToCast(view)];
+  const waiting = waitingKeys(shownGroups(view)).size;
   $("cast-voices").hidden = !lacking.length && !view.making.length;
   $("cast-make").hidden = !lacking.length;
   const notes = [];
@@ -2000,6 +2037,10 @@ function showMaking(view) {
   }
   if (lacking.length) {
     notes.push(`For ${lacking.map((c) => c.name).join(", ")}. Takes about a minute, and half a minute more a character.`);
+  }
+  if (lacking.length && waiting) {
+    notes.push(`${counted(waiting, "name")} ${waiting === 1 ? "waits" : "wait"} for an answer under Other names, `
+      + `and ${waiting === 1 ? "gets" : "get"} no voice of ${waiting === 1 ? "its" : "their"} own.`);
   }
   setText($("cast-make-note"), notes.join(" "));
 }
@@ -2076,6 +2117,65 @@ function chapterTitles(view, numbers) {
   return `In ${titles.slice(0, 3).join(", ")}${more}`;
 }
 
+// A Show lines button and the box it fills with the lines proposed under the row's name.
+function linesToggle(view, row) {
+  const key = nameKey(row.name);
+  const lines = el("div", null, "name-lines");
+  lines.hidden = !speakers.namesOpen.has(key);
+  const toggle = button(lines.hidden ? "Show lines" : "Hide lines", () => {
+    if (speakers.namesOpen.delete(key)) {
+      lines.hidden = true;
+      toggle.textContent = "Show lines";
+      return;
+    }
+    speakers.namesOpen.add(key);
+    lines.hidden = false;
+    toggle.textContent = "Hide lines";
+    fillNameLines(view, row, lines);
+  });
+  if (!lines.hidden) fillNameLines(view, row, lines);
+  return [toggle, lines];
+}
+
+function answerGroup(group, names, answer) {
+  return speakersPost("group", { main: group.main, names: names.map((n) => n.name), answer });
+}
+
+function groupRow(view, group) {
+  const li = el("li", null, "cast-row");
+  const about = el("div", null, "cast-about");
+  const head = el("p");
+  head.append(el("strong", group.main), " ", el("span", counted(group.lines, "line"), "muted"));
+  about.append(head, el("p", `Gemma proposes ${group.names.length === 1 ? "this name" : "these names"} for `
+    + `${group.main} too.`, "muted"));
+  const actions = el("div", null, "cast-actions");
+  if (group.names.length > 1) actions.append(button("Yes to all", () => answerGroup(group, group.names, "yes")));
+  const list = el("ul", null, "cast group-names");
+  list.append(...group.names.map((name) => {
+    const item = el("li", null, "cast-row");
+    const text = el("div", null, "cast-about");
+    const line = el("p");
+    line.append(el("strong", name.name), " ", el("span", counted(name.lines, "line"), "muted"));
+    const where = chapterTitles(view, name.chapters);
+    text.append(line, el("p", name.label ? `${where}. Yes gives ${group.main} these lines, and the label is not `
+      + "added as a name." : `${where}. Yes adds it as another name of ${group.main}.`, "muted"));
+    const [toggle, lines] = linesToggle(view, name);
+    const buttons = el("div", null, "cast-actions");
+    buttons.append(toggle, button("Yes", () => answerGroup(group, [name], "yes")),
+      button("No", () => answerGroup(group, [name], "no")));
+    item.append(text, buttons, lines);
+    return item;
+  }));
+  li.append(about, actions, list);
+  return li;
+}
+
+function showGroups(view) {
+  const shown = shownGroups(view);
+  $("groups").replaceChildren(...shown.map((g) => groupRow(view, g)));
+  $("groups-box").hidden = !shown.length;
+}
+
 function castRow(view, row) {
   const li = el("li", null, "cast-row");
   const about = el("div", null, "cast-about");
@@ -2103,21 +2203,8 @@ function castRow(view, row) {
       () => showView("voice", speakers.book, row.id)));
   } else {
     about.append(el("p", chapterTitles(view, row.chapters), "muted"));
-    const key = nameKey(row.name);
-    lines = el("div", null, "name-lines");
-    lines.hidden = !speakers.namesOpen.has(key);
-    const toggle = button(lines.hidden ? "Show lines" : "Hide lines", () => {
-      if (speakers.namesOpen.delete(key)) {
-        lines.hidden = true;
-        toggle.textContent = "Show lines";
-        return;
-      }
-      speakers.namesOpen.add(key);
-      lines.hidden = false;
-      toggle.textContent = "Hide lines";
-      fillNameLines(view, row, lines);
-    });
-    if (!lines.hidden) fillNameLines(view, row, lines);
+    let toggle;
+    [toggle, lines] = linesToggle(view, row);
     actions.append(toggle, button("Make a character", () => speakersPost("character", { name: row.name })));
     if (characters(view).length) {
       const select = picker(`name:${row.name}`, `The character ${row.name} is another name of`,
@@ -2188,7 +2275,7 @@ async function fillNameLines(view, row, box) {
 
 function showCast(view) {
   const shown = shownCast(view);
-  const hidden = view.cast.length - shown.length;
+  const hidden = view.cast.length - shown.length - waitingKeys(shownGroups(view)).size;
   $("cast").replaceChildren(...shown.map((row) => castRow(view, row)));
   $("cast-empty").hidden = view.cast.length > 0;
   setText($("cast-hidden"), hidden ? `${counted(hidden, "speaker")} hidden.` : "");
@@ -2294,6 +2381,7 @@ function setupSpeakers() {
     if ($("cast-min").value === "" || !Number.isInteger(n) || n < 0) return;
     localStorage.setItem(MIN_LINES, String(n));
     if (!speakers.view) return;
+    showGroups(speakers.view);
     showCast(speakers.view);
     showMaking(speakers.view);
   };

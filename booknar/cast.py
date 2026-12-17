@@ -5,13 +5,15 @@ Files in the book's folder:
 - `cast.json`: whether speakers are on, and the characters. Each character has an ID given once from
   `next_id`, a name, the aliases a proposed name is matched against, and its voices, each from the
   paragraph it starts at (`null` is the start of the book). The optional `removed` lists, by
-  `name_key`, the names taken off the cast that Gemma's proposals still use. Written only by the
-  functions here.
+  `name_key`, the names taken off the cast that Gemma's proposals still use. The optional `refused`
+  lists the `[main name, other name]` pairs, each by `name_key`, that the maintainer answered No to
+  when grouping proposed them as one person. Written only by the functions here.
 - `voices/<voice hash>.wav` and `voices/<voice hash>.json`: a character's reference clip and its
   record, with the fields of `narrator.json`. The voice hash is `narrator.narrator_hash`.
 - `descriptions/<character id>.json`: the language model's description of a character's voice and the
   line its samples read, written by `describe.py`.
 - `speakers/<chapter id>.json`: the speaker stage's proposals for a chapter.
+- `speakers/groups.json`: the names the speaker stage found to mean one person (see `grouping.py`).
 - `speakers/assigned.jsonl`: the maintainer's line assignments and narrator marks. The last line for
   an ID wins; a winning line whose `paragraph_sha` no longer matches its paragraph is ignored.
 
@@ -91,7 +93,11 @@ def _valid(cast):
             and isinstance(cast.get("speakers"), bool) and isinstance(cast.get("next_id"), int)
             and isinstance(cast.get("characters"), list)
             and (cast.get("removed") is None
-                 or (isinstance(cast["removed"], list) and all(isinstance(n, str) for n in cast["removed"])))):
+                 or (isinstance(cast["removed"], list) and all(isinstance(n, str) for n in cast["removed"])))
+            and (cast.get("refused") is None
+                 or (isinstance(cast["refused"], list)
+                     and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(n, str) for n in pair)
+                             for pair in cast["refused"])))):
         return False
     for c in cast["characters"]:
         if not (isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("name"), str)
@@ -108,6 +114,20 @@ def _valid(cast):
 def is_removed(cast, name):
     """True when `cast`, a `read` result or None, lists `name` as removed."""
     return cast is not None and name_key(name) in cast.get("removed", ())
+
+
+def is_label(name):
+    """True when `name` has no capital letter, such as "the daughter": a label that can mean another
+    person in another chapter."""
+    return not any(char.isupper() for char in name)
+
+
+def is_refused(cast, main_names, name):
+    """True when `cast`, a `read` result or None, has a refusal of `name` under any of `main_names`."""
+    if cast is None:
+        return False
+    refused = {tuple(pair) for pair in cast.get("refused", ())}
+    return any((name_key(main), name_key(name)) in refused for main in main_names)
 
 
 def is_on(cast):
@@ -286,6 +306,18 @@ def _restore(cast, names):
         return False
     cast["removed"] = kept
     return True
+
+
+def refuse(book_dir, main, names):
+    """Records that each of `names` is not another name of `main`."""
+    with _writing:
+        cast = _read_or_new(book_dir)
+        refused = cast.setdefault("refused", [])
+        for name in names:
+            pair = [name_key(main), name_key(name)]
+            if pair not in refused:
+                refused.append(pair)
+        _write(book_dir, cast)
 
 
 def remove(book_dir, character_id=None, name=None, wallclock=time.time):

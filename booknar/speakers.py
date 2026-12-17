@@ -23,6 +23,12 @@ keep it within `WINDOW_TOKENS`; the rest are asked after it. A chapter with a wi
 card's memory is reported and left without a file, so it still waits for its speakers, and the run
 carries on.
 
+A run that leaves no chapter of the book waiting, front matter left out, then asks the model once which
+of the names proposed mean one person, and writes `speakers/groups.json` (see `grouping.py`). It is
+asked when the file was not made from the current speakers files, or was made with another model or
+prompt and `again` is given; with fewer than two names the file is written without asking. An answer
+that cannot be read, or a prompt too long for the card, is reported and leaves no file.
+
 One run at a time holds a book's `speakers/attributing.lock`. This module imports torch and
 transformers only in `GemmaModel`.
 """
@@ -35,7 +41,7 @@ import sys
 import time
 from typing import NamedTuple
 
-from booknar import atomic, cast, gpu, narration, quotes
+from booknar import atomic, cast, gpu, grouping, narration, quotes
 
 PROMPT_VERSION = 3
 WINDOW_TOKENS = 9000  # the longest prompt, by the model's count, of a window of more than one paragraph
@@ -437,10 +443,12 @@ def attribute(book_dir, *, model_folder, open_model, elite_running, pause_reques
     `tokens(prompt)`, giving a prompt's token count, and `memory()`. A `window_tokens` other than the
     default is for tests: `input_sha` does not record it. `elite_running()` and `pause_requested()`
     are checked before that and before each chapter, as `narration.narrate` checks them.
-    `report(kind, text, record)` receives the `"plan"` message and a `"chapter"` message after each
-    chapter is written; by default `text` is printed to `out`. A chapter's file is written whole when every window's answers are in, so a killed run loses
-    at most the chapter in progress. A chapter with an ask that raises `TooLong` gets a `"skipped"`
-    message instead.
+    `report(kind, text, record)` receives the `"plan"` message, a `"chapter"` message after each
+    chapter is written and a `"groups"` message when the names are grouped or cannot be; by default
+    `text` is printed to `out`. A chapter's file is written whole when every window's answers are in,
+    so a killed run loses at most the chapter in progress. A chapter with an ask that raises `TooLong`
+    gets a `"skipped"` message instead. The names are grouped as the module says, with the model
+    already loaded when a chapter was run, after the same checks as a chapter.
     """
     if report is None:
         def report(kind, text, record):
@@ -465,10 +473,17 @@ def attribute(book_dir, *, model_folder, open_model, elite_running, pause_reques
             text += f"; {_plural(older, 'chapter')} made with an older prompt or model kept (--again runs them)"
         report("plan", text, {"run_done": 0, "run_total": len(todo), "current": sum(p.state == "current" for p in planned),
                               "older": older, "again": again})
-        if not todo:
-            return 0
-        narration.guard(elite_running, pause_requested)
-        llm = open_model()
+        llm = None
+
+        def opened():
+            nonlocal llm
+            if llm is None:
+                llm = open_model()
+            return llm
+
+        if todo:
+            narration.guard(elite_running, pause_requested)
+            opened()
         made = 0
         for n, c in enumerate(todo, 1):
             narration.guard(elite_running, pause_requested)
@@ -490,7 +505,50 @@ def attribute(book_dir, *, model_folder, open_model, elite_running, pause_reques
                               f"{_plural(len(narrators), 'narrator stretch')}  run {n}/{len(todo)}  "
                               f"{line['seconds']:.0f} s{peak}", line)
             made += 1
+        if all(cast.read_speakers(book_dir, c) is not None for c in narration.select(b)):
+            group(book_dir, b, model, opened, elite_running=elite_running, pause_requested=pause_requested,
+                  again=again, report=report, window_tokens=window_tokens, clock=clock, wallclock=wallclock)
         return made
+
+
+def group(book_dir, b, model, opened, *, elite_running, pause_requested, again, report, window_tokens,
+          clock=time.monotonic, wallclock=time.time):
+    """Writes the book's `groups.json` when the module docstring says it is asked. `opened()` returns
+    the model, loading it on the first call. Returns True when it wrote the file."""
+    found = grouping.names(book_dir, b)
+    sha = grouping.names_sha(found)
+    held = grouping.state(grouping.read(book_dir), sha, grouping.input_sha(sha, model, WINDOW_TOKENS))
+    if held == "current" or held == "older" and not again:
+        return False
+    started = clock()
+    groups, asked, line = [], len(found), {"names": len(found)}
+    if len(found) >= 2:
+        narration.guard(elite_running, pause_requested)
+        llm = opened()
+        text, asked = grouping.fit(b, found, llm.tokens, window_tokens)
+        reason = None
+        if asked < 2:
+            reason = f"the prompt for two names is over {window_tokens:,} tokens"
+        else:
+            try:
+                answer = llm.answer(text, grouping.budget(asked))
+                groups = grouping.parse(answer.text, [n.name for n in found[:asked]])
+                line.update(prompt_tokens=answer.prompt_tokens, output_tokens=answer.output_tokens, **llm.memory())
+                if groups is None:
+                    reason = f"cannot read the answer {answer.text[:200]!r}"
+            except TooLong as e:
+                reason = str(e)
+        if reason is not None:
+            report("groups", f"names not grouped: {reason}", dict(line, grouped=False, reason=reason))
+            return False
+    atomic.write_json(grouping.path(book_dir), grouping.record(found, asked, groups, model, sha,
+                                                               narration.utc_stamp(wallclock()), WINDOW_TOKENS))
+    line.update(grouped=True, asked=asked, left_out=len(found) - asked, groups=len(groups),
+                seconds=round(clock() - started, 1))
+    left = f"; {_plural(line['left_out'], 'name')} did not fit" if line["left_out"] else ""
+    report("groups", f"{_plural(asked, 'name')} grouped into {_plural(len(groups), 'group')}{left}  "
+                     f"{line['seconds']:.0f} s", line)
+    return True
 
 
 class GemmaModel:

@@ -234,9 +234,10 @@
 
   <section id="speakers" class="view" hidden>
     <h2>Speakers in <em id="speakers-title"></em></h2>
-    <p class="muted">Gemma, a language model, proposes who speaks each line. Give a character a voice to hear them in
-      it, or press Make voices and Gemma describes one from the book for each character that has none. Everyone else is
-      read by the book’s narrator.</p>
+    <p class="muted">Gemma, a language model, proposes who speaks each line, and which names mean one person. Answer
+      Yes or No to each name under Other names, then press Make voices: each name shown under Cast becomes a character,
+      and Gemma describes a voice from the book for each character that has none. Everyone else is read by the book’s
+      narrator.</p>
     <p id="speakers-message" class="muted" role="status" hidden></p>
 
     <div id="speakers-body" hidden>
@@ -253,6 +254,14 @@
       <div id="speakers-again" class="again" hidden>
         <p id="speakers-again-text" role="status"></p>
         <button type="button" id="speakers-narrate" class="primary">Narrate</button>
+      </div>
+
+      <div id="groups-box" hidden>
+        <h3>Other names</h3>
+        <p class="muted">Gemma read each chapter alone, so one person can have several names. Yes on a name adds it to
+          the person, or for a label such as “the daughter”, gives the person its lines in that chapter. No leaves it as
+          it is, and it is not proposed for that person again.</p>
+        <ul id="groups" class="cast"></ul>
       </div>
 
       <h3>Cast</h3>

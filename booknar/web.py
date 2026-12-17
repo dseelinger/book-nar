@@ -41,11 +41,16 @@ to their number, and is refused while the book is being narrated.
 unattributed lines, `/names/<name>` the lines proposed under a name that no character has, and
 `/chapters/<chapter id>` a chapter's paragraphs. Its `making` is the characters
 that a queued job makes samples for. `POST /api/speakers/<book>/` `find` turns speakers on and queues
-a speakers job, running `setup --llm` first when `confirm` is true and it is pending; `voices` queues
+a speakers job, running `setup --llm` first when `confirm` is true and it is pending; it queues one
+also when no chapter waits but the names are not grouped (see `grouping`). `voices` queues
 a voices job for every character with neither a voice nor samples, or only those of `characters`, a list of
-cast IDs, which runs at once as a design job does; `off` turns speakers off; `remove` takes a `character` or a `name` out of the cast; `character` and `name` add a character and another name for one;
+cast IDs, which runs at once as a design job does. It first makes a character of each of `names`, a list,
+that is not a label (`cast.is_label`), not a name a group asks about and not a character's name. `off` turns speakers off; `remove` takes a `character` or a `name` out of the cast; `character` and `name` add a character and another name for one;
 `voice` gives a character a voice; `assign` says who speaks a `quotation`, every
-unattributed line of a `chapter`, or every line listed under a `name`; `narrator` marks the narrator from a paragraph. `off`, `voice` and `remove`
+unattributed line of a `chapter`, or every line listed under a `name`; `narrator` marks the narrator from a paragraph;
+`group` answers the page's groups (`casting.view`): with `answer` "yes" it makes the group's `main`
+a character when it is not one, then adds each of `names` to it as another name, or for a label
+assigns it the lines proposed under the label; with "no" it records each refusal in `cast.json`. `off`, `voice` and `remove`
 only count what they would generate again when `preview` is true, and otherwise need `confirm` set to
 that number. All three are refused while the book is being narrated, and `remove` of a character
 while a queued job makes samples for it. The others answer with `again`, the
@@ -83,8 +88,8 @@ import threading
 import time
 import urllib.parse
 
-from booknar import (cast, casting, design, encode, export, gutenberg, jobs, library, listen, narration, narrator,
-                     runner, runtime, upload)
+from booknar import (cast, casting, design, encode, export, grouping, gutenberg, jobs, library, listen, narration,
+                     narrator, runner, runtime, upload)
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -98,7 +103,7 @@ LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio
 VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)"
                    r"(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines)|/voices/([0-9a-f]{64})\.wav)?$")
 SPEAKERS = re.compile(r"^/api/speakers/([A-Za-z0-9][A-Za-z0-9._-]*)"
-                      r"(?:/(review)|/chapters/(c\d+)|/names/([^/]+)|/(find|off|remove|character|name|voices?|assign|reassign|narrator))?$")
+                      r"(?:/(review)|/chapters/(c\d+)|/names/([^/]+)|/(find|off|remove|character|name|voices?|assign|reassign|narrator|group))?$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
@@ -623,6 +628,8 @@ class Api:
             reply["character"] = cast.add_character(folder, data.get("name"))
         elif action == "name":
             cast.add_name(folder, data.get("character"), data.get("name"))
+        elif action == "group":
+            chapters = self.answer_group(folder, before, data, reply)
         elif action == "assign":
             if isinstance(data.get("name"), str):
                 lines = [line for c in narration.load_book(folder)["chapters"]
@@ -639,6 +646,39 @@ class Api:
             chapters = {data["paragraph"].split(".")[0]}
         again = casting.generated_again(folder, before, casting.resolver(folder), chapters)[0]
         return js(200, dict(reply, again=again))
+
+    @staticmethod
+    def answer_group(folder, before, data, reply):
+        """`recast`'s `group`. Returns the chapters it can touch, None for all of them."""
+        main, names, answer = data.get("main"), data.get("names"), data.get("answer")
+        if not isinstance(main, str) or not isinstance(names, list) or not names \
+                or not all(isinstance(n, str) for n in names) or answer not in ("yes", "no"):
+            raise jobs.QueueError("group takes a main name, a list of names and an answer, yes or no")
+        group = next((g for g in casting.view(folder)["groups"] if cast.name_key(g["main"]) == cast.name_key(main)),
+                     None)
+        asked = {cast.name_key(n["name"]): n for n in group["names"]} if group else {}
+        for n in names:
+            if cast.name_key(n) not in asked:
+                raise cast.Unknown(f"{n!r} is not proposed as another name of {main!r}")
+        names = list({cast.name_key(n): n for n in names}.values())
+        if answer == "no":
+            cast.refuse(folder, group["main"], names)
+            return set()
+        character = group["character"] or cast.add_character(folder, group["main"])
+        reply["character"] = character
+        lines = []
+        chapters = set()
+        for n in names:
+            if asked[cast.name_key(n)]["label"]:
+                lines += [line for c in narration.load_book(folder)["chapters"]
+                          for line in casting.proposed_under(before, c, n)]
+            else:
+                cast.add_name(folder, character, n)
+                chapters = None
+        cast.assign_lines(folder, lines, character)
+        if chapters is not None:
+            chapters.update(line.split(".")[0] for line in lines)
+        return chapters
 
     def find_speakers(self, name, confirm):
         """Turns the book's speakers on and queues a speakers job. While `setup --llm` is pending it
@@ -664,28 +704,42 @@ class Api:
         return js(202, {"setup": True, "job": None})
 
     def make_voices(self, name, data):
-        """Queues a voices job for the book, for the `characters` of `data` when it has them. Refused
-        while the language model is not installed."""
-        characters = data.get("characters")
+        """Makes a character of each of the `names` of `data` that the module docstring allows, then
+        queues a voices job for the book, for the `characters` of `data` and those, when it has
+        `characters`. Refused while the language model is not installed."""
+        characters, names = data.get("characters"), data.get("names")
         if characters is not None and not (isinstance(characters, list)
                                            and all(isinstance(c, str) for c in characters)):
             raise jobs.QueueError("characters is a list of cast IDs")
-        if self.book_folder(name) is None:
+        if names is not None and not (isinstance(names, list) and all(isinstance(n, str) for n in names)):
+            raise jobs.QueueError("names is a list of names")
+        folder = self.book_folder(name)
+        if folder is None:
             raise jobs.NotFound(f"no book {name}")
         self.refuse_during_setup()
         llm = self.speakers_install()
         if llm is not None and (llm.running or llm.status()["needed"]):
             raise runner.Busy("the speaker model is not installed; run "
                               "`python -m booknar setup --data <folder> --llm`")
+        if names:
+            with self._narrators:
+                waiting = casting.waiting_names(folder)
+                made = [cast.add_character(folder, n) for n in dict.fromkeys(n for n in names if n.strip())
+                        if not cast.is_label(n) and cast.name_key(n) not in waiting
+                        and cast.by_name(cast.read(folder), n) is None]
+            if characters is not None:
+                characters = characters + made
         return js(201, {"job": self.runner.add_voices(name, characters)})
 
     def queue_speakers(self, name):
         """Turns the book's speakers on and queues a speakers job for it, returning the job, or None
-        when no chapter waits for one."""
+        when no chapter waits for one and the names need no grouping."""
         folder = self.book_folder(name)
         if not cast.is_on(cast.read(folder)):
             cast.set_speakers(folder, True)
-        if all(cast.read_speakers(folder, c) is not None for c in narration.select(narration.load_book(folder))):
+        b = narration.load_book(folder)
+        if all(cast.read_speakers(folder, c) is not None for c in narration.select(b)) \
+                and not grouping.wanted(folder, b):
             return None
         return self.queue.add_speakers(name)
 

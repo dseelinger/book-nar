@@ -1,5 +1,5 @@
 """Runs `booknar speakers` with Gemma on A Tale of Two Cities `c004`, The Count of Monte Cristo `c033`
-and Dracula `c007`. `c004`'s answers, asked whole and forced into two windows, are scored against the
+and Dracula `c007`, and groups the names of A Tale of Two Cities `c004` to `c006`. `c004`'s answers, asked whole and forced into two windows, are scored against the
 hand labels of spike #35 in `speakers_c004.json`. `c033` is too long to ask whole; it holds a story
 that stops and resumes. `c007` holds letters under headings that name their writers.
 
@@ -24,7 +24,7 @@ import sys
 import tempfile
 import unittest
 
-from booknar import cast, cli, guard, narration, parts, quotes, runtime, settings, speakers, supervisor
+from booknar import atomic, cast, cli, grouping, guard, narration, parts, quotes, runtime, settings, speakers, supervisor
 from tests.unit.test_cast import wav
 
 DATA = os.path.abspath(os.environ.get("BOOKNAR_DATA", settings.REPO))
@@ -196,6 +196,34 @@ class GemmaAttributes(unittest.TestCase):
         self.assertEqual(record["windows"], 2)
         self.assertLessEqual(record["prompt_tokens"], 5500)
         self.score_c004(book_dir)
+
+    def test_gemma_groups_every_lorry_name_of_c004_to_c006_and_no_manette_name_with_them(self):
+        book_dir = self.copy(TALE)
+        b = narration.load_book(book_dir)
+        stand_in = {"backend": "fake", "model": "fake", "revision": None, "quantization": None}
+        for number, c in enumerate(b["chapters"]):
+            if not c["front_matter"] and number not in (4, 5, 6):
+                atomic.write_json(cast.speakers_path(book_dir, c["id"]),
+                                  speakers.record(c, stand_in, {}, [], "2026-12-17T00:00:00Z"))
+        config = settings.Settings(os.path.join(DATA, runtime.SETTINGS))
+        command = supervisor.speakers_command(book_dir, model=config.speakers_model, chapters="4-6",
+                                              path=runtime.llm_path(DATA), python=config.python,
+                                              guarded=config.guarded_programs)
+        r = subprocess.run(command, env=supervisor.worker_env(hf_home=config.hf_home), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=3600)
+        messages = [m for m in map(supervisor.message, r.stdout.splitlines()) if m]
+        print("\n" + "\n".join(m["text"] for m in messages if "text" in m), file=sys.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-4000:])
+        self.assertEqual(sum(m[supervisor.worker.MARK] == "chapter" for m in messages), 3)
+        record = grouping.read(book_dir)
+        self.assertIsNotNone(record, messages[-3:])
+        print(f"groups: {record['groups']}; asked {record['asked']}, left out {record['left_out']}", file=sys.stderr)
+        lorry = {n.name for n in grouping.names(book_dir) if "lorry" in n.name.casefold()}
+        self.assertGreaterEqual(len(lorry), 2, lorry)
+        found = [g for g in record["groups"] if lorry & set(g)]
+        self.assertEqual(len(found), 1, record["groups"])
+        self.assertLessEqual(lorry, set(found[0]))
+        self.assertEqual([n for n in found[0] if "manette" in n.casefold()], [])
 
     def test_gemma_attributes_monte_cristo_c033_in_windows(self):
         book_dir = self.copy(MONTE_CRISTO)

@@ -4,7 +4,8 @@ starts to load the language model.
 It puts the `--path` entries ahead of everything else on `sys.path` and sets `runtime.LLM_ENV` before
 any third-party import. It prints JSON lines as `booknar.worker` does: `"plan"`, `"memory"` once the
 model has loaded, one `"chapter"` per chapter written or `"skipped"` per chapter too long for the
-card (each with `text` and `record`), then `"done"` (with `made`). Exit codes: 0 done, 1 refused or
+card (each with `text` and `record`), a `"groups"` when the names are grouped or cannot be, then
+`"done"` (with `made`). Exit codes: 0 done, 1 refused or
 failed, 3 a guarded program is running, 4 paused before the next chapter because `--pause-file` exists.
 
 With `--describe` it describes characters' voices (see `describe.py`) and attributes nothing: one

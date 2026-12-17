@@ -4,7 +4,7 @@ import copy
 import os
 from collections import Counter
 
-from booknar import cast, clips, design, narration, parts, quotes
+from booknar import cast, clips, design, grouping, narration, parts, quotes
 
 NO_VOICE = {"narrator_hash": None}  # stands for the narrator of a book that has none
 
@@ -117,13 +117,15 @@ def unattributed(found, chapter):
 
 
 def view(book_dir):
-    """`{"on", "cast", "chapters", "waiting"}`.
+    """`{"on", "cast", "chapters", "waiting", "groups", "group_wanted"}`.
 
     `cast` is every character, `{"id", "name", "aliases", "lines", "voices", "samples"}`, with
     `samples` the number of candidates made for it, and every proposed name that no character has,
     `{"id": None, "name", "lines", "chapters"}`, most lines first.
     `chapters` is those with a current `speakers/` file: `{"id", "number", "title", "stretches",
     "marks", "unattributed"}`. `waiting` counts the others, front matter left out.
+    `groups` is `grouping.proposals` of the book's `groups.json`, and `group_wanted` is true when no
+    chapter waits and `grouping.wanted`.
     """
     b = narration.load_book(book_dir)
     found = resolver(book_dir)
@@ -179,7 +181,15 @@ def view(book_dir):
     rows += [{"id": None, "name": entry["spellings"].most_common(1)[0][0], "lines": entry["lines"],
               "chapters": sorted(entry["chapters"])} for entry in unmapped.values()]
     rows.sort(key=lambda r: (-r["lines"], r["name"].casefold()))
-    return {"on": cast.is_on(stored), "cast": rows, "chapters": chapters, "waiting": waiting}
+    record = grouping.read(book_dir)
+    groups = grouping.proposals(stored, record["groups"], rows) if record else []
+    return {"on": cast.is_on(stored), "cast": rows, "chapters": chapters, "waiting": waiting, "groups": groups,
+            "group_wanted": not waiting and grouping.wanted(book_dir, b)}
+
+
+def waiting_names(book_dir):
+    """The `cast.name_key`s of the names `view`'s groups ask about."""
+    return {cast.name_key(n["name"]) for g in view(book_dir)["groups"] for n in g["names"]}
 
 
 def voices_of(book_dir, character):
