@@ -1,8 +1,10 @@
-"""Describes Mr. Lorry's voice with Gemma from chapter `c004` of A Tale of Two Cities.
+"""Describes voices with Gemma: Mr. Lorry's from chapter `c004` of A Tale of Two Cities, and the
+narrator's from the whole book.
 
-The data folder is `BOOKNAR_DATA`, else the repository; `setup --llm` must have filled it. The book
-is a copy of `books/a-tale-of-two-cities` that holds only `c004`, in a temporary folder, with the
-speakers of the hand labels in `speakers_c004.json`.
+The data folder is `BOOKNAR_DATA`, else the repository; `setup --llm` must have filled it. For Mr.
+Lorry the book is a copy of `books/a-tale-of-two-cities` that holds only `c004`, in a temporary
+folder, with the speakers of the hand labels in `speakers_c004.json`; for the narrator, a copy of its
+`book.json`.
 """
 
 import json
@@ -67,6 +69,39 @@ class GemmaDescribes(unittest.TestCase):
         self.assertEqual(describe.samples(self.book_dir, {"k1": [1, 2, 3]}),
                          [design.Samples(record["description"], record["ref_text"], [1, 2, 3], "k1")])
         self.assertEqual([m["booknar"] for m in run()], ["plan", "done"])
+
+
+
+class GemmaDescribesTheNarrator(unittest.TestCase):
+    def setUp(self):
+        if guard.elite_running():
+            self.skipTest(f"{guard.ELITE} is running")
+        if runtime.pending(DATA, llm_requirements=runtime.REQUIREMENTS_LLM):
+            self.skipTest(f"{DATA}: setup --llm has steps to run")
+        if not os.path.isfile(os.path.join(TALE, book.FILE)):
+            self.skipTest(f"{TALE}: not imported")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.book_dir = os.path.join(tmp.name, "tale")
+        atomic.write_json(os.path.join(self.book_dir, book.FILE), narration.load_book(TALE))
+
+    def test_gemma_describes_a_narrator_for_the_whole_book_that_voice_design_accepts(self):
+        config = settings.Settings(os.path.join(DATA, runtime.SETTINGS))
+        line = design.sample_lines(self.book_dir)[0]["text"]
+        command = supervisor.speakers_command(self.book_dir, voice=cast.NARRATOR, ref_text=line, seeds=[1, 2, 3],
+                                              model=config.speakers_model, path=runtime.llm_path(DATA),
+                                              python=config.python, guarded=config.guarded_programs)
+        r = subprocess.run(command, env=supervisor.worker_env(hf_home=config.hf_home), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=3600)
+        self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-4000:])
+        messages = [m for m in map(supervisor.message, r.stdout.splitlines()) if m]
+        self.assertEqual([m["booknar"] for m in messages], ["plan", "memory", "description", "done"])
+        record = cast.read_description(self.book_dir, cast.NARRATOR)
+        print("\n" + json.dumps(record, ensure_ascii=False, indent=1), messages[2]["record"], file=sys.stderr)
+        self.assertEqual(design.check(record["description"], line, "English", 3), (record["description"], line))
+        self.assertEqual((record["character"], record["ref_text"], record["prompt_version"]),
+                         (cast.NARRATOR, line, describe.NARRATOR_PROMPT_VERSION))
+        self.assertLessEqual(messages[2]["record"]["allocated_mb"] + 1000, gpu.SPEAKERS_FREE_MB)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import re
 import time
 from typing import NamedTuple
 
-from booknar import atomic, book, clips, narration, narrator, parts
+from booknar import atomic, book, cast, clips, narration, narrator, parts
 
 FORMAT = "booknar-candidate"
 VERSION = 1
@@ -53,9 +53,12 @@ def model_name(path):
     return parts[-1]
 
 
-def check(description, ref_text, language, count):
-    """`(description, ref_text)` stripped. Raises DesignError unless the settings can be designed."""
-    if not isinstance(description, str) or not description.strip():
+def check(description, ref_text, language, count, blank=False):
+    """`(description, ref_text)` stripped. Raises DesignError unless the settings can be designed. With
+    `blank`, a description that is None or empty, for the language model to write, is given as ""."""
+    if blank and (description is None or isinstance(description, str) and not description.strip()):
+        description = ""
+    elif not isinstance(description, str) or not description.strip():
         raise DesignError("give a description of the voice")
     if not isinstance(ref_text, str) or not ref_text.strip():
         raise DesignError("give a reference line for the voice to read")
@@ -265,8 +268,9 @@ def choose(book_dir, seed):
 
 def view(book_dir):
     """The Voice page's data: the current narrator, how many sentences are done with it, how many of
-    those another narrator would generate again (`again`), and every candidate made for the narrator
-    with its length, whether it is the narrator, and how many sentences choosing it would generate again."""
+    those another narrator would generate again (`again`), every candidate made for the narrator with
+    its length, whether it is the narrator, and how many sentences choosing it would generate again,
+    and `description`, the language model's description of the narrator's voice, or None."""
     current = current_narrator(book_dir)
     current_sha = current.get("narrator_hash") if current else None
     done, again = done_counts(book_dir, current) if current_sha else (0, 0)
@@ -282,5 +286,6 @@ def view(book_dir):
     narrator_view = None
     if current:
         narrator_view = {k: current.get(k) for k in ("description", "ref_text", "seed", "model")}
+    described = cast.read_description(book_dir, cast.NARRATOR)
     return {"narrator": narrator_view, "done": done, "again": again, "candidates": shown,
-            "languages": list(LANGUAGES)}
+            "description": described["description"] if described else None, "languages": list(LANGUAGES)}

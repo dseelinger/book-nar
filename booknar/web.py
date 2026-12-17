@@ -59,8 +59,10 @@ queues the quotation's chapter, as `/api/flag` does, when a sentence of the chap
 flagged or the chapter's file or manifest entry is behind, and answers `{"flagged", "job"}`.
 `GET /api/voice/<book>?character=<id>` is the Voice page's data for a character, and
 `/api/voice/<book>/voices/<voice hash>.wav` a character voice's clip. `POST /api/voice/design` takes
-the same `character` to make samples for it. A Voice page lists only its speaker's samples and design
-jobs.
+the same `character` to make samples for it. Its `description` may be empty, for the narrator or a
+character: the job then has Gemma describe the voice from the book before it makes the samples. That
+is refused while the language model is not installed. A Voice page lists only its speaker's samples
+and design jobs, and `description`, Gemma's description of its speaker's voice, or None.
 
 `POST /api/books-folder` writes the `books` setting for the next start; the running server keeps its
 folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
@@ -495,7 +497,10 @@ class Api:
                 stored = cast.read(folder)
                 if stored is None or cast.character(stored, character) is None:
                     raise cast.Unknown(f"the cast has no character {character!r}")
-            job = self.runner.add_design(data.get("book"), data.get("description"), data.get("ref_text"),
+            description = data.get("description")
+            if description is None or isinstance(description, str) and not description.strip():
+                self.refuse_without_llm("Gemma is not installed to describe the voice; type a description, or")
+            job = self.runner.add_design(data.get("book"), description, data.get("ref_text"),
                                          data.get("language"), data.get("count", 3), character)
             return js(201, job)
         if method == "POST" and path == "/api/voice/choose":
@@ -717,10 +722,7 @@ class Api:
         if folder is None:
             raise jobs.NotFound(f"no book {name}")
         self.refuse_during_setup()
-        llm = self.speakers_install()
-        if llm is not None and (llm.running or llm.status()["needed"]):
-            raise runner.Busy("the speaker model is not installed; run "
-                              "`python -m booknar setup --data <folder> --llm`")
+        self.refuse_without_llm("the speaker model is not installed;")
         if names:
             with self._narrators:
                 waiting = casting.waiting_names(folder)
@@ -730,6 +732,13 @@ class Api:
             if characters is not None:
                 characters = characters + made
         return js(201, {"job": self.runner.add_voices(name, characters)})
+
+    def refuse_without_llm(self, reason):
+        """Raises `runner.Busy` with `reason` and how to install the language model while it is not
+        installed."""
+        llm = self.speakers_install()
+        if llm is not None and (llm.running or llm.status()["needed"]):
+            raise runner.Busy(f"{reason} run `python -m booknar setup --data <folder> --llm`")
 
     def queue_speakers(self, name):
         """Turns the book's speakers on and queues a speakers job for it, returning the job, or None

@@ -5,8 +5,8 @@ import os
 import unittest
 from unittest import mock
 
-from booknar import (cast, casting, describe, design, design_worker, engine, gpu, guard, jobs, narration, runner,
-                     speakers, speakers_worker)
+from booknar import (book, cast, casting, describe, design, design_worker, engine, gpu, guard, jobs, narration,
+                     runner, speakers, speakers_worker)
 from booknar.guard import EliteRunning
 from tests.unit.test_cast import REAL
 from tests.unit.test_design import DiesAt, Killed
@@ -16,6 +16,7 @@ from tests.unit.test_speakers_api import Case
 
 DESIGN_MODEL = "Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 OLD_MAN = "A man of sixty with a low, even voice and an English accent, speaking slowly."
+NARRATOR_VOICE = "A woman of forty with a warm, even voice, reading at an unhurried pace."
 PROSS_LINE = ("If it was ever intended that I should go across salt water, do you suppose Providence would have "
               "cast my lot in an island?")
 
@@ -25,7 +26,9 @@ def said(description):
 
 
 def described_as(prompt, max_new_tokens):
-    """A description that names whom the prompt asks about."""
+    """A description that names whom the prompt asks about, or `NARRATOR_VOICE` for the narrator."""
+    if "An actor will record " not in prompt:
+        return said(NARRATOR_VOICE)
     return said(f"A voice for {asked_about(prompt)}.")
 
 
@@ -221,6 +224,23 @@ class Workers(Book):
                          + [("A voice for Miss Pross.", n) for n in (4, 5, 6)])
         self.assertEqual([r["character"] for r in design.candidates(self.book_dir)], ["k1"] * 3 + ["k2"] * 3)
 
+    def test_the_speakers_worker_describes_the_narrator_and_refuses_an_answer_it_cannot_read(self):
+        folder = os.path.join(self.tmp, "gemma")
+        os.makedirs(folder)
+        argv = ("--model", folder, "--voice", "narrator", "--ref-text=- A line.", "--seeds", "1,2,3")
+        code, messages, err = self.run_worker(
+            speakers_worker.main, *argv,
+            loaders=[(speakers.GemmaModel, "load", lambda path: speakers.FakeModel(described_as))])
+        self.assertEqual((code, err, [m["booknar"] for m in messages]), (0, "", ["plan", "description", "done"]))
+        self.assertEqual(cast.read_description(self.book_dir, "narrator")["ref_text"], "- A line.")
+        os.remove(cast.description_path(self.book_dir, "narrator"))
+        code, messages, err = self.run_worker(
+            speakers_worker.main, *argv, loaders=[(speakers.GemmaModel, "load", lambda path: speakers.FakeModel(
+                lambda prompt, n: "No."))])
+        self.assertEqual(code, 1)
+        self.assertIn("Type a description of the voice", err)
+
+
     def test_the_design_worker_refuses_a_command_with_neither_a_description_nor_characters(self):
         with self.assertRaises(SystemExit):
             self.run_worker(design_worker.main, "--model", "m", "--language", "English")
@@ -335,23 +355,32 @@ class MakingWorker(Worker):
         try:
             if module == "booknar.speakers_worker":
                 args = speakers_worker.parser().parse_args(argv)
-                describe.describe(args.book, args.describe, model_folder=args.model,
-                                  open_model=lambda: self.test.opened.append("gemma") or self.test.gemma, **options)
+                options["open_model"] = lambda: self.test.opened.append("gemma") or self.test.gemma
+                if args.voice is not None:
+                    describe.describe_voice(args.book, args.voice, args.ref_text, args.seeds, model_folder=args.model,
+                                            **options)
+                else:
+                    describe.describe(args.book, args.describe, model_folder=args.model, **options)
             else:
                 args = design_worker.parser().parse_args(argv)
-                design.design_all(args.book, describe.samples(args.book, args.characters), language=args.language,
-                                  model=design.model_name(args.model),
+                samples = describe.samples(args.book, args.characters) if args.characters is not None else \
+                    [design.Samples(args.description, args.ref_text, design_worker.parse_seeds(args.seeds),
+                                    args.character)]
+                design.design_all(args.book, samples, language=args.language, model=design.model_name(args.model),
                                   open_designer=lambda: self.test.opened.append("designer") or self.test.designer,
                                   **options)
             self.code = 0
         except Killed:
             self.code = 1
+        except speakers.SpeakersError as e:
+            out.append(f"booknar: {e}")
+            self.code = 1
         self.test.open_workers -= 1
         yield from out
 
 
-class VoicesJob(Book):
-    """Voices jobs through the real runner, with the workers' work done by fake models."""
+class JobCase(Book):
+    """Jobs through the real runner, with the workers' work done by fake models."""
 
     def setUp(self):
         super().setUp()
@@ -367,8 +396,9 @@ class VoicesJob(Book):
         self.commands.append(command)
         return MakingWorker(command, self)
 
-    def runner_for_job(self):
-        r = runner.Runner(self.queue, config=config(dict(CONFIG, speakers_model=MODEL)), start=self.start,
+    def runner_for_job(self, settings_data=None):
+        r = runner.Runner(self.queue, config=config(settings_data or dict(CONFIG, speakers_model=MODEL)),
+                          start=self.start,
                           elite_running=lambda: self.elite, gpu_memory=lambda: (16303, 16303 - self.free),
                           finisher=lambda *a, **kw: (lambda chapter: True), echo=None)
         self.addCleanup(r.close, 5)
@@ -391,6 +421,8 @@ class VoicesJob(Book):
     def modules(self):
         return [c[c.index("-m") + 1].removeprefix("booknar.") for c in self.commands]
 
+
+class VoicesJob(JobCase):
     def test_one_press_gives_each_character_a_description_three_samples_and_the_first_as_its_voice(self):
         self.forget_narration()
         self.run_job()
@@ -517,6 +549,123 @@ class VoicesJob(Book):
         r.start()
         wait_for(lambda: not self.queue.jobs())
         self.assertEqual((len(self.voice_of("k1")), len(self.commands)), (1, 2))
+
+
+def chapters_book(chapters, paragraph):
+    """A book with front matter, then `chapters` chapters of 40 paragraphs, `paragraph(n, m)` being the text
+    of paragraph `m` of chapter `n`."""
+    return book.from_chapters_json(
+        {"frontMatter": True, "chapters": [{"index": n, "title": f"Chapter {n}",
+                                            "paragraphs": [[paragraph(n, m)] for m in range(40)]}
+                                           for n in range(chapters + 1)]},
+        title="The Long Book", author="A. Writer", source="S", source_sha256="0" * 64)
+
+
+def chapter_of(text):
+    return int(text.split()[1])
+
+
+class NarratorPrompt(unittest.TestCase):
+    def test_the_passages_are_whole_paragraphs_from_the_start_middle_and_end_of_the_book_and_none_from_front_matter(self):
+        b = chapters_book(30, lambda n, m: f"Chapter {n} paragraph {m} says " + "words " * 150 + "here.")
+        self.assertTrue(b["chapters"][0]["front_matter"])
+        found = describe.narrator_passages(b)
+        taken = sorted({chapter_of(text) for text in found})
+        self.assertEqual(len(taken), describe.NARRATOR_CHAPTERS)
+        self.assertEqual((taken[0], taken[-1]), (1, 30))
+        self.assertTrue(any(14 <= n <= 17 for n in taken), taken)
+        whole = {" ".join(s["text"] for s in p["sentences"]) for c in b["chapters"] for p in c["paragraphs"]}
+        self.assertTrue(set(found) <= whole)
+        self.assertLessEqual(sum(map(len, found)), describe.PASSAGE_CHARACTERS)
+        self.assertEqual([chapter_of(text) for text in found], sorted(chapter_of(text) for text in found))
+
+    def test_a_short_book_gives_passages_from_every_chapter_and_a_long_paragraph_is_cut_to_its_share(self):
+        b = chapters_book(5, lambda n, m: f"Chapter {n} paragraph {m} " + "long " * (2000 if m == 0 else 2))
+        found = describe.narrator_passages(b)
+        self.assertEqual(sorted({chapter_of(text) for text in found}), [1, 2, 3, 4, 5])
+        self.assertLessEqual(sum(map(len, found)), describe.PASSAGE_CHARACTERS)
+
+    def test_the_prompt_asks_for_one_voice_for_the_whole_book_with_the_fields_of_a_characters(self):
+        b = chapters_book(3, lambda n, m: f"Chapter {n} paragraph {m}.")
+        text = describe.narrator_prompt(b)
+        for words in ("The Long Book by A. Writer", "the tone of the book from beginning to end",
+                      "the sex, the age, the pitch, the accent, the pace and the manner", "Chapter 2 paragraph 5."):
+            self.assertIn(words, text)
+        self.assertNotIn("Chapter 0 paragraph", text)
+
+
+class DesignJob(JobCase):
+    """Design jobs through the real runner, with the workers' work done by fake models."""
+
+    def line(self):
+        return design.sample_lines(self.book_dir)[0]["text"]
+
+    def design_job(self, description="", character=None, state="idle", settings_data=None):
+        """Adds the job, or starts the queue that holds it, and waits for it to end."""
+        r = self.runner_for_job(settings_data)
+        if self.queue.jobs():
+            r.start()
+        else:
+            self.job = r.add_design("tale", description, self.line(), "English", 3, character)
+        wait_for(lambda: r.status()["state"] == state and (state != "idle" or not self.queue.jobs()))
+        return r
+
+    def made(self):
+        return [(r["seed"], r.get("character"), r["description"], r["ref_text"])
+                for r in design.candidates(self.book_dir)]
+
+    def test_an_empty_description_has_gemma_describe_the_narrator_then_the_samples_are_made_from_it(self):
+        before = design.current_narrator(self.book_dir)
+        self.design_job()
+        self.assertEqual(self.job["description"], "")
+        self.assertEqual((self.modules(), self.opened), (["speakers_worker", "design_worker"], ["gemma", "designer"]))
+        record = cast.read_description(self.book_dir, cast.NARRATOR)
+        self.assertEqual((record["character"], record["description"], record["ref_text"], record["prompt_version"]),
+                         ("narrator", NARRATOR_VOICE, self.line(), describe.NARRATOR_PROMPT_VERSION))
+        self.assertEqual(self.made(), [(n, None, NARRATOR_VOICE, self.line()) for n in (1, 2, 3)])
+        self.assertEqual(design.current_narrator(self.book_dir), before)
+        self.assertEqual(design.view(self.book_dir)["description"], NARRATOR_VOICE)
+        self.assertFalse(self.queue.running)
+
+    def test_a_typed_description_is_used_as_it_is_and_needs_no_language_model(self):
+        self.design_job(OLD_MAN, settings_data=dict(CONFIG))
+        self.assertEqual((self.modules(), self.opened), (["design_worker"], ["designer"]))
+        self.assertEqual(self.made(), [(n, None, OLD_MAN, self.line()) for n in (1, 2, 3)])
+        self.assertFalse(os.path.exists(os.path.join(self.book_dir, cast.DESCRIPTIONS)))
+
+    def test_a_character_with_a_voice_is_described_for_its_design_job_and_keeps_its_voice(self):
+        voice = self.give("k1", "lorry")
+        self.design_job(character="k1")
+        self.assertEqual(self.record("k1")["description"], "A voice for Mr. Lorry.")
+        self.assertEqual(self.made(), [(n, "k1", "A voice for Mr. Lorry.", self.line()) for n in (1, 2, 3)])
+        self.assertEqual([v["voice"] for v in self.voice_of("k1")], [voice])
+
+    def test_a_job_killed_during_a_sample_makes_no_finished_description_or_sample_again(self):
+        self.designer = DiesAt(2)
+        self.design_job(state="failed")
+        self.assertEqual([r["seed"] for r in design.candidates(self.book_dir)], [1])
+        described = cast.read_description(self.book_dir, cast.NARRATOR)
+        first = design.sha256_file(design.wav_path(self.book_dir, 1))
+        self.designer, self.commands, self.opened = engine.FakeDesigner(), [], []
+        self.design_job()
+        self.assertEqual((self.modules(), self.opened), (["design_worker"], ["designer"]))
+        self.assertEqual([c[3] for c in self.designer.calls], [2, 3])
+        self.assertEqual(design.sha256_file(design.wav_path(self.book_dir, 1)), first)
+        self.assertEqual(cast.read_description(self.book_dir, cast.NARRATOR), described)
+
+    def test_an_answer_that_cannot_be_read_fails_the_job_and_says_to_type_a_description(self):
+        self.gemma = speakers.FakeModel(lambda prompt, n: "No.")
+        r = self.design_job(state="failed")
+        self.assertIn("cannot read the answer 'No.'. Type a description of the voice", r.status()["error"])
+        self.assertEqual((self.modules(), design.candidates(self.book_dir), len(self.queue.jobs())),
+                         (["speakers_worker"], [], 1))
+
+    def test_the_gemma_step_needs_the_speakers_figure(self):
+        self.free = gpu.SPEAKERS_FREE_MB - 1
+        r = self.design_job(state="failed")
+        self.assertEqual(r.status()["error"], f"booknar: {self.free:,} MB free on the GPU; describing the voice "
+                                              f"needs {gpu.SPEAKERS_FREE_MB:,} MB")
+        self.assertEqual(self.commands, [])
 
 
 if __name__ == "__main__":

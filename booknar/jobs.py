@@ -5,7 +5,9 @@ A narration job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the
 relative to the books folder, with `/` separators, `chapters` a `--chapters` value or None, and
 `batch` a batch size, or None for one chosen from the card's free memory at each worker start. A
 design job is `{"id", "kind": "design", "book", "title", "description", "ref_text", "language",
-"seeds"}`, with `"character"`, a cast ID, when the voice is for a character. A voices job is `{"id",
+"seeds"}`, with `"character"`, a cast ID, when the voice is for a character. Its `description` is ""
+when the language model is to write it: the job keeps "", and its samples read the description from
+`descriptions/` (see `describe.describe_voice`). A voices job is `{"id",
 "kind": "voices", "book", "title", "language", "characters"}`, `characters` being `{"id", "seeds"}` for
 each character it describes and makes samples for. A speakers job is `{"id", "kind": "speakers",
 "book", "title", "chapters"}`. A job without `kind` is a narration job. A narration job added for a
@@ -204,12 +206,12 @@ class Queue:
     def add_design(self, folder, description, ref_text, language, count=3, character=None):
         """Adds a design job for `count` candidates, ahead of the first narration or speakers job, and returns it.
         Its seeds follow every seed used by the book's candidates and its queued design jobs.
-        `character` is the cast ID the candidates are for, None for the narrator. Raises
-        QueueError when refused."""
+        `character` is the cast ID the candidates are for, None for the narrator. A `description` that
+        is None or empty is kept as "", for the language model to write. Raises QueueError when refused."""
         if not isinstance(folder, str) or not folder.strip():
             raise QueueError("give the book's folder")
         try:
-            description, ref_text = design.check(description, ref_text, language, count)
+            description, ref_text = design.check(description, ref_text, language, count, blank=True)
         except design.DesignError as e:
             raise QueueError(str(e)) from None
         rel = self.resolve(folder.strip())

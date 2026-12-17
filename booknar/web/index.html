@@ -288,23 +288,20 @@
 
   <section id="voice" class="view" hidden>
     <h2><span id="voice-ask"></span> <em id="voice-title"></em><span id="voice-ask-end"></span></h2>
-    <p class="muted">Pick a mood, adjust the voice, then listen to three samples reading a line from the book.
-      Keep the one you like.</p>
+    <p class="muted">Describe the voice, or leave it to Gemma, then listen to three samples reading a line from the
+      book. Keep the one you like.</p>
     <p id="voice-message" class="muted" role="status" hidden></p>
 
     <div id="voice-body" hidden>
       <div class="voice-columns">
         <form id="design" class="card voice-design">
-          <fieldset>
-            <legend>The book’s mood</legend>
-            <div id="voice-moods" class="chips"></div>
-          </fieldset>
-          <div id="voice-traits" class="traits"></div>
           <div>
             <label class="field-name" for="design-description">The voice, in your words</label>
-            <textarea id="design-description" rows="3" maxlength="2000"></textarea>
-            <p class="muted">The choices above write this for you. Edit it freely: age, accent, pace and feeling all
-              help.</p>
+            <textarea id="design-description" rows="4" maxlength="2000"></textarea>
+            <p id="design-gemma" class="muted" hidden>The box is empty, so Gemma will write the description from the
+              book before the samples are made.</p>
+            <p id="design-typed" class="muted">Edit it freely: sex, age, pitch, accent, pace and manner all help. Empty
+              the box to have Gemma write it from the book.</p>
           </div>
           <div id="line-found">
             <p class="field-name">Each sample reads this line</p>
@@ -319,7 +316,7 @@
           </div>
           <div class="make-row">
             <button type="submit" id="design-make" class="primary">Make three samples</button>
-            <span class="muted">Takes about a minute.</span>
+            <span id="design-time" class="muted">Takes about a minute.</span>
           </div>
         </form>
 
@@ -345,7 +342,7 @@
           <p id="voice-making" class="making" role="status"></p>
           <p id="voice-empty" class="muted" hidden>No samples yet.</p>
           <ul id="candidates" class="candidates"></ul>
-          <p class="muted">None of them right? Change the mood or the words and make three more. Earlier samples stay
+          <p class="muted">None of them right? Change the words and make three more. Earlier samples stay
             here.</p>
           <div id="voice-reuse" class="reuse" hidden>
             <p class="field-name">Or reuse a voice you already have</p>

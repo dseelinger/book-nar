@@ -1,7 +1,10 @@
 """Runs the queue's jobs one at a time through `supervisor.supervise`, in a thread of the server.
 
 A started queue runs its first job; a job that finishes is removed and the next one starts. A
-design job runs the design worker, with the same guard and free-memory checks. The paths and the
+design job runs the design worker, with the same guard and free-memory checks. A design job with an
+empty description first runs the speakers worker, where the language model describes the voice,
+unless its description is current; then the design worker makes the samples from that description.
+Each step has its own guard and free-memory checks, and the two never run at once. The paths and the
 guarded programs come from the settings; a job that needs a setting that is missing fails. Pause
 lets the worker finish its batch, then the worker exits; Stop now kills it, losing at most that
 batch. Either keeps the job in the queue and stops the queue. A failed job also stops the queue.
@@ -314,16 +317,7 @@ class Runner:
         folder = self.queue.folder(job)
         config = self.config
         if jobs.kind(job) == jobs.DESIGN:
-            command = supervisor.design_command(folder, description=job["description"], ref_text=job["ref_text"],
-                                                language=job["language"], seeds=job["seeds"],
-                                                model=self.design_model or config.design_model,
-                                                character=job.get("character"),
-                                                python=config.python, guarded=config.guarded_programs)
-            return self._supervise(command, batch=1, min_free_mb=gpu.DESIGN_FREE_MB, need_for="voice design",
-                                   elite_running=self._check_elite, gpu_memory=self._gpu_memory,
-                                   start=self._started, sleep=self._sleep, out=self.log, err=self.log,
-                                   halt=self._halted, on_message=self._message, unit="candidates",
-                                   verb="designed")
+            return self._run_design(job, folder)
         if jobs.kind(job) == jobs.VOICES:
             return self._run_voices(job, folder)
         if jobs.kind(job) == jobs.SPEAKERS:
@@ -351,14 +345,48 @@ class Runner:
                                sleep=self._sleep, out=self.log, err=self.log, halt=self._halted,
                                on_message=self._message, held=lambda: narration.holder(folder))
 
+    def _options(self):
+        """`supervise`'s options for a worker of a design or voices job."""
+        return {"batch": 1, "elite_running": self._check_elite, "gpu_memory": self._gpu_memory,
+                "start": self._started, "sleep": self._sleep, "out": self.log, "err": self.log,
+                "halt": self._halted, "on_message": self._message}
+
+    def _run_design(self, job, folder):
+        config = self.config
+        options = self._options()
+        description = job["description"]
+        if not description:
+            speaker = job.get("character") or cast.NARRATOR
+            llm = config.for_speakers()
+            if describing.wanted_voice(folder, speaker, job["ref_text"], job["seeds"],
+                                       speakers.identity(llm.speakers_model)):
+                command = supervisor.speakers_command(folder, voice=speaker, ref_text=job["ref_text"],
+                                                      seeds=job["seeds"], model=llm.speakers_model,
+                                                      path=runtime.llm_path(os.path.dirname(llm.path)),
+                                                      python=llm.python, guarded=config.guarded_programs)
+                code = self._supervise(command, min_free_mb=gpu.SPEAKERS_FREE_MB, need_for="describing the voice",
+                                       unit="voices", verb="described", **options)
+                if code:
+                    return code
+            record = cast.read_description(folder, speaker)
+            if record is None:
+                self.log.write("booknar: the voice has no description; type one\n")
+                return 1
+            description = record["description"]
+        command = supervisor.design_command(folder, description=description, ref_text=job["ref_text"],
+                                            language=job["language"], seeds=job["seeds"],
+                                            model=self.design_model or config.design_model,
+                                            character=job.get("character"),
+                                            python=config.python, guarded=config.guarded_programs)
+        return self._supervise(command, min_free_mb=gpu.DESIGN_FREE_MB, need_for="voice design",
+                               unit="candidates", verb="designed", **options)
+
     def _run_voices(self, job, folder):
         config = self.config
         design_model = self.design_model or config.design_model
         llm = config.for_speakers()
         seeds = {c["id"]: c["seeds"] for c in job["characters"]}
-        options = {"batch": 1, "elite_running": self._check_elite, "gpu_memory": self._gpu_memory,
-                   "start": self._started, "sleep": self._sleep, "out": self.log, "err": self.log,
-                   "halt": self._halted, "on_message": self._message}
+        options = self._options()
         if describing.wanted(folder, seeds, speakers.identity(llm.speakers_model)):
             command = supervisor.speakers_command(folder, describe=seeds, model=llm.speakers_model,
                                                   path=runtime.llm_path(os.path.dirname(llm.path)),

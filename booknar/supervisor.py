@@ -64,10 +64,12 @@ def samples_command(book, *, seeds, language, model, python=None, guarded=None):
             f"--language={language}", "--model", model] + guarded_args(guarded)
 
 
-def speakers_command(book, *, model, path, chapters=None, again=False, describe=None, python=None, guarded=None):
+def speakers_command(book, *, model, path, chapters=None, again=False, describe=None, voice=None, ref_text=None,
+                     seeds=(), python=None, guarded=None):
     """The speakers worker's command, started with `-S` so that only `path` (see `runtime.llm_path`)
     and the repository give it packages. With `describe`, `{character id: [seed, ...]}`, it describes
-    those characters' voices instead. `python` and `guarded` default as in `worker_command`."""
+    those characters' voices instead; with `voice`, a cast ID or `cast.NARRATOR`, that speaker's, for
+    samples that read `ref_text` with `seeds`. `python` and `guarded` default as in `worker_command`."""
     python = python or settings.Settings().python
     guarded = settings.Settings().guarded_programs if guarded is None else guarded
     command = [python, "-B", "-S", "-m", "booknar.speakers_worker", "--book", book, "--model", model,
@@ -78,6 +80,10 @@ def speakers_command(book, *, model, path, chapters=None, again=False, describe=
         command.append("--again")
     if describe is not None:
         command += ["--describe", json.dumps(describe)]
+    if voice is not None:
+        command += ["--voice", voice, f"--ref-text={ref_text}"]
+        if seeds:
+            command += ["--seeds", ",".join(map(str, seeds))]
     return command + guarded_args(guarded)
 
 

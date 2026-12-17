@@ -11,7 +11,8 @@ Files in the book's folder:
 - `voices/<voice hash>.wav` and `voices/<voice hash>.json`: a character's reference clip and its
   record, with the fields of `narrator.json`. The voice hash is `narrator.narrator_hash`.
 - `descriptions/<character id>.json`: the language model's description of a character's voice and the
-  line its samples read, written by `describe.py`.
+  line its samples read, written by `describe.py`. `descriptions/narrator.json` (`NARRATOR`) is the
+  same for the book's narrator.
 - `speakers/<chapter id>.json`: the speaker stage's proposals for a chapter.
 - `speakers/groups.json`: the names the speaker stage found to mean one person (see `grouping.py`).
 - `speakers/assigned.jsonl`: the maintainer's line assignments and narrator marks. The last line for

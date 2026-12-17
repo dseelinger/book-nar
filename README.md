@@ -337,12 +337,16 @@ start it picks the largest batch that fits in the card's free memory.
 **Voice**, opened by **Choose a voice** on the card of a book without a narrator, by **Change
 voice** on the card of a book with one, after **Add a book**, or from the row at the top of the
 book's other pages, designs the book's narrator with the Qwen3-TTS 1.7B VoiceDesign model. Opened
-from the cast on **Speakers**, it gives a voice to a character instead. The page of a character that
-**Make voices** described opens with Gemma's description in the text box, the line its samples read,
-and none of the buttons pressed. Press one of six moods (Suspenseful, Warm and cozy, Grand, Dry and
-witty, Gentle, Bright) and the narrator, pitch, pace and accent you want. The buttons write a
-description of the voice, which you can edit; a button pressed after an edit writes it again. Each
-sample reads a sentence of 10 to 20 words taken from the book, outside its front matter, and **Pick
+from the cast on **Speakers**, it gives a voice to a character instead. The text box holds the
+description of the voice. It opens with what you last typed there, else Gemma's description, else
+empty. Text typed there is used as it is. Leave it empty and **Make three samples** has Gemma write
+the description from the book first, then makes the samples from it; the description then shows in
+the box, to edit for three more. For the narrator, Gemma reads passages from about 12 chapters spread
+over the whole book, front matter left out, and describes one voice that suits the book's tone from
+beginning to end; for a character, the passages that name it or hold its lines. The page of a
+character that **Make voices** described opens with Gemma's description and the line its samples
+read. An empty box is refused while Gemma is not installed: type a description, or run `python -m
+booknar setup --data <folder> --llm`. Each sample reads a sentence of 10 to 20 words taken from the book, outside its front matter, and **Pick
 another line** moves to the next one. A book with no such sentence asks you to type one. The samples
 are in English.
 
@@ -354,8 +358,11 @@ pauses after its batch, and carries on when the samples are made. While narratio
 samples are still made, and it stays paused. **Pause narration** or **Stop now** during a design job
 stops it and leaves narration paused until **Resume**; the stopped job runs again on **Resume** or
 with the next **Make three samples**. The job has the same Elite guard and free-memory check
-(6,500 MB) as narration; it loads only the VoiceDesign model, a stopped job makes only the candidates
-it has not made yet, and a failed one stops the queue.
+(6,500 MB) as narration. A job with an empty description loads Gemma first, with its own free-memory
+check (12,600 MB), then the VoiceDesign model, never both at once; Gemma is not loaded when the
+description is current. A stopped job makes only the description and candidates it has not made yet,
+and a failed one stops the queue. When Gemma's answer cannot be read, the job fails and says to type
+a description. No sample becomes the narrator until **Narrate with sample N**.
 
 The page lists the samples made for its speaker, newest first, below the current voice when the book
 has one. Play them and check **Keep** on one. **Narrate with sample 2** makes it the book's narrator, exactly as `voice import`
@@ -431,8 +438,8 @@ is paused. A job that gives at least one character a voice stops the queue after
 does; **Resume** carries on, with the narration job still queued. A job that gives no voice leaves the
 queue as it was. It loads Gemma once, then the VoiceDesign model once, never both. Each step waits for the
 guarded programs to close and for its own free memory: 12,600 MB for Gemma, 6,500 MB for the samples.
-A description is kept as `books/moby-dick/descriptions/<character>.json`, with the model and a hash of
-what it was asked. A job that is stopped carries on without making a finished description or sample
+A description is kept as `books/moby-dick/descriptions/<character>.json`, and the narrator's as
+`books/moby-dick/descriptions/narrator.json`, with the model and a hash of what it was asked. A job that is stopped carries on without making a finished description or sample
 again, and a failed one stops the queue. When Gemma's answer for a character cannot be read, the log
 names the character and the others carry on; give that one a voice with **Choose a voice**, since Gemma
 would answer the same again.

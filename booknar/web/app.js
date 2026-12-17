@@ -1300,42 +1300,30 @@ function setupListen() {
   setInterval(refreshListen, LISTEN_POLL_MS);
 }
 
-// Voice: pick a mood and traits, make samples that read a line of the book, and narrate with one.
+// Voice: describe the voice or leave it to Gemma, make samples that read a line of the book, and narrate with one.
 
 const VOICE_POLL_MS = 5000;
-const MOODS = [
-  ["Suspenseful", "Low and deliberate, with a hint of unease, like a story told by the fire."],
-  ["Warm and cozy", "Warm and friendly, with a smile in the voice."],
-  ["Grand", "Rich and resonant, with a sense of occasion."],
-  ["Dry and witty", "Dry and precise, with understated humor."],
-  ["Gentle", "Soft and soothing, never hurried."],
-  ["Bright", "Clear and lively, full of energy."],
-];
-// Each option: the button's label and its words in the description.
-const TRAITS = {
-  who: ["Narrator", [["Man", "A middle-aged man"], ["Woman", "A middle-aged woman"], ["Either", "A mature narrator"]]],
-  pitch: ["Pitch", [["Deep", "a deep"], ["Middle", "a mid-range"], ["Light", "a light"]]],
-  pace: ["Pace", [["Unhurried", "an unhurried"], ["Steady", "a steady"], ["Brisk", "a brisk"]]],
-  accent: ["Accent", [["American", " and an American accent"], ["Any", ""]]],
-};
 const PLAY_PATH = "M8 5v14l11-7z";
 const PAUSE_PATH = "M7 5h4v14H7zM13 5h4v14h-4z";
 // character: the character ID the page chooses a voice for, or null for the narrator.
 // kept: the seed the user chose to keep, or null. items: seed to that sample's row, updated in place.
-// confirm: the change of voice waiting for the user's Switch. described: whether the description is
-// Gemma's, not the one the picks write.
+// confirm: the change of voice waiting for the user's Switch.
 const voice = {
-  book: null, character: null, view: null, picks: null, described: false, lines: null, line: 0, kept: null,
+  book: null, character: null, view: null, lines: null, line: 0, kept: null,
   items: new Map(),
   confirm: null, reuseDrawn: null, voicesDrawn: null, busy: false,
 };
 const sample = { player: new Audio(), url: null };
-// Each voice page's picks and description as left, by book and character.
+// What the user last typed in each voice page's text box, by `draftKey`.
 const drafts = new Map();
 
+function draftKey(book, character) {
+  return `${book}/${character || ""}`;
+}
+
 function keepDraft() {
-  drafts.set(`${voice.book}/${voice.character || ""}`,
-    { picks: voice.picks, text: $("design-description").value, described: voice.described });
+  drafts.set(draftKey(voice.book, voice.character), $("design-description").value);
+  showDescriptionNote();
 }
 
 function voicePath(name) {
@@ -1347,49 +1335,31 @@ function voiceMessage(text) {
   $("voice-message").hidden = !text;
 }
 
-function describeVoice(picks) {
-  const word = (key) => TRAITS[key][1][picks[key]][1];
-  return `${word("who")} with ${word("pitch")} voice${word("accent")}, reading at ${word("pace")} pace. `
-    + MOODS[picks.mood][1];
+// Says what the text box does when it is empty: Gemma writes the description from the book.
+function showDescriptionNote() {
+  const empty = !$("design-description").value.trim();
+  $("design-gemma").hidden = !empty;
+  $("design-typed").hidden = empty;
+  setText($("design-time"), empty ? "Takes a few minutes: Gemma reads the book first." : "Takes about a minute.");
 }
 
-// A pressed button rewrites the description, replacing any edit.
-function pick(key, index) {
-  voice.picks[key] = index;
-  voice.described = false;
-  showPicks();
-  $("design-description").value = describeVoice(voice.picks);
-  keepDraft();
-}
-
-function showPicks() {
-  for (const b of document.querySelectorAll("#design [data-pick]")) {
-    b.setAttribute("aria-pressed", String(!voice.described && voice.picks[b.dataset.pick] === Number(b.dataset.index)));
-  }
-}
-
-// Puts Gemma's description of the character in the text box until the user changes what is there.
+// Puts Gemma's description of the voice in the text box until the user types there.
 function showDescription(view) {
-  if (!view.description || drafts.has(`${voice.book}/${voice.character}`)) return;
-  voice.described = true;
-  if ($("design-description").value !== view.description) $("design-description").value = view.description;
-  showPicks();
-}
-
-function pickButton(key, index, label) {
-  const b = button(label, () => pick(key, index));
-  b.dataset.pick = key;
-  b.dataset.index = index;
-  return b;
+  if (view.description && !drafts.has(draftKey(voice.book, voice.character))
+      && $("design-description").value !== view.description) {
+    $("design-description").value = view.description;
+  }
+  showDescriptionNote();
 }
 
 function loadVoice(book, character) {
   if (voice.book !== book || voice.character !== character) {
-    const draft = drafts.get(`${book}/${character || ""}`);
-    const picks = draft ? draft.picks : { mood: 0, who: 0, pitch: 0, pace: 0, accent: 0 };
+    // A box the user emptied opens with Gemma's description.
+    if (drafts.get(draftKey(book, character)) === "") drafts.delete(draftKey(book, character));
+    const draft = drafts.get(draftKey(book, character));
     Object.assign(voice, {
-      book, character, view: null, picks, lines: null,
-      line: 0, kept: null, confirm: null, reuseDrawn: null, voicesDrawn: null, described: !!draft && draft.described,
+      book, character, view: null, lines: null,
+      line: 0, kept: null, confirm: null, reuseDrawn: null, voicesDrawn: null,
     });
     voice.items = new Map();
     $("candidates").replaceChildren();
@@ -1403,11 +1373,11 @@ function loadVoice(book, character) {
     $("voice-back").hidden = !character;
     $("voice-after").hidden = !!character;
     $("design-line").value = "";
-    $("design-description").value = draft ? draft.text : describeVoice(voice.picks);
+    $("design-description").value = draft || "";
     $("voice-body").hidden = true;
     $("voice-confirm").hidden = true;
     voiceMessage("");
-    showPicks();
+    showDescriptionNote();
   }
   refreshVoice(true);
 }
@@ -1442,7 +1412,7 @@ async function refreshVoice(force) {
   if (character) offerSampleLine(view);
   showCurrent(view);
   if (character) showCharacterVoices(view);
-  if (character) showDescription(view);
+  showDescription(view);
   showSamples(view);
   showReuse(view);
   if (!character) showAfter(queue);
@@ -1805,10 +1775,12 @@ async function makeSamples() {
     count: 3,
     character: voice.character,
   };
-  if (!job.description || !job.ref_text) {
-    notice(job.description ? "Type a line for the samples to read." : "Describe the voice first.");
+  if (!job.ref_text) {
+    notice("Type a line for the samples to read.");
     return;
   }
+  // Gemma's description shows in the box once it is written.
+  if (!job.description) drafts.delete(draftKey(voice.book, voice.character));
   $("design-make").disabled = true;
   try {
     await api("POST", "/api/voice/design", job);
@@ -1822,14 +1794,6 @@ async function makeSamples() {
 }
 
 function setupVoice() {
-  $("voice-moods").replaceChildren(...MOODS.map(([label], i) => pickButton("mood", i, label)));
-  $("voice-traits").replaceChildren(...Object.entries(TRAITS).map(([key, [label, options]]) => {
-    const set = el("fieldset");
-    const segments = el("div", null, "segments");
-    segments.append(...options.map(([name], i) => pickButton(key, i, name)));
-    set.append(el("legend", label), segments);
-    return set;
-  }));
   $("line-next").onclick = () => {
     voice.line = (voice.line + 1) % voice.lines.length;
     showLine();

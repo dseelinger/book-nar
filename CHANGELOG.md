@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- Changed: **Voice** no longer has the mood, narrator, pitch, pace and accent buttons, on the narrator's
+  page or a character's. With the text box empty, **Make three samples** has Gemma describe the voice
+  from the book first: the narrator's from passages spread over the whole book, a character's from the
+  passages that name it. The description then shows in the box, to edit for three more samples. Text
+  typed in the box is used as it is, without Gemma. An empty box is refused while Gemma is not
+  installed.
 - Added: once every chapter has its speakers, the speakers run asks Gemma which names mean one person,
   such as "Mr. Lorry", "Mr. Jarvis Lorry" and "the elderly gentleman", and **Speakers** lists each
   group above **Cast** with **Yes**, **No** and **Yes to all**. **Yes** adds a name to the person, or

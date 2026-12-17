@@ -388,24 +388,12 @@ textarea {
 #voice h2 { overflow-wrap: anywhere; }
 .voice-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.75rem; }
 .voice-design { flex: 999 1 30rem; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 1.5rem; min-width: 0; }
-.voice-design fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
-.voice-design legend { padding: 0 0 0.4rem; font-weight: 600; }
 .voice-design textarea, .voice-design input { display: block; width: 100%; }
 .voice-design p { margin: 0.3rem 0 0; }
 .voice-design p.field-name { margin: 0 0 0.3rem; }
 .field-name { display: block; margin: 0 0 0.3rem; font-size: 1rem; font-weight: 600; color: var(--fg); }
 .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .chips button { min-height: 2.75rem; padding: 0 1rem; border-radius: 1.4rem; overflow-wrap: anywhere; }
-.chips button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
-  border-color: var(--accent);
-  color: var(--accent);
-  font-weight: 600;
-}
-.traits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1.1rem 1.5rem; }
-.segments { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--bg); }
-.segments button { flex: 1 1 0; min-height: 2.5rem; padding: 0 0.4rem; border-color: transparent; background: none; color: var(--muted); }
-.segments button[aria-pressed="true"] { background: var(--panel); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 #line-quote { margin: 0; padding: 0.9rem 1.1rem; border-radius: 10px; background: var(--bg); font-family: Georgia, serif; font-size: 1.15rem; overflow-wrap: anywhere; }
 .voice-design .link-button { margin-left: 0.4rem; }
 .make-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }

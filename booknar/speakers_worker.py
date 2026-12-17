@@ -1,5 +1,5 @@
-"""The speakers worker, `python -m booknar.speakers_worker`: the process a speakers run or a voices job
-starts to load the language model.
+"""The speakers worker, `python -m booknar.speakers_worker`: the process a speakers run, a voices job
+or a design job with an empty description starts to load the language model.
 
 It puts the `--path` entries ahead of everything else on `sys.path` and sets `runtime.LLM_ENV` before
 any third-party import. It prints JSON lines as `booknar.worker` does: `"plan"`, `"memory"` once the
@@ -9,7 +9,11 @@ card (each with `text` and `record`), a `"groups"` when the names are grouped or
 failed, 3 a guarded program is running, 4 paused before the next chapter because `--pause-file` exists.
 
 With `--describe` it describes characters' voices (see `describe.py`) and attributes nothing: one
-`"description"` or `"skipped"` per character takes the place of those per chapter.
+`"description"` or `"skipped"` per character takes the place of those per chapter. With `--voice` it
+describes one speaker's voice for a design job's samples (see `describe.describe_voice`), and exits 1
+when the answer cannot be used.
+
+Give text that may start with `-` as `--ref-text=<text>`.
 """
 
 import argparse
@@ -32,6 +36,14 @@ def path_list(text):
     return value
 
 
+def seed_list(text):
+    """`--seeds`: comma-separated whole numbers."""
+    try:
+        return [int(s) for s in text.split(",")]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of whole numbers") from None
+
+
 def parser():
     p = argparse.ArgumentParser(prog="booknar.speakers_worker", description="Attribute a book's quotations.")
     p.add_argument("--book", required=True)
@@ -42,6 +54,9 @@ def parser():
     p.add_argument("--again", action="store_true", help="run chapters made with an older prompt or model too")
     p.add_argument("--describe", type=describe.seed_map,
                    help="describe these characters' voices: a JSON object of cast IDs and their samples' seeds")
+    p.add_argument("--voice", help="describe this speaker's voice: a cast ID, or narrator")
+    p.add_argument("--ref-text", help="with --voice, the line its samples read")
+    p.add_argument("--seeds", type=seed_list, default=[], help="with --voice, its samples' seeds, comma-separated")
     p.add_argument("--guarded", type=worker.program_list,
                    help="the programs to wait out, as a JSON list (default: Elite Dangerous)")
     p.add_argument("--pause-file", help="pause before the next chapter or character once this file exists")
@@ -51,7 +66,10 @@ def parser():
 
 
 def main(argv=None):
-    args = parser().parse_args(argv)
+    p = parser()
+    args = p.parse_args(argv)
+    if args.voice is not None and args.ref_text is None:
+        p.error("give --ref-text with --voice")
     from booknar import guard
     missing = [folder for folder in args.path if not os.path.isdir(folder)]
     if missing:
@@ -72,7 +90,9 @@ def main(argv=None):
                "pause_requested": (lambda: os.path.exists(pause_file)) if pause_file else None,
                "report": lambda kind, text, record: worker.emit(kind, text=text, record=record)}
     try:
-        if args.describe is not None:
+        if args.voice is not None:
+            made = describe.describe_voice(args.book, args.voice, args.ref_text, args.seeds, **options)
+        elif args.describe is not None:
             made = describe.describe(args.book, args.describe, **options)
         else:
             numbers = narration.parse_chapters(args.chapters) if args.chapters else None

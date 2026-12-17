@@ -468,7 +468,7 @@ class CommandLine(Case):
 
 
 class Setup(Case):
-    """Finding speakers while `setup --llm` is pending."""
+    """Finding speakers, and Gemma describing a voice, while `setup --llm` is pending."""
 
     def setUp(self):
         super().setUp()
@@ -503,6 +503,21 @@ class Setup(Case):
         self.process.code = code
         self.process.released.set()
         self.llm.wait(5)
+
+    def design(self, **fields):
+        return self.call("POST", "/api/voice/design", dict(
+            {"book": "tale", "description": " ", "ref_text": "Words to read.", "language": "English"}, **fields))
+
+    def test_an_empty_description_is_refused_until_gemma_is_installed(self):
+        status, message = self.design()
+        self.assertEqual(status, 409)
+        self.assertIn("type a description, or run `python -m booknar setup --data <folder> --llm`", message)
+        self.assertEqual(self.runner.queue.jobs(), [])
+        self.assertEqual(self.design(description="A calm voice.")[0], 201)
+        self.api.config = settings.Settings(os.path.join(self.data, "settings.json"),
+                                            data={"python": "python", "speakers_setup": "other"})
+        status, job = self.design(description=None)
+        self.assertEqual((status, job["description"]), (201, ""))
 
     def test_with_speakers_setup_naming_an_install_finding_speakers_runs_no_setup(self):
         self.api.config = settings.Settings(os.path.join(self.data, "settings.json"),
