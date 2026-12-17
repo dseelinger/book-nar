@@ -26,7 +26,8 @@ builder = load("build_installer", "build-installer.py")
 release = load("release", "release.py")
 
 ENCODERS = (" A....D aac                  AAC (Advanced Audio Coding)\n"
-            " A..... libopus              libopus Opus (codec opus)\n")
+            " A..... libopus              libopus Opus (codec opus)\n"
+            " A..... libmp3lame           libmp3lame MP3 (MPEG audio layer 3) (codec mp3)\n")
 
 
 def iss_define(name):
@@ -107,8 +108,16 @@ class Build(unittest.TestCase):
         self.assertEqual(self.commands, [])
 
     def test_an_ffmpeg_build_without_libopus_is_refused(self):
-        self.encoders = ENCODERS.splitlines()[0] + "\n A..... opus  Opus\n"
+        self.encoders = ENCODERS.splitlines()[0] + "\n A..... opus  Opus\n" + ENCODERS.splitlines()[2] + "\n"
         with self.assertRaisesRegex(builder.BuildError, "libopus"):
+            self.build()
+        self.assertFalse(os.path.exists(self.installer_folder()))
+        self.assertFalse(os.path.exists(self.installer_folder() + ".tmp"))
+        self.assertFalse(any(c[0] == "ISCC.exe" for c in self.commands))
+
+    def test_an_ffmpeg_build_without_libmp3lame_is_refused(self):
+        self.encoders = "".join(ENCODERS.splitlines(True)[:2])
+        with self.assertRaisesRegex(builder.BuildError, "libmp3lame"):
             self.build()
         self.assertFalse(os.path.exists(self.installer_folder()))
         self.assertFalse(os.path.exists(self.installer_folder() + ".tmp"))

@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 
-from booknar import atomic, book, clips, encode, engine, manifest, narration, narrator
+from booknar import atomic, book, clips, encode, engine, export, manifest, narration, narrator
 
 RATE = 24000
 
@@ -41,6 +41,22 @@ class FfmpegEncode(unittest.TestCase):
         self.assertTrue(m["chapters"][0]["complete"])
         self.assertAlmostEqual(m["chapters"][0]["paragraphs"][-1]["sentences"][-1]["end_s"], decoded_s, delta=0.1)
         self.assertEqual(encode.update(self.book_dir), [])
+
+    def test_a_chapter_exports_as_an_mp3_that_decodes_to_its_duration_with_id3v2_3_tags(self):
+        encode.update(self.book_dir)
+        m = manifest.write(self.book_dir, model="Base")
+        written, skipped = export.export(self.book_dir)
+        self.assertEqual((written, skipped), ([os.path.join(self.book_dir, "mp3", "000.mp3")], 0))
+        with open(written[0], "rb") as f:
+            data = f.read()
+        self.assertEqual(data[:4], b"ID3\x03")
+        for text in (b"One", b"T", b"A", b"1/1"):
+            self.assertIn(text, data[:200])
+        code, size, err = encode.run_ffmpeg(["-i", written[0], "-f", "s16le", "-ac", "1", "-ar", "24000", "pipe:1"])
+        self.assertEqual(code, 0, err)
+        self.assertAlmostEqual(size / 2 / 24000, m["chapters"][0]["duration_s"], delta=0.1)
+        code, _, err = encode.run_ffmpeg(["-i", written[0], "-f", "null", "-"])
+        self.assertEqual(code, 0, err)
 
 
 if __name__ == "__main__":

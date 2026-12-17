@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Added: `export --book <folder>` writes each complete chapter as an MP3 file, `<folder>/mp3/019.mp3`, mono at
+  64 kbps with title, album, artist and track tags, for players that do not read Opus. `--chapters` picks
+  chapters. ffmpeg needs libmp3lame as well as libopus.
 - Added: **Remove** on a row in **Cast** on **Speakers** takes a character with all its names, or a name no
   character has, out of the cast. The narrator then reads its lines. The page says how many parts are
   generated again and asks first. **Make a character** on a removed name brings it back.

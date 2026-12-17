@@ -45,7 +45,7 @@ The machine's paths are in `settings.json` in the repository root, which git ign
 | `speakers_setup` | A folder that `setup --llm` filled, to find speakers with | none |
 | `hf_home` | `HF_HOME` for the worker | `.hf-home` |
 | `books` | The books folder `serve` uses; the page can change it | `books` |
-| `ffmpeg` | ffmpeg, with libopus | `ffmpeg`, on PATH |
+| `ffmpeg` | ffmpeg, with libopus and libmp3lame | `ffmpeg`, on PATH |
 | `guarded_programs` | Programs that must not share the GPU with Qwen | `["EliteDangerous64.exe"]` |
 | `pip_wheel` | A pip wheel, which **Set up narration** runs pip from | required to set up narration |
 
@@ -165,6 +165,15 @@ it again with another seed.
 ```powershell
 .\run.ps1 encode --book books/moby-dick --chapters 19
 .\run.ps1 manifest --book books/moby-dick
+```
+
+`export` writes each complete chapter as a mono MP3 file at 64 kbps with ID3 tags (title, album,
+artist and track), for players that do not read Opus. Chapter 19 becomes `books/moby-dick/mp3/019.mp3`.
+`--chapters` takes what `encode` takes; naming a chapter that is not complete is an error, and without
+`--chapters` the incomplete chapters are skipped. Every run writes the files again:
+
+```powershell
+.\run.ps1 export --book books/moby-dick --chapters 19
 ```
 
 `serve` starts a local web page to watch and control narration, at `http://127.0.0.1:8470/`:

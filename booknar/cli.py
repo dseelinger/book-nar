@@ -10,7 +10,7 @@ import argparse
 import os
 import sys
 
-from booknar import book, cast, encode, engine, importer, jobs, manifest, narration, narrator, settings
+from booknar import book, cast, encode, engine, export, importer, jobs, manifest, narration, narrator, settings
 from booknar.guard import EliteRunning
 
 
@@ -76,6 +76,11 @@ def parser():
     enc.add_argument("--force", action="store_true", help="encode finished chapters whose file is current too")
     enc.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder, named in the manifest")
     enc.set_defaults(run=run_encode)
+
+    exp = commands.add_parser("export", help="write each complete chapter as an MP3 file in <book>/mp3/")
+    exp.add_argument("--book", required=True, help="the book's folder, holding manifest.json")
+    exp.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; default: every chapter")
+    exp.set_defaults(run=run_export)
 
     man = commands.add_parser("manifest", help="write <book>/manifest.json")
     man.add_argument("--book", required=True, help="the book's folder, holding book.json and work/")
@@ -315,6 +320,20 @@ def run_encode(args):
                      ffmpeg=config.ffmpeg)
 
 
+def run_export(args):
+    numbers = narration.parse_chapters(args.chapters) if args.chapters else None
+    config = settings.Settings(args.settings)
+
+    def run(ffmpeg_args):
+        return encode.run_ffmpeg(ffmpeg_args, config.ffmpeg)
+
+    written, skipped = export.export(args.book, numbers, ffmpeg=run)
+    for path in written:
+        print(f"exported {path}")
+    if skipped:
+        print(f"skipped {skipped} chapters that are not complete")
+
+
 def run_manifest(args):
     write_manifest(args.book, model_name(args.model, settings.Settings(args.settings)))
 
@@ -327,6 +346,7 @@ def main(argv=None):
         print(f"booknar: {e}", file=sys.stderr)
         return 3
     except (book.BookError, cast.CastError, narrator.NarratorError, narration.NarrationError, encode.EncodeError,
+            export.ExportError,
             jobs.QueueError, settings.SettingsError, OSError) as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 1

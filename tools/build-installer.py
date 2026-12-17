@@ -6,7 +6,7 @@ Downloads the pinned Python, pip and ffmpeg into build/downloads/ and checks eac
 before anything else is written. Assembles build/installer/ in a temporary folder: the embeddable
 Python with its `python313._pth`, the pip wheel, ffmpeg's program and libraries with its license and
 the URL of its source, `booknar/`, `installer/requirements.txt` and `LICENSE`. Checks that ffmpeg
-lists `libopus` among its encoders and that the Python imports `booknar` and runs pip, renames the
+lists `libopus` and `libmp3lame` among its encoders and that the Python imports `booknar` and runs pip, renames the
 folder into place, and runs Inno Setup's ISCC on installer/book-nar.iss.
 
 The installed layout: the program in %LOCALAPPDATA%\\Programs\\book-nar, with `booknar/` beside
@@ -148,11 +148,13 @@ def output(run, command):
 
 
 def check(stage, run=subprocess.run):
-    """Refuses an ffmpeg without the libopus encoder, and a Python that cannot import `booknar` or
+    """Refuses an ffmpeg without the libopus or libmp3lame encoder, and a Python that cannot import `booknar` or
     run pip from its wheel."""
     encoders = output(run, [os.path.join(stage, "ffmpeg", "ffmpeg.exe"), "-hide_banner", "-encoders"])
-    if not any(line.split()[1:2] == ["libopus"] for line in encoders.splitlines()):
-        raise BuildError(f"{FFMPEG.name} has no libopus encoder; pin another build in FFMPEG")
+    names = {line.split()[1] for line in encoders.splitlines() if line.split()[1:2]}
+    for encoder in ("libopus", "libmp3lame"):
+        if encoder not in names:
+            raise BuildError(f"{FFMPEG.name} has no {encoder} encoder; pin another build in FFMPEG")
     python = os.path.join(stage, "python.exe")
     output(run, [python, "-B", "-c", "import booknar.cli, booknar.inno, booknar.runtime, booknar.web"])
     output(run, [python, "-B", "-s", os.path.join(stage, "pip", PIP.name, "pip"), "--version"])
