@@ -137,6 +137,8 @@ def run_import(args):
 
 
 def run_voice_import(args):
+    if not args.ref_text.strip():
+        raise narrator.NarratorError("the reference text is empty")
     r = narrator.import_voice(args.book, args.wav, ref_text=args.ref_text, description=args.description,
                               seed=args.seed, model=args.model)
     print(f"wrote {os.path.join(args.book, narrator.FOLDER, narrator.FILE)}: "

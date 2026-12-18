@@ -289,7 +289,8 @@ def voice_view(book_dir, character_id):
     current = {v["voice"] for v in voices}
     candidates = [{"seed": r["seed"], "description": r["description"],
                    "duration_s": round(r["samples"] / r["sample_rate"], 2),
-                   "current": design.candidate_hash(r) in current} for r in design.candidates(book_dir)
+                   "current": design.candidate_hash(r) in current, "file": r.get("file"),
+                   "start_s": r.get("start_s")} for r in design.candidates(book_dir)
                   if r.get("character") == character_id]
     record = cast.read_description(book_dir, character_id)
     description, sample_line = (record["description"], record["ref_text"]) if record else (None, None)

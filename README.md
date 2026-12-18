@@ -364,6 +364,24 @@ description is current. A stopped job makes only the description and candidates 
 and a failed one stops the queue. When Gemma's answer cannot be read, the job fails and says to type
 a description. No sample becomes the narrator until **Narrate with sample N**.
 
+A sample can also be taken from a recording of one reader. Under **Or take the voice from a sound
+file**, choose a `.wav`, `.mp3`, `.flac`, `.m4a`, `.ogg` or `.opus` file of up to 200 MB, set **Start
+at** (`0:00`, `1:23` or `1:02:03`), and **Make a sample**. book-nar decodes up to two minutes of the
+file from that time with ffmpeg. The sample starts where speech resumes after the first pause of 0.3
+s, or at the first speech when the time is 0:00, and ends at the first pause of 0.5 s after 15 s of
+speech; it is never longer than 30 s. A file that ends sooner gives a sample if it has at least 10 s of
+speech; with less, the page says how much it found. To try a later time, change **Start at** and make
+another; the file stays chosen. The sample is made at once, with no model and no job, and the
+uploaded file is not kept. Such a sample has no words: the Base model copies the voice from the clip's
+sound alone, and its row shows the file's name and the time. Its JSON, beside its WAV:
+
+```json
+{"format": "booknar-candidate", "version": 1, "seed": 4, "description": "reader.mp3 at 1:23",
+ "ref_text": "", "language": "", "model": "", "file": "reader.mp3", "start_s": 83.0,
+ "wav": "4.wav", "wav_sha256": "…", "samples": 412800, "sample_rate": 24000,
+ "made_at": "2026-12-17T20:00:00Z"}
+```
+
 The page lists the samples made for its speaker, newest first, below the current voice when the book
 has one. Play them and check **Keep** on one. **Narrate with sample 2** makes it the book's narrator, exactly as `voice import`
 does, queues the book unless a narration job for it is already queued (the chapters checked on **Add a
@@ -422,7 +440,8 @@ confirmation.
   the change. A character that has a voice is never changed. When it gave at least one voice, the
   queue stops after the job until **Resume**, so the voices can be heard and changed first.
 - **Choose a voice** on a character opens **Voice** for it. The page lists only the samples made for
-  that character. Make samples and **Keep** one, or take another book's narrator or character voice.
+  that character. Make samples, or take one from a sound file, and **Keep** one, or take another
+  book's narrator or character voice.
   After **Make voices** a character with no voice has its first sample checked already. A character
   that has a voice can take a second one from a chosen paragraph on. The page says how many parts
   would be generated again before the voice changes, and a voice cannot change while the book is

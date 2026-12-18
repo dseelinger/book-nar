@@ -45,7 +45,7 @@ def slug(title):
 def most_bytes(name):
     """The largest upload accepted for a file called `name`. A name `add` refuses gets the largest
     limit of any type."""
-    return MAX_BYTES.get(_extension(_file_name(name)), max(MAX_BYTES.values()))
+    return MAX_BYTES.get(_extension(file_name(name)), max(MAX_BYTES.values()))
 
 
 def add(root, stream, length, name, *, title=None, author=None, source=None, folder=None):
@@ -55,7 +55,7 @@ def add(root, stream, length, name, *, title=None, author=None, source=None, fol
     The folder is `folder`, or a slug of the book's title, with `-2`, `-3` added while it is taken.
     A refusal or failure raises ValueError or OSError and leaves nothing in `root`.
     """
-    name = _file_name(name)
+    name = file_name(name)
     extension = _extension(name)
     if extension == ".doc":
         raise UploadError(book.DOC_REFUSED)
@@ -67,7 +67,7 @@ def add(root, stream, length, name, *, title=None, author=None, source=None, fol
     staging = tempfile.mkdtemp(prefix=STAGING, dir=root)
     try:
         path = os.path.join(staging, "upload" + extension)
-        _receive(stream, length, path)
+        receive(stream, length, path)
         made = os.path.join(staging, "book")
         with _importing:
             try:
@@ -96,7 +96,7 @@ def _line(value):
     return kept or None
 
 
-def _file_name(name):
+def file_name(name):
     """The last part of the path the sender gave, as one line."""
     return _line(name.replace("\\", "/").rsplit("/", 1)[-1]) or ""
 
@@ -105,7 +105,8 @@ def _extension(name):
     return os.path.splitext(name)[1].lower()
 
 
-def _receive(stream, length, path):
+def receive(stream, length, path):
+    """Writes the `length` bytes of `stream` to `path`. Raises UploadError when it ends sooner."""
     with open(path, "wb") as f:
         while length:
             chunk = stream.read(min(length, CHUNK))

@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import unittest
 
-from booknar import book, cast, design, encode, engine, listen, manifest, narration, parts
+from booknar import book, cast, design, encode, engine, listen, manifest, narration, narrator, parts
 from tests.unit.test_cast import LORRY_LINE, REAL, make_book, wav
 from tests.unit.test_encode import FakeFfmpeg, FlacNamedWav
 
@@ -119,6 +119,44 @@ class VoicedParts(VoicedBook):
         (c,) = [c for c in m["chapters"] if c["id"] == "c004"]
         return next(s for p in c["paragraphs"] for s in p["sentences"] if s["id"] == sentence_id)
 
+    def test_the_manifest_marks_each_voice_without_words_x_vector_and_gives_it_empty_words_and_model(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Mr. Lorry"})
+        for narrator_words, lorry_words in (("", "lorry speaks."), ("The narrator's words.", "")):
+            with self.subTest(narrator_words=narrator_words):
+                voice = narrator.import_voice(self.book_dir, wav(self.root, f"n{len(narrator_words)}.wav"),
+                                              ref_text=narrator_words, description="narrator", seed=None, model="")
+                lorry = cast.give_voice(self.book_dir, "k1", wav(self.root, f"l{len(lorry_words)}.wav"),
+                                        ref_text=lorry_words, description="lorry", seed=None, model="")
+                m = manifest.build(self.book_dir, model="Base")
+                self.assertEqual(m["version"], 2)
+                self.assertEqual({k: m["narrator"][k] for k in ("reference_text", "design_model", "mode")},
+                                 {"reference_text": narrator_words, "design_model": "",
+                                  "mode": "icl" if narrator_words else "x_vector"})
+                self.assertEqual(voice["narrator_hash"], narrator.narrator_hash(voice["wav_sha256"], narrator_words))
+                self.assertEqual([(v["id"], v["reference_text"], v["design_model"], v["mode"]) for v in m["voices"]],
+                                 [(lorry, lorry_words, "", "icl" if lorry_words else "x_vector")])
+
+    def test_one_batch_gives_the_engine_voices_with_and_without_words_each_with_its_own_words(self):
+        cast.add_character(self.book_dir, "Mr. Lorry")
+        lorry = cast.give_voice(self.book_dir, "k1", wav(self.root, "lorry.wav"), ref_text="",
+                                description="lorry.mp3 at 0:00", seed=None, model="")
+        cast.set_speakers(self.book_dir, True)
+        self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Mr. Lorry"})
+        seen = []
+
+        class Recorded(engine.FakeEngine):
+            def generate(self, texts, seed, voices):
+                seen.append([(v.hash, v.ref_text) for v in voices])
+                return super().generate(texts, seed, voices)
+
+        self.engine = Recorded(sample_rate=RATE)
+        narration.narrate(self.book_dir, numbers={4}, open_engine=lambda: self.engine, writer=FlacNamedWav(),
+                          report=lambda *a: None, wallclock=lambda: NOW, elite_running=lambda: False)
+        (batch,) = [b for b in seen if len({h for h, _ in b}) > 1]
+        self.assertEqual(dict(batch), {self.voice["narrator_hash"]: "The narrator's words.", lorry: ""})
+
     def test_the_manifest_names_each_parts_voice_and_speaker_and_the_parts_fill_their_sentence(self):
         self.cast_lorry_and_pross()
         self.speakers({"c004.p099.q1": "Mr. Lorry", "c004.p099.q2": "Mr. Lorry",
@@ -138,10 +176,10 @@ class VoicedParts(VoicedBook):
         self.assertEqual(m["voices"], [
             {"id": self.lorry, "characters": ["Mr. Lorry"], "description": "lorry",
              "reference_audio": f"voices/{self.lorry}.wav", "reference_text": "lorry speaks.",
-             "design_model": "VoiceDesign"},
+             "design_model": "VoiceDesign", "mode": "icl"},
             {"id": self.pross, "characters": ["Miss Pross"], "description": "pross",
              "reference_audio": f"voices/{self.pross}.wav", "reference_text": "pross speaks.",
-             "design_model": "VoiceDesign"}])
+             "design_model": "VoiceDesign", "mode": "icl"}])
         s = self.sentence(m, LORRY_LINE)
         self.assertNotIn("voice", s)
         self.assertEqual([{k: v for k, v in part.items() if k not in ("start_s", "end_s")} for part in s["parts"]],

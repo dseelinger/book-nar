@@ -1373,6 +1373,7 @@ function loadVoice(book, character) {
     $("voice-back").hidden = !character;
     $("voice-after").hidden = !!character;
     $("design-line").value = "";
+    $("recording").reset();
     $("design-description").value = draft || "";
     $("voice-body").hidden = true;
     $("voice-confirm").hidden = true;
@@ -1594,6 +1595,7 @@ function showSamples(view) {
     li.title = c.description;
     const name = el("div", null, "sample-name");
     name.append(el("strong", `Sample ${c.seed}`), el("span", clockText(c.duration_s), "muted"));
+    if (c.file) name.append(el("span", `${c.file} at ${startText(c.start_s)}`, "muted"));
     const keep = el("label", null, "keep");
     const radio = el("input");
     radio.type = "radio";
@@ -1793,6 +1795,55 @@ async function makeSamples() {
   await refreshVoice(true);
 }
 
+// Seconds from "1:23", "1:02:03" or "83"; NaN for anything else. Minutes and seconds after the first
+// part are below 60, and only the last part has a fraction.
+function parseClock(text) {
+  const parts = text.trim().split(":");
+  if (parts.length > 3) return NaN;
+  const ok = parts.every((p, i) => (i === parts.length - 1 ? /^\d+(\.\d+)?$/ : /^\d+$/).test(p)
+    && (i === 0 || Number(p) < 60));
+  return ok ? parts.reduce((total, p) => total * 60 + Number(p), 0) : NaN;
+}
+
+// "m:ss", or "h:mm:ss" from an hour, as the server names a sample's start time.
+function startText(t) {
+  const whole = Math.floor(t);
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = String(whole % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+// Sends the chosen sound file with the start time. The file stays chosen, so a later time can be tried.
+async function makeRecordingSample() {
+  const file = $("recording-file").files[0];
+  const start = parseClock($("recording-start").value);
+  if (!file) {
+    notice("Choose a sound file.");
+    return;
+  }
+  if (!isFinite(start)) {
+    notice("Give the start time as minutes and seconds, such as 1:23.");
+    return;
+  }
+  const query = new URLSearchParams({ book: voice.book, name: file.name, start: String(start) });
+  if (voice.character) query.set("character", voice.character);
+  const make = $("recording-make");
+  make.disabled = true;
+  setText(make, "Making…");
+  try {
+    await answer(await fetch(`/api/voice/sample?${query}`, {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+    }));
+    notice("");
+  } catch (e) {
+    notice(e.message);
+  }
+  make.disabled = false;
+  setText(make, "Make a sample");
+  await refreshVoice(true);
+}
+
 function setupVoice() {
   $("line-next").onclick = () => {
     voice.line = (voice.line + 1) % voice.lines.length;
@@ -1802,6 +1853,10 @@ function setupVoice() {
   $("design").addEventListener("submit", (event) => {
     event.preventDefault();
     makeSamples();
+  });
+  $("recording").addEventListener("submit", (event) => {
+    event.preventDefault();
+    makeRecordingSample();
   });
   $("voice-narrate").onclick = narrate;
   $("voice-switch").onclick = () => { if (voice.confirm) voice.confirm(); };

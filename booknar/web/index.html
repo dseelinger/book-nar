@@ -294,31 +294,48 @@
 
     <div id="voice-body" hidden>
       <div class="voice-columns">
-        <form id="design" class="card voice-design">
-          <div>
-            <label class="field-name" for="design-description">The voice, in your words</label>
-            <textarea id="design-description" rows="4" maxlength="2000"></textarea>
-            <p id="design-gemma" class="muted" hidden>The box is empty, so Gemma will write the description from the
-              book before the samples are made.</p>
-            <p id="design-typed" class="muted">Edit it freely: sex, age, pitch, accent, pace and manner all help. Empty
-              the box to have Gemma write it from the book.</p>
-          </div>
-          <div id="line-found">
-            <p class="field-name">Each sample reads this line</p>
-            <blockquote id="line-quote"></blockquote>
-            <p class="muted"><span id="line-chapter"></span>
-              <button type="button" id="line-next" class="link-button">Pick another line</button></p>
-          </div>
-          <div id="line-typed" hidden>
-            <label class="field-name" for="design-line">Each sample reads this line</label>
-            <input id="design-line" maxlength="2000" autocomplete="off">
-            <p class="muted">This book has no sentence of 10 to 20 words. Type one for the samples to read.</p>
-          </div>
-          <div class="make-row">
-            <button type="submit" id="design-make" class="primary">Make three samples</button>
-            <span id="design-time" class="muted">Takes about a minute.</span>
-          </div>
-        </form>
+        <div class="voice-forms">
+          <form id="design" class="card voice-design">
+            <div>
+              <label class="field-name" for="design-description">The voice, in your words</label>
+              <textarea id="design-description" rows="4" maxlength="2000"></textarea>
+              <p id="design-gemma" class="muted" hidden>The box is empty, so Gemma will write the description from the
+                book before the samples are made.</p>
+              <p id="design-typed" class="muted">Edit it freely: sex, age, pitch, accent, pace and manner all help. Empty
+                the box to have Gemma write it from the book.</p>
+            </div>
+            <div id="line-found">
+              <p class="field-name">Each sample reads this line</p>
+              <blockquote id="line-quote"></blockquote>
+              <p class="muted"><span id="line-chapter"></span>
+                <button type="button" id="line-next" class="link-button">Pick another line</button></p>
+            </div>
+            <div id="line-typed" hidden>
+              <label class="field-name" for="design-line">Each sample reads this line</label>
+              <input id="design-line" maxlength="2000" autocomplete="off">
+              <p class="muted">This book has no sentence of 10 to 20 words. Type one for the samples to read.</p>
+            </div>
+            <div class="make-row">
+              <button type="submit" id="design-make" class="primary">Make three samples</button>
+              <span id="design-time" class="muted">Takes about a minute.</span>
+            </div>
+          </form>
+
+          <form id="recording" class="card voice-design">
+            <div>
+              <label class="field-name" for="recording-file">Or take the voice from a sound file</label>
+              <input type="file" id="recording-file" accept=".wav,.mp3,.flac,.m4a,.ogg,.opus">
+              <p class="muted">A recording of one reader: a .wav, .mp3, .flac, .m4a, .ogg or .opus file of up to
+                200 MB. About 15 seconds of speech from the start time become a sample, starting after the
+                first pause, or at the first word from 0:00. To try a later time, change it and make another.</p>
+            </div>
+            <div class="make-row">
+              <label for="recording-start">Start at</label>
+              <input id="recording-start" value="0:00" autocomplete="off" spellcheck="false">
+              <button type="submit" id="recording-make">Make a sample</button>
+            </div>
+          </form>
+        </div>
 
         <section class="voice-samples" aria-label="Voices">
           <div id="voice-current" class="sample" hidden>
@@ -342,8 +359,8 @@
           <p id="voice-making" class="making" role="status"></p>
           <p id="voice-empty" class="muted" hidden>No samples yet.</p>
           <ul id="candidates" class="candidates"></ul>
-          <p class="muted">None of them right? Change the words and make three more. Earlier samples stay
-            here.</p>
+          <p class="muted">None of them right? Change the words and make three more, or take the voice from a
+            sound file. Earlier samples stay here.</p>
           <div id="voice-reuse" class="reuse" hidden>
             <p class="field-name">Or reuse a voice you already have</p>
             <div id="reuse-buttons" class="chips"></div>

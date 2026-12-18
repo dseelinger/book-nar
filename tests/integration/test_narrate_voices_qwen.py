@@ -24,6 +24,8 @@ def narrator_of(folder):
 
 
 class QwenVoices(unittest.TestCase):
+    speech_words = True  # whether the speech voice is given the words of its clip
+
     def setUp(self):
         if guard.elite_running():
             self.skipTest(f"{guard.ELITE} is running")
@@ -40,7 +42,8 @@ class QwenVoices(unittest.TestCase):
                                            description=record["description"], model=record["model"])
         speech, speech_wav = narrator_of(SPEECH)
         cast.add_character(self.book_dir, "Speaker")
-        self.speech = cast.give_voice(self.book_dir, "k1", speech_wav, ref_text=speech["ref_text"],
+        self.speech = cast.give_voice(self.book_dir, "k1", speech_wav,
+                                      ref_text=speech["ref_text"] if self.speech_words else "",
                                       description=speech["description"], seed=speech["seed"], model=speech["model"])
         cast.set_speakers(self.book_dir, True)
         self.chapter = narration.load_book(self.book_dir)["chapters"][4]

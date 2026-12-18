@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- Added: **Voice** makes a sample from a sound file, for the narrator or a character. Choose a
+  `.wav`, `.mp3`, `.flac`, `.m4a`, `.ogg` or `.opus` file of up to 200 MB and a time to start at;
+  about 15 s of speech from there becomes a sample with no words, which the Base model copies from
+  the sound alone. The manifest gives such a voice an empty `reference_text` and `design_model`, and
+  `mode` `"x_vector"`; each entry of `voices` now has a `mode` too.
+
 - Changed: **Voice** no longer has the mood, narrator, pitch, pace and accent buttons, on the narrator's
   page or a character's. With the text box empty, **Make three samples** has Gemma describe the voice
   from the book first: the narrator's from passages spread over the whole book, a character's from the

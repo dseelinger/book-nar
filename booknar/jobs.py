@@ -195,6 +195,13 @@ class Queue:
         used.update(s for j in self._jobs if j["book"] == rel for s in _seeds(j))
         return max(used, default=0) + 1
 
+    def add_sample(self, folder, make):
+        """Returns `make(seed)`, `seed` being one that no candidate of the book `folder` and no queued
+        job uses. Holds the queue's lock meanwhile, so no job added then takes it."""
+        rel = self.resolve(folder.strip())
+        with self._lock:
+            return make(self._free_seed(rel))
+
     def _insert_ahead(self, job):
         """Saves `job` ahead of the first narration or speakers job, and returns a copy."""
         at = next((i for i, j in enumerate(self._jobs) if kind(j) in (NARRATE, SPEAKERS)), len(self._jobs))

@@ -2,19 +2,27 @@
 
 A candidate is `<seed>.wav`, 16-bit mono PCM, then `<seed>.json` beside it, each written through a
 temporary file and a rename. The JSON records the description, reference line, language, seed and
-model and the WAV's SHA-256, and, for a candidate made for a character, its cast ID as `character`. A candidate exists when its JSON does and the WAV's SHA-256 matches it;
-a design run makes only the seeds that do not exist. Each seed is one model call with that seed set.
+model and the WAV's SHA-256, and, for a candidate made for a character, its cast ID as `character`.
+A candidate exists when its JSON does and the WAV's SHA-256 matches it; a design run makes only the
+seeds that do not exist. Each seed is one model call with that seed set.
+
+A candidate cut from a sound file (`add_recording`) has no words: its `ref_text`, `model` and
+`language` are "", its `description` names the file and the start time, and `file` and `start_s`
+hold them. It is narrated from its speaker embedding alone (see `engine.QwenEngine.prompt`).
 """
 
+import array
 import hashlib
 import io
 import json
 import os
 import re
+import sys
 import time
+import wave
 from typing import NamedTuple
 
-from booknar import atomic, book, cast, clips, narration, narrator, parts
+from booknar import atomic, book, cast, clips, narration, narrator, parts, recording
 
 FORMAT = "booknar-candidate"
 VERSION = 1
@@ -185,6 +193,41 @@ def design_all(book_dir, samples, *, open_designer, language, model, elite_runni
     return len(pending)
 
 
+def pcm_wav_bytes(pcm, sample_rate):
+    """A mono 16-bit WAV of `pcm`, an `array("h")`."""
+    if sys.byteorder == "big":
+        pcm = array.array("h", pcm)
+        pcm.byteswap()
+    f = io.BytesIO()
+    with wave.open(f, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        w.writeframes(pcm.tobytes())
+    return f.getvalue()
+
+
+def add_recording(book_dir, seed, pcm, sample_rate, *, file, start_s, character=None, wallclock=time.time):
+    """Makes candidate `seed` from `pcm`, 16-bit mono samples cut from the sound file called `file` at
+    `start_s` seconds, for the cast ID `character` or the narrator; returns its record. The caller
+    gives a seed that no candidate and no queued job uses."""
+    if not os.path.isfile(os.path.join(book_dir, book.FILE)):
+        raise DesignError(f"{book_dir}: no {book.FILE}; import the book first")
+    if seed in used_seeds(book_dir):
+        raise DesignError(f"candidate {seed} already exists")
+    data = pcm_wav_bytes(pcm, sample_rate)
+    atomic.write_bytes(wav_path(book_dir, seed), data)
+    record = {"format": FORMAT, "version": VERSION, "seed": seed,
+              "description": f"{file} at {recording.clock(start_s)}", "ref_text": "", "language": "", "model": "",
+              "file": file, "start_s": start_s}
+    if character is not None:
+        record["character"] = character
+    record.update({"wav": f"{seed}.wav", "wav_sha256": hashlib.sha256(data).hexdigest(), "samples": len(pcm),
+                   "sample_rate": sample_rate, "made_at": narration.utc_stamp(wallclock())})
+    atomic.write_json(json_path(book_dir, seed), record)
+    return record
+
+
 def current_narrator(book_dir):
     """The book's `narrator.json`, or None when it has none."""
     try:
@@ -282,7 +325,8 @@ def view(book_dir):
         shown.append({"seed": r["seed"], "description": r["description"], "ref_text": r["ref_text"],
                       "language": r["language"], "model": r["model"], "made_at": r.get("made_at"),
                       "duration_s": round(r["samples"] / r["sample_rate"], 2), "current": is_current,
-                      "regenerate": 0 if is_current else again})
+                      "regenerate": 0 if is_current else again, "file": r.get("file"),
+                      "start_s": r.get("start_s")})
     narrator_view = None
     if current:
         narrator_view = {k: current.get(k) for k in ("description", "ref_text", "seed", "model")}

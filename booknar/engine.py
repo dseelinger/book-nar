@@ -31,7 +31,8 @@ def __getattr__(name):
 # clips: one per text, in order; together: how many texts each model call generated; frames: for each
 # clip, the limit on the codec frames of the call that made it.
 Generated = namedtuple("Generated", "clips sample_rate together frames")
-# hash: the voice's `narrator_hash`; wav: the path of its reference clip; ref_text: the words spoken in it.
+# hash: the voice's `narrator_hash`; wav: the path of its reference clip; ref_text: the words spoken in it,
+# or "" when they are not known.
 Voice = namedtuple("Voice", "hash wav ref_text")
 
 
@@ -88,12 +89,13 @@ class QwenEngine:
         return cls(model, torch, cap=(cap_mb, free, total))
 
     def prompt(self, voice):
-        """The voice-clone prompt item for `voice`, built from its clip on first use and kept."""
+        """The voice-clone prompt item for `voice`, built from its clip on first use and kept. A voice
+        with no words is cloned from its speaker embedding alone (`x_vector_only_mode`)."""
         if voice.hash not in self._prompts:
             import soundfile as sf
             audio, sr = sf.read(voice.wav, dtype="float32")
             (self._prompts[voice.hash],) = self._model.create_voice_clone_prompt(
-                ref_audio=(audio, sr), ref_text=voice.ref_text, x_vector_only_mode=False)
+                ref_audio=(audio, sr), ref_text=voice.ref_text or None, x_vector_only_mode=not voice.ref_text)
         return self._prompts[voice.hash]
 
     def generate(self, texts, seed, voices):

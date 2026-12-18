@@ -55,7 +55,8 @@ Shortened: one chapter, with only its first paragraph shown.
       "description": "A ragged old sailor with a hoarse voice, ...",
       "reference_audio": "voices/8c1d4e7a2b9f03d6c5e8a1b4f7d0c3e6a9b2d5f8e1c4a7b0d3f6e9c2a5b8d1e4.wav",
       "reference_text": "The tide waits for no man, ...",
-      "design_model": "Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+      "design_model": "Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+      "mode": "icl"
     }
   ],
   "audio": {"codec": "opus", "container": "ogg", "bitrate_kbps": 32, "channels": 1},
@@ -131,12 +132,12 @@ and every line whose speaker has no voice.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `description` | string | The description the voice was designed from. |
+| `description` | string | The description the voice was designed from. For a voice taken from a sound file, the file's name and the time the clip was taken from, such as `"reader.mp3 at 1:23"`. |
 | `reference_audio` | string | The reference clip the voice is copied from, as a path relative to the book's folder. |
-| `reference_text` | string | The exact words spoken in the reference clip. |
-| `design_model` | string | The model that designed the voice and spoke the reference clip. |
+| `reference_text` | string | The exact words spoken in the reference clip, or `""` when they are not known, for a voice taken from a sound file. |
+| `design_model` | string | The model that designed the voice and spoke the reference clip, or `""` when no model made the clip. |
 | `model` | string | The model that speaks the sentences, in this voice and in every voice of `voices`. |
-| `mode` | string | How `model` copies a voice: `"icl"` uses the reference clip and its text. |
+| `mode` | string | How `model` copies the voice: `"icl"` uses the reference clip and its text; `"x_vector"`, when `reference_text` is `""`, uses only the speaker embedding of the clip. |
 
 ### A voice
 
@@ -146,8 +147,9 @@ and every line whose speaker has no voice.
 | `characters` | array of strings | The names of the characters given this voice. |
 | `description` | string | The description the voice was designed from. |
 | `reference_audio` | string | The reference clip the voice is copied from, as a path relative to the book's folder. |
-| `reference_text` | string | The exact words spoken in the reference clip. |
-| `design_model` | string | The model that designed the voice and spoke the reference clip. |
+| `reference_text` | string | The exact words spoken in the reference clip, or `""` when they are not known. |
+| `design_model` | string | The model that designed the voice and spoke the reference clip, or `""` when no model made the clip. |
+| `mode` | string, optional | How `model` copies the voice, as the narrator's `mode` says: `"icl"`, or `"x_vector"` when `reference_text` is `""`. Absent means `"icl"`. |
 
 ### `audio`
 

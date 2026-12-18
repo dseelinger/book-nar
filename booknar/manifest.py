@@ -12,7 +12,12 @@ from booknar import atomic, cast, encode, narration, narrator
 FORMAT = "book-nar/manifest"
 VERSION = 2
 FILE = "manifest.json"
-MODE = "icl"
+MODES = ("icl", "x_vector")  # a voice with words, and one without
+
+
+def mode(record):
+    """How the voice record `record` is narrated: `"x_vector"` when it has no words, else `"icl"`."""
+    return MODES[0] if record["ref_text"] else MODES[1]
 
 
 def seconds(samples, rate):
@@ -44,7 +49,7 @@ def build(book_dir, *, model):
             "reference_text": voice["ref_text"],
             "design_model": voice["model"],
             "model": model,
-            "mode": MODE,
+            "mode": mode(voice),
         },
         "voices": [_voice(record, resolver.stored) for record in used.values()],
         "audio": {"codec": encode.CODEC, "container": encode.CONTAINER, "bitrate_kbps": encode.BITRATE_KBPS,
@@ -63,6 +68,7 @@ def _voice(record, stored):
         "reference_audio": f"{cast.VOICES}/{record['wav']}",
         "reference_text": record["ref_text"],
         "design_model": record["model"],
+        "mode": mode(record),
     }
 
 

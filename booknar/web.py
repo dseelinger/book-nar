@@ -8,6 +8,11 @@ name, which blocks DNS rebinding.
 `POST /api/books?name=<file name>&title=&author=&source=&folder=` is the exception to the JSON rule:
 its body is a `.txt`, `.epub` or `.docx` file sent as `application/octet-stream`, of at most `upload.most_bytes`
 for its name, which `upload.add` imports into a new folder in the books folder. Only `name` is required.
+`POST /api/voice/sample?book=&name=&start=&character=` is the other: its body is a sound file of at
+most 200 MB, called `name`, with an extension of `recording.EXTENSIONS`. It is written to a staging
+folder in the books folder and removed once ffmpeg has decoded it from `start`, in seconds. The
+passage found there becomes a sample with no words (see `design.add_recording`) for the narrator, or
+for the cast ID `character`; the reply is its record.
 
 `GET /api/gutenberg?q=&language=en&sort=title|author|date` searches Project Gutenberg's catalog (see
 `gutenberg`) and answers `{"total", "books", "warning"}`. `POST /api/gutenberg/add` with `{"number": n}`
@@ -33,7 +38,8 @@ A book's voice candidates are served as WAV under `/api/voice/<book>/candidates/
 clip as `/api/voice/<book>/narrator.wav`. `/api/voice/<book>/lines` gives the sentences a sample may
 read. `POST /api/voice/choose` makes a candidate the narrator and `POST /api/voice/reuse` copies
 another book's. Either one, when it would make done sentences be generated again, needs `confirm` set
-to their number, and is refused while the book is being narrated.
+to their number, and is refused while the book is being narrated. A sample made from a sound file by
+`POST /api/voice/sample` is a candidate like the others, served and chosen the same way.
 
 `POST /api/narrate` queues a book unless a narration job for it is queued, and starts the queue.
 
@@ -83,6 +89,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import tempfile
@@ -91,13 +98,14 @@ import time
 import urllib.parse
 
 from booknar import (cast, casting, design, encode, export, grouping, gutenberg, jobs, library, listen, narration,
-                     narrator, runner, runtime, upload)
+                     narrator, recording, runner, runtime, upload)
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}
 MAX_BODY = 64 * 1024
+STREAMED = ("/api/books", "/api/voice/sample")  # requests whose body is a file, read in pieces
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
 BOOK = re.compile(r"^/api/books/([A-Za-z0-9][A-Za-z0-9._-]*)$")
@@ -196,13 +204,15 @@ class Api:
     `(status, content type, bytes, extra headers)`."""
 
     def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None,
-                 llm_setup=None, fetch=gutenberg.fetch, encoder=None):
+                 llm_setup=None, fetch=gutenberg.fetch, encoder=None, decoder=None):
         """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
         calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
         request. `llm_setup` is the `SetupJob` of `setup --llm`; without one, finding speakers never
         runs it. `fetch` is how `gutenberg` reads a URL. `encoder(source, output, tags, duration_s)` makes
-        a chapter's MP3; by default `export.encode_mp3` with the `ffmpeg` setting."""
+        a chapter's MP3; by default `export.encode_mp3` with the `ffmpeg` setting. `decoder(path,
+        start_s, name)` decodes a sound file as `recording.decode` does, with the `ffmpeg` setting."""
         self.encoder = encoder or self.encode_mp3
+        self.decoder = decoder or self.decode
         self.config = config
         self.setup = setup
         self.llm_setup = llm_setup
@@ -243,11 +253,14 @@ class Api:
                 urllib.parse.urlsplit(origin).netloc.lower() != (headers.get("Host") or "").strip().lower():
             return text(403, "cross-origin request refused")
         sent = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if method == "POST" and path == "/api/books":
+        if method == "POST" and path in STREAMED:
             # Neither accepted type can be sent cross-origin without a preflight, which gets no answer.
             if sent != "application/octet-stream":
                 return text(415, "send application/octet-stream")
-            return self.add_book(urllib.parse.parse_qs(target.partition("?")[2]), headers, body)
+            query = urllib.parse.parse_qs(target.partition("?")[2])
+            if path == "/api/books":
+                return self.add_book(query, headers, body)
+            return self.add_sample(query, headers, body)
         if sent != "application/json":
             return text(415, "send application/json")
         try:
@@ -272,10 +285,9 @@ class Api:
         """Imports the uploaded file. `body` is its bytes or a stream of them, read only after the
         `Content-Length` header is accepted."""
         length = (headers.get("Content-Length") or "").strip()
-        if not length:
-            return text(411, "send Content-Length")
-        if not (length.isascii() and length.isdigit() and len(length) < 20):
-            return text(400, "bad Content-Length")
+        refused = refuse_length(length)
+        if refused:
+            return refused
         name = query.get("name", [""])[0]
         most = upload.most_bytes(name)
         if int(length) > most:
@@ -287,6 +299,52 @@ class Api:
         except (ValueError, OSError) as e:
             return text(400, str(e))
         return js(201, added(folder, b))
+
+    def decode(self, path, start_s, name):
+        ffmpeg = self.config.ffmpeg if self.config is not None else "ffmpeg"
+        return recording.decode(path, start_s, name=name, ffmpeg=ffmpeg)
+
+    def add_sample(self, query, headers, body):
+        """Makes a sample from the uploaded sound file. `body` is its bytes or a stream of them, read
+        only after the request is accepted."""
+        length = (headers.get("Content-Length") or "").strip()
+        refused = refuse_length(length)
+        if refused:
+            return refused
+        name = upload.file_name(query.get("name", [""])[0])
+        extension = os.path.splitext(name)[1].lower()
+        if extension not in recording.EXTENSIONS:
+            return text(400, f"a sample is made from a {', '.join(recording.EXTENSIONS)} file")
+        book_name = query.get("book", [""])[0]
+        folder = self.book_folder(book_name)
+        if folder is None:
+            return text(404, f"no book {book_name}")
+        character = query.get("character", [None])[0]
+        if character is not None:
+            stored = cast.read(folder)
+            if stored is None or cast.character(stored, character) is None:
+                return text(404, f"the cast has no character {character!r}")
+        try:
+            start_s = recording.check_start(float(query.get("start", ["0"])[0]))
+        except ValueError:
+            return text(400, "the start time must be from 0:00 to 100 hours")
+        if int(length) > recording.MAX_BYTES:
+            return text(413, f"a sound file may be at most {recording.MAX_BYTES // (1024 * 1024)} MB")
+        staging = tempfile.mkdtemp(prefix=upload.STAGING, dir=self.queue.root)
+        try:
+            path = os.path.join(staging, "sound" + extension)
+            upload.receive(io.BytesIO(body) if isinstance(body, bytes) else body, int(length), path)
+            clip = recording.sample(self.decoder(path, start_s, name), start_s)
+        except (ValueError, OSError) as e:
+            return text(400, str(e))
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        try:
+            record = self.queue.add_sample(book_name, lambda seed: design.add_recording(
+                folder, seed, clip, recording.SAMPLE_RATE, file=name, start_s=start_s, character=character))
+        except (ValueError, OSError) as e:
+            return text(400, str(e))
+        return js(201, record)
 
     def find(self, query):
         """Searches the Gutenberg catalog."""
@@ -972,6 +1030,15 @@ class Api:
         return js(201 if queued else 200, {"job": job, "queued": queued})
 
 
+def refuse_length(length):
+    """The reply refusing a `Content-Length` of `length`, or None when it is a number."""
+    if not length:
+        return text(411, "send Content-Length")
+    if not (length.isascii() and length.isdigit() and len(length) < 20):
+        return text(400, "bad Content-Length")
+    return None
+
+
 def confirmed(count, confirm):
     """Refuses a change of narrator that generates `count` sentences again unless `confirm` is `count`."""
     if count and confirm != count:
@@ -1016,8 +1083,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if method == "POST" and self.path.split("?", 1)[0] == "/api/books":
-            body = self.rfile  # `Api.add_book` checks the length and reads it in pieces
+        if method == "POST" and self.path.split("?", 1)[0] in STREAMED:
+            body = self.rfile  # `Api.add_book` and `Api.add_sample` check the length and read it in pieces
         elif not 0 <= length <= MAX_BODY:
             return self.reply(*text(400 if length < 0 else 413, "bad or oversized body"))
         else:

@@ -387,6 +387,8 @@ textarea {
 .view#voice { max-width: 72rem; }
 #voice h2 { overflow-wrap: anywhere; }
 .voice-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.75rem; }
+.voice-forms { flex: 999 1 30rem; min-width: 0; }
+#recording-start { display: inline-block; width: 7rem; }
 .voice-design { flex: 999 1 30rem; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 1.5rem; min-width: 0; }
 .voice-design textarea, .voice-design input { display: block; width: 100%; }
 .voice-design p { margin: 0.3rem 0 0; }
