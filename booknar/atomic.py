@@ -4,13 +4,37 @@ import hashlib
 import json
 import os
 import tempfile
+import time
+
+RETRY_S = 5.0
+RETRY_WAIT_S = 0.05
+
+_monotonic = time.monotonic
+_sleep = time.sleep
+
+
+def _rename(temp, path):
+    """Renames `temp` to `path`. Windows refuses with PermissionError while a program has `path`
+    open, so that error is raised only once the rename has been refused for `RETRY_S`."""
+    deadline = None
+    while True:
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            now = _monotonic()
+            if deadline is None:
+                deadline = now + RETRY_S
+            if now >= deadline:
+                raise
+        _sleep(RETRY_WAIT_S)
 
 
 def write(path, fill):
     """Writes `path` by calling `fill(f)` on a binary temporary file, then renames it into place.
 
     If `fill` or the rename raises, the temporary file is removed and any previous `path` is left
-    as it was.
+    as it was. A rename refused with PermissionError is first tried again for up to 5 seconds.
     """
     folder, name = os.path.split(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
@@ -20,7 +44,7 @@ def write(path, fill):
             fill(f)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temp, path)
+        _rename(temp, path)
     except BaseException:
         try:
             os.remove(temp)
@@ -34,7 +58,7 @@ def produce(path, make):
     then renames that file into place. For a program that writes a file by name.
 
     If `make` or the rename raises, the temporary file is removed and any previous `path` is left
-    as it was.
+    as it was. A rename refused with PermissionError is first tried again for up to 5 seconds.
     """
     folder, name = os.path.split(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
@@ -44,7 +68,7 @@ def produce(path, make):
         make(temp)
         with open(temp, "r+b") as f:
             os.fsync(f.fileno())
-        os.replace(temp, path)
+        _rename(temp, path)
     except BaseException:
         try:
             os.remove(temp)

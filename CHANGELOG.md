@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Fixed: a narration job could end as failed, after its audio was made, because a program had
+  `manifest.json` open when book-nar replaced it. When Windows refuses to replace an open file,
+  book-nar now tries again for up to 5 seconds before it reports a failure.
 - Added: an EPUB from Project Gutenberg imports without its license header and footer, and its
   title page is front matter, as with a text file.
 - Added: **Voice** records a sample from what Windows plays, for the narrator or a character, on
