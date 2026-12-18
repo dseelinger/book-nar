@@ -69,15 +69,19 @@ def _chapter_ids(b, chapters):
 
 
 class Queue:
-    """The queue held in `<root>/queue.json`. Safe to use from several threads."""
+    """The queue held in `<root>/queue.json`. Safe to use from several threads. With `stored` false
+    it starts empty, never reads or writes that file, and refuses a change that would."""
 
-    def __init__(self, root):
+    def __init__(self, root, stored=True):
         self.root = os.path.realpath(root)
         self.path = os.path.join(self.root, FILE)
+        self.stored = stored
         self._lock = threading.RLock()
         self._jobs, self._running, self._next = self._load()
 
     def _load(self):
+        if not self.stored:
+            return [], False, 1
         try:
             with open(self.path, encoding="utf-8") as f:
                 q = json.load(f)
@@ -90,6 +94,8 @@ class Queue:
         return list(q["jobs"]), bool(q["running"]), int(q["next_id"])
 
     def _save(self):
+        if not self.stored:
+            raise QueueError("this queue is not kept")
         atomic.write_json(self.path, {"format": FORMAT, "version": VERSION, "running": self._running,
                                       "next_id": self._next, "jobs": self._jobs})
 

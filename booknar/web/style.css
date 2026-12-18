@@ -471,3 +471,7 @@ select { max-width: 100%; min-width: 0; }
   .listen { grid-template-columns: minmax(0, 1fr); }
   .chapter-list { position: static; max-height: 14rem; }
 }
+
+/* What needs a card that can narrate, and what says so when there is none. */
+body.no-gpu .needs-gpu { display: none !important; }
+body:not(.no-gpu) .no-gpu-only { display: none !important; }

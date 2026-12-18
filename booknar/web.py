@@ -84,6 +84,13 @@ folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 `POST /api/quit` pauses the queue and stops the server once the running worker has exited.
 `/api/status` has `quitting` true in between.
 
+`serve` asks once, as it starts, whether the card can narrate (see `runtime.serve_refusal`), and
+`/api/status` gives the answer as `narration`: `{"able", "reason"}`. When it cannot, each request
+that queues GPU work or runs setup is 409 with the reason and changes nothing: `/api/start`,
+`/api/narrate`, `/api/queue`, `/api/flag`, `/api/voice/design`, `/api/setup`, and `find` and
+`voices` under `/api/speakers/<book>/`. `reassign` then queues nothing, and `queue.json` is neither
+read nor written.
+
 `POST /api/setup` runs `booknar setup` on the folder holding the settings file (see `runtime`), and
 `POST /api/setup/stop` kills it, or the `setup --llm` run. It is refused while the queue is started or
 a job runs, and the queue cannot be started while it runs. `setup --llm` follows the same rule only
@@ -115,6 +122,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 MAX_BODY = 64 * 1024
 STREAMED = ("/api/books", "/api/voice/sample")  # requests whose body is a file, read in pieces
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
+NEEDS_CARD = ("/api/start", "/api/narrate", "/api/queue", "/api/flag", "/api/voice/design", "/api/setup")
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
 BOOK = re.compile(r"^/api/books/([A-Za-z0-9][A-Za-z0-9._-]*)$")
 LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus)|/mp3/(\d{3,})\.mp3)?$")
@@ -212,7 +220,7 @@ class Api:
     `(status, content type, bytes, extra headers)`."""
 
     def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None,
-                 llm_setup=None, fetch=gutenberg.fetch, encoder=None, decoder=None, recorder=None):
+                 llm_setup=None, fetch=gutenberg.fetch, encoder=None, decoder=None, recorder=None, card=None):
         """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
         calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
         request. `llm_setup` is the `SetupJob` of `setup --llm`; without one, finding speakers never
@@ -220,12 +228,15 @@ class Api:
         a chapter's MP3; by default `export.encode_mp3` with the `ffmpeg` setting. `decoder(path,
         start_s, name)` decodes a sound file as `recording.decode` does, with the `ffmpeg` setting.
         `recorder` is the `record.Recorder` of `/api/record`; by default one that records the default
-        output device on Windows."""
+        output device on Windows. `card` is the `{"able", "reason"}` of the card check, which
+        `/api/status` gives as `narration`; without one the card counts as able."""
         self.encoder = encoder or self.encode_mp3
         self.decoder = decoder or self.decode
         self.recorder = recorder or record.Recorder(open_loopback, self.resample, self.make_recorded,
                                                     supported=sys.platform == "win32")
         self.config = config
+        self.card = card
+        self.refusal = card["reason"] if card else None
         self.setup = setup
         self.llm_setup = llm_setup
         self._awaiting = set()  # the books whose speakers are to be found when `llm_setup` finishes
@@ -481,6 +492,8 @@ class Api:
         """The runner's status, with the books folder in use and the one the settings file names,
         which is None when the file cannot be read."""
         status = self.runner.status()
+        if self.card is not None:
+            status = dict(status, narration=self.card)
         if self.setup is not None:
             status = dict(status, setup=self.setup.status())
         if self.config is None:
@@ -550,6 +563,11 @@ class Api:
                 self._quit.start()
         return js(202, self.status())
 
+    def refuse_without_card(self):
+        """Raises `runner.Busy` with the reason when the card cannot narrate."""
+        if self.refusal is not None:
+            raise runner.Busy(self.refusal)
+
     def refuse_during_setup(self):
         if any(s is not None and s.running and s.writes_narration for s in (self.setup, self.llm_setup)):
             raise runner.Busy("narration is being set up; wait for it to finish or stop it")
@@ -565,6 +583,8 @@ class Api:
         return js(202, self.status())
 
     def change(self, method, path, data):
+        if method == "POST" and path in NEEDS_CARD:
+            self.refuse_without_card()
         if method == "POST" and path == "/api/quit" and self.stop_server is not None:
             return self.quit()
         if method == "POST" and path == "/api/setup" and self.setup is not None:
@@ -657,12 +677,14 @@ class Api:
 
     def reassign(self, name, folder, quotation, character):
         """Assigns the quotation and queues its chapter when a sentence of it is then shown as
-        flagged, or the chapter's file or manifest entry is behind."""
+        flagged, or the chapter's file or manifest entry is behind. Without a card that can narrate
+        it queues nothing."""
         cast.assign_line(folder, quotation, character)
         chapter_id = quotation.split(".")[0]
         number = next(n for n, c in enumerate(narration.load_book(folder)["chapters"]) if c["id"] == chapter_id)
         waiting = listen.flagged(folder, chapter_id)
-        job = self.queue_chapter(name, number)[0] if waiting or listen.behind(folder, chapter_id) else None
+        wanted = self.refusal is None and (waiting or listen.behind(folder, chapter_id))
+        job = self.queue_chapter(name, number)[0] if wanted else None
         return js(200, {"flagged": waiting, "job": job})
 
     def delete_book(self, name):
@@ -713,6 +735,8 @@ class Api:
                                            for c in jobs.sampled(j) if c is not None})))
 
     def speakers_change(self, name, action, data):
+        if action in ("find", "voices"):
+            self.refuse_without_card()
         if action == "find":
             return self.find_speakers(name, data.get("confirm"))
         if action == "voices":
@@ -1205,9 +1229,11 @@ class Server(http.server.ThreadingHTTPServer):
         super().server_bind()
 
 
-def serve(host, port, *, books, config=None, model=None, server_class=Server, runner_class=runner.Runner):
+def serve(host, port, *, books, config=None, model=None, server_class=Server, runner_class=runner.Runner,
+          card_check=None):
     """Serves the books folder `books`; `config` and `model` are handed to the runner. The page
-    writes the books folder to `config`'s file, the default one when `config` is None."""
+    writes the books folder to `config`'s file, the default one when `config` is None.
+    `card_check()` gives why the card cannot narrate, or None; by default `runtime.serve_refusal`."""
     config = config or Settings()
     os.makedirs(books, exist_ok=True)
     shown = f"[{host}]" if ":" in host else host
@@ -1223,7 +1249,8 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
         except OSError as e:
             raise OSError(f"cannot listen on {shown}:{port}: {e.strerror or e}; nothing started") from None
         try:
-            run = runner_class(jobs.Queue(books), config=config, model=model)
+            refusal = (card_check or runtime.serve_refusal)()
+            run = runner_class(jobs.Queue(books, stored=refusal is None), config=config, model=model)
             loopback = is_loopback(host)
             data = os.path.dirname(config.path)
             setup = runtime.SetupJob(data, [sys.executable, "-B", "-m", "booknar", "--settings", config.path,
@@ -1233,15 +1260,20 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
                                          llm_requirements=runtime.REQUIREMENTS_LLM, on_done=config.reload,
                                          config=config)
             api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup,
-                      llm_setup=llm_setup)
+                      llm_setup=llm_setup,
+                      card={"able": refusal is None, "reason": refusal})
             recorder = api.recorder
             server.RequestHandlerClass = handler(api)
-            print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
+            if refusal is None:
+                print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
+            else:
+                print(f"serving http://{shown}:{port}/ without narration: {refusal}", flush=True)
             if not loopback:
                 print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration, "
                       f"add and delete books, change the books folder, set up narration and quit book-nar",
                       flush=True)
-            run.run()
+            if refusal is None:
+                run.run()
             try:
                 server.serve_forever()
             except KeyboardInterrupt:

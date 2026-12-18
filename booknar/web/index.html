@@ -32,7 +32,8 @@
 
 <main>
   <section id="library" class="view">
-    <section id="setup" class="card setup" aria-labelledby="setup-title" hidden>
+    <p id="card-note" class="no-gpu-only" role="status"></p>
+    <section id="setup" class="card setup needs-gpu" aria-labelledby="setup-title" hidden>
       <h3 id="setup-title">Set up narration</h3>
       <p>Narration needs PyTorch and two Qwen3-TTS models: about 11 GB to download and 15 GB of disk,
         in <code id="setup-folder"></code>. Stopping keeps every finished step and the partial downloads,
@@ -45,7 +46,7 @@
       </div>
     </section>
 
-    <section id="now" class="now" aria-labelledby="now-title" hidden>
+    <section id="now" class="now needs-gpu" aria-labelledby="now-title" hidden>
       <div id="now-cover" class="cover" aria-hidden="true"></div>
       <div class="now-text">
         <p id="now-line" class="now-line" role="status"></p>
@@ -65,7 +66,7 @@
 
     <div class="library-head">
       <h2>Your library</h2>
-      <p class="muted">Books are narrated one at a time, in this order.</p>
+      <p class="muted needs-gpu">Books are narrated one at a time, in this order.</p>
     </div>
     <div id="folder" class="folder" hidden>
       <p class="muted">Books folder: <code id="folder-path"></code>
@@ -81,7 +82,7 @@
     </div>
     <div id="books-grid" class="books"></div>
 
-    <details class="details">
+    <details class="details needs-gpu">
       <summary>Details</summary>
       <p id="state" class="state"></p>
       <h3 id="book"></h3>
@@ -152,15 +153,15 @@
       <h3 id="found-heading" tabindex="-1">What book-nar found</h3>
       <p id="found-book"></p>
       <p id="found-figures" class="muted"></p>
-      <fieldset>
+      <fieldset class="needs-gpu">
         <legend>Chapters to narrate</legend>
         <div id="found-chapters" class="found-chapters"></div>
       </fieldset>
-      <p id="found-none" class="muted" role="status" hidden>Check at least one chapter.</p>
+      <p id="found-none" class="muted needs-gpu" role="status" hidden>Check at least one chapter.</p>
       <button type="button" id="found-next" class="primary">Next: give it a voice</button>
     </section>
 
-    <details>
+    <details class="needs-gpu">
       <summary>Queue chapters of a book you have</summary>
       <form id="add">
         <label>Book folder
@@ -217,7 +218,7 @@
             </div>
             <div class="player-actions">
               <button type="button" id="speed">1× speed</button>
-              <button type="button" id="flag">
+              <button type="button" id="flag" class="needs-gpu">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>
                 <span id="flag-text">Sounds wrong?</span>
               </button>
@@ -234,7 +235,9 @@
 
   <section id="speakers" class="view" hidden>
     <h2>Speakers in <em id="speakers-title"></em></h2>
-    <p class="muted">Gemma, a language model, proposes who speaks each line, and which names mean one person. Answer
+    <p class="muted no-gpu-only">Say who speaks each line, and which names mean one person. Everyone without a voice is
+      read by the book’s narrator.</p>
+    <p class="muted needs-gpu">Gemma, a language model, proposes who speaks each line, and which names mean one person. Answer
       Yes or No to each name under Other names, then press Make voices: each name shown under Cast becomes a character,
       and Gemma describes a voice from the book for each character that has none. Everyone else is read by the book’s
       narrator.</p>
@@ -245,15 +248,15 @@
         <p id="speakers-state" class="state" role="status"></p>
         <pre id="speakers-log" class="log" hidden></pre>
         <div class="setup-actions">
-          <button type="button" id="speakers-find" class="primary">Find speakers</button>
-          <button type="button" id="speakers-stop" class="danger" hidden>Stop the download</button>
-          <button type="button" id="speakers-run" class="primary" hidden>Run the queue</button>
+          <button type="button" id="speakers-find" class="primary needs-gpu">Find speakers</button>
+          <button type="button" id="speakers-stop" class="danger needs-gpu" hidden>Stop the download</button>
+          <button type="button" id="speakers-run" class="primary needs-gpu" hidden>Run the queue</button>
           <button type="button" id="speakers-off">Turn off speakers</button>
         </div>
       </section>
       <div id="speakers-again" class="again" hidden>
         <p id="speakers-again-text" role="status"></p>
-        <button type="button" id="speakers-narrate" class="primary">Narrate</button>
+        <button type="button" id="speakers-narrate" class="primary needs-gpu">Narrate</button>
       </div>
 
       <div id="groups-box" hidden>
@@ -271,7 +274,7 @@
         <span>lines</span>
         <span id="cast-hidden" class="muted" role="status"></span>
       </p>
-      <div id="cast-voices" class="make-row" hidden>
+      <div id="cast-voices" class="make-row needs-gpu" hidden>
         <button type="button" id="cast-make" class="primary">Make voices</button>
         <span id="cast-make-note" class="muted" role="status"></span>
       </div>
@@ -288,14 +291,16 @@
 
   <section id="voice" class="view" hidden>
     <h2><span id="voice-ask"></span> <em id="voice-title"></em><span id="voice-ask-end"></span></h2>
-    <p class="muted">Describe the voice, or leave it to Gemma, then listen to three samples reading a line from the
+    <p class="muted no-gpu-only">Take a voice from a sound file, or reuse one you have. Listen to the samples and keep
+      the one you like.</p>
+    <p class="muted needs-gpu">Describe the voice, or leave it to Gemma, then listen to three samples reading a line from the
       book. Keep the one you like.</p>
     <p id="voice-message" class="muted" role="status" hidden></p>
 
     <div id="voice-body" hidden>
       <div class="voice-columns">
         <div class="voice-forms">
-          <form id="design" class="card voice-design">
+          <form id="design" class="card voice-design needs-gpu">
             <div>
               <label class="field-name" for="design-description">The voice, in your words</label>
               <textarea id="design-description" rows="4" maxlength="2000"></textarea>
@@ -372,7 +377,7 @@
           <p id="voice-making" class="making" role="status"></p>
           <p id="voice-empty" class="muted" hidden>No samples yet.</p>
           <ul id="candidates" class="candidates"></ul>
-          <p class="muted">None of them right? Change the words and make three more, or take the voice from a
+          <p class="muted needs-gpu">None of them right? Change the words and make three more, or take the voice from a
             sound file. Earlier samples stay here.</p>
           <div id="voice-reuse" class="reuse" hidden>
             <p class="field-name">Or reuse a voice you already have</p>

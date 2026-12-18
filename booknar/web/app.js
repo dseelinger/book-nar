@@ -42,6 +42,16 @@ function notice(message) {
   n.hidden = !message;
 }
 
+// Why the card cannot narrate, or null, as `/api/status` gives it. What needs the card is then hidden.
+let noCard = null;
+
+function showCard(s) {
+  noCard = (s.narration && s.narration.reason) || null;
+  document.body.classList.toggle("no-gpu", !!noCard);
+  setText($("card-note"), noCard ? `This PC can play books but not narrate them: ${noCard}.` : "");
+  $("quit").title = noCard ? "Stop book-nar" : "Pause narration and stop book-nar";
+}
+
 function number(n) {
   return n === null || n === undefined ? "–" : Number(n).toLocaleString("en-US");
 }
@@ -59,6 +69,7 @@ const STATES = {
 };
 
 function showStatus(s) {
+  showCard(s);
   let state = STATES[s.state] || s.state;
   let cls = "";
   if (s.state === "idle" && !s.running) state = "Idle: press Resume to run the queue";
@@ -290,6 +301,14 @@ function showNow(s, q, books) {
   $("start").hidden = live;
 }
 
+// A book card's status and its style class on a PC that cannot narrate, from the manifest's figures.
+function listenStatus(b) {
+  const { complete, total, duration_s } = b.chapters;
+  if (!complete) return ["Not narrated yet", ""];
+  if (complete === total) return [`Ready · ${lengthText(duration_s)}`, "good"];
+  return [`${number(complete)} of ${number(total)} ready`, ""];
+}
+
 function bookCard(b, queued, q) {
   const card = el("article", null, "book");
   const total = b.chapters.total;
@@ -305,7 +324,11 @@ function bookCard(b, queued, q) {
   let status;
   let kind = "";
   const actions = [];
-  if (b.finding) {
+  if (noCard) {
+    [status, kind] = listenStatus(b);
+    if (b.chapters.complete) actions.push(listenButton());
+    actions.push(voiceButton(b.has_narrator ? "Change voice" : "Choose a voice"));
+  } else if (b.finding) {
     status = "Finding speakers";
     kind = "warn";
     if (b.chapters.complete) actions.push(listenButton());
@@ -406,7 +429,7 @@ function forgetBook(book) {
 }
 
 function showLibrary(q, books) {
-  const key = JSON.stringify([books, q.jobs.map((j) => [j.id, j.book])]);
+  const key = JSON.stringify([books, q.jobs.map((j) => [j.id, j.book]), noCard]);
   if (key === library.books) return;
   library.books = key;
   const queued = books.filter((b) => b.queue);
@@ -622,7 +645,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupVoice();
   setupSpeakers();
   window.addEventListener("popstate", showAddress);
-  showAddress();
+  api("GET", "/api/status").then(showCard).catch(() => {}).then(showAddress);
   setInterval(refresh, POLL_MS);
 });
 
@@ -1105,7 +1128,7 @@ function sync() {
   const c = listen.chapter;
   $("download-mp3").disabled = !c || !c.complete || !!listen.downloading;
   setText($("download-mp3"), listen.downloading ? "Making the MP3…" : "Download MP3");
-  setText($("flag-note"), listen.downloading ? "Making the MP3…" : marked ? FLAG_NOTE : "");
+  setText($("flag-note"), listen.downloading ? "Making the MP3…" : marked && !noCard ? FLAG_NOTE : "");
   showLineSpeakers();
 }
 
@@ -1633,6 +1656,14 @@ function showKept() {
     item.li.classList.toggle("kept", on);
   }
   const narrator = voice.view && voice.view.narrator;
+  if (noCard && !voice.character) {
+    // Keeping is all the button does here, so the voice the book has is not offered.
+    const other = !!kept && !kept.current;
+    setText($("voice-narrate"), other ? `Keep sample ${kept.seed} as the voice`
+      : kept ? `Sample ${kept.seed} is the book’s voice` : "Keep a sample for the book");
+    $("voice-narrate").disabled = voice.busy || !other;
+    return;
+  }
   let label = kept ? `Narrate with sample ${kept.seed}`
     : narrator ? "Narrate with the current voice" : "Keep a sample to narrate";
   if (voice.character) {
@@ -1749,6 +1780,14 @@ function narrate() {
   const c = keptSample();
   if (voice.character) {
     if (c) giveVoice({ seed: c.seed }, `sample ${c.seed}’s voice`);
+    return;
+  }
+  if (noCard) {
+    if (!c || c.current) return;
+    switchVoice(c.regenerate, `sample ${c.seed}’s voice`, async (confirm) => {
+      await api("POST", "/api/voice/choose", { book, seed: c.seed, confirm });
+      notice(`Sample ${c.seed} is the book’s voice now.`);
+    });
     return;
   }
   if (!c || c.current) {
@@ -2006,7 +2045,10 @@ function showFinding(view) {
   const job = view.jobs[0];
   const left = counted(view.waiting, "chapter");
   let state = "Speakers are found for every chapter.";
-  if (downloading) {
+  if (noCard) {
+    state = !view.on ? "Speakers are off: the narrator reads every line."
+      : view.waiting ? `Speakers are not found for ${left}.` : state;
+  } else if (downloading) {
     state = view.awaiting ? "Downloading the speaker model. Speakers are found when it finishes."
       : "Setting up the speaker model.";
   } else if (failed) {
@@ -2024,9 +2066,9 @@ function showFinding(view) {
     state = "Speakers are found for every chapter. Their names are not grouped yet: press Group names.";
   }
   setText($("speakers-state"), state);
-  $("speakers-state").className = `state ${failed ? "bad" : ""}`;
+  $("speakers-state").className = `state ${failed && !noCard ? "bad" : ""}`;
   const log = $("speakers-log");
-  const lines = (downloading || failed) && setup.log ? setup.log : [];
+  const lines = !noCard && (downloading || failed) && setup.log ? setup.log : [];
   const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
   setText(log, lines.join("\n"));
   log.hidden = !lines.length;
@@ -2162,7 +2204,8 @@ function speakersPost(action, body) {
 }
 
 function showAgain(what) {
-  setText($("speakers-again-text"), `To be recorded again after that change: ${what}. The queue has to run for that.`);
+  const run = noCard ? "" : " The queue has to run for that.";
+  setText($("speakers-again-text"), `To be recorded again after that change: ${what}.${run}`);
   $("speakers-again").hidden = false;
 }
 

@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+- Changed: on a PC whose card cannot narrate, the page now says why at the top of the Library and
+  hides the actions that need the card, instead of letting a job start and fail. Books are still
+  added, played, downloaded as MP3 and deleted, and take a voice from a sound file, from Windows or
+  from another book. A book's card in
+  the Library there shows **Ready**, **3 of 10 ready** or **Not narrated yet**, and
+  the narration queue file is left as it is.
+
 - Fixed: a narration job could end as failed, after its audio was made, because a program had
   `manifest.json` open when book-nar replaced it. When Windows refuses to replace an open file,
   book-nar now tries again for up to 5 seconds before it reports a failure.

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import cli, jobs, narration, web
+from booknar import cli, jobs, narration, runtime, web
 
 
 class FakeServer:
@@ -50,6 +50,9 @@ class Serve(unittest.TestCase):
         self.books = os.path.join(tmp.name, "books")
         os.makedirs(self.books)
         FakeServer.made, FakeRunner.made = [], []
+        card = mock.patch.object(runtime, "serve_refusal", return_value=None)
+        card.start()
+        self.addCleanup(card.stop)
 
     def serve(self, port=8470, server_class=FakeServer):
         with contextlib.redirect_stdout(io.StringIO()):

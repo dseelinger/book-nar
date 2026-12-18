@@ -66,6 +66,7 @@ LLM_ENV = {"USE_HUB_KERNELS": "NO"}
 CARD_QUERY = ["nvidia-smi", "--query-gpu=name,driver_version,compute_cap,memory.total",
               "--format=csv,noheader,nounits"]
 CARD_TIMEOUT_S = 60
+SERVE_CARD_TIMEOUT_S = 10  # well under `desktop.START_S`, the time the whole server has to answer
 MIN_COMPUTE = (7, 5)  # the cu130 wheel is built for sm_75 to sm_120
 # NVIDIA's CUDA 13.0 release notes, "Minimum Required Driver Version for CUDA Minor Version
 # Compatibility": 13.x needs ">= 580". The torch wheel carries its own CUDA runtime.
@@ -194,12 +195,33 @@ def parse_card(output):
         raise ValueError(f"cannot read nvidia-smi output {lines[0]!r}") from None
 
 
+class CardUnread(Exception):
+    """`nvidia-smi` did not answer, or its output cannot be read."""
+
+
 def card_refusal(run=subprocess.run):
     """Why the first card cannot narrate, or None."""
     try:
-        r = run(CARD_QUERY, capture_output=True, text=True, timeout=CARD_TIMEOUT_S)
+        return _card_refusal(run, CARD_TIMEOUT_S)
+    except CardUnread as e:
+        return str(e)
+
+
+def serve_refusal(run=subprocess.run):
+    """Why `serve` hides what needs the card, or None. A card that cannot be read counts as one that
+    can narrate."""
+    try:
+        return _card_refusal(run, SERVE_CARD_TIMEOUT_S)
+    except CardUnread:
+        return None
+
+
+def _card_refusal(run, timeout):
+    """`card_refusal`, but raises `CardUnread` when there is no answer to judge."""
+    try:
+        r = run(CARD_QUERY, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return f"nvidia-smi did not answer in {CARD_TIMEOUT_S} s"
+        raise CardUnread(f"nvidia-smi did not answer in {timeout} s") from None
     except OSError:
         return "no NVIDIA card found: nvidia-smi is not installed. Narration needs an NVIDIA card"
     if r.returncode != 0:
@@ -207,7 +229,7 @@ def card_refusal(run=subprocess.run):
     try:
         name, driver, compute, memory = parse_card(r.stdout)
     except ValueError as e:
-        return str(e)
+        raise CardUnread(str(e)) from None
     if compute < MIN_COMPUTE:
         return (f"{name} has compute capability {'.'.join(map(str, compute))}; "
                 f"narration needs {'.'.join(map(str, MIN_COMPUTE))} or later")

@@ -19,8 +19,9 @@ folder later, use **Change** beside the list of books in the Library, or set `bo
 
 The first time the page opens, it shows **Set up narration**, which downloads PyTorch and the
 Qwen3-TTS models, about 11 GB. Narration needs an NVIDIA card with compute capability 7.5 or later, a
-driver of version 580 or later, and at least 6,500 MB of memory; setup refuses a card without them
-and says why.
+driver of version 580 or later, and at least 6,500 MB of memory. On a PC without such a card
+book-nar still installs and plays books: the page says why it cannot narrate, and hides the actions
+that need the card.
 
 Uninstalling stops a running book-nar server first, then removes the program and the shortcuts. It
 keeps the books folder and `%LOCALAPPDATA%\book-nar`, and says where they are.
@@ -224,7 +225,13 @@ installed from; run `install` again after moving either. `.\run.ps1 serve` still
 console with its log, and stops a server the shortcut started. The installer adds the same
 shortcut, running its own Python with `%LOCALAPPDATA%\book-nar\settings.json`.
 
-**Set up narration** shows at the top of the Library while narration's packages or models are
+`serve` reads the card with `nvidia-smi` once, as it starts. When the card cannot narrate, one line
+at the top of the Library says why, and the actions that need it are hidden; the requests behind them
+answer 409. Books are still added, deleted, played and downloaded as MP3. The server then neither
+reads nor writes `queue.json` and starts no job. A check that times out or cannot be read counts as a
+card that can narrate. Restart book-nar to check again.
+
+**Set up narration** is hidden on a PC that cannot narrate. Elsewhere it shows at the top of the Library while narration's packages or models are
 missing or out of date in the folder that holds the settings file `serve` was started with. It does
 not show when that file names both `base_model` and `design_model` as existing folders other than
 the ones setup installs, `models/<name>` in that folder: narration is then set up by hand. It runs
@@ -280,6 +287,11 @@ line, the actions for that status and **Speakers**:
 | Ready · 8 h 40 min | it is not queued and every chapter is narrated and encoded | **Listen** and **Change voice** |
 | 3 of 135 ready | it has a narrator, is not queued and not every chapter is ready | **Narrate the rest** queues its other chapters and starts the queue, and **Change voice** |
 
+On a PC that cannot narrate, a book's card takes its status from the book's manifest alone: **Ready · 8 h 40
+min**, **3 of 10 ready** or **Not narrated yet**. **Listen** shows whenever a chapter is ready, with
+or without a narrator or work files, and the narration card, the queue buttons and the narrate
+actions are hidden.
+
 Every card of a book with a narrator has **Change voice**, except the book being narrated. The
 existing audio of a book given a new voice can be played until the new narration encodes its first
 chapter; the other chapters then wait to be recorded.
@@ -312,7 +324,7 @@ batch in progress. After either one the job stays first in the queue, and **Resu
 where it stopped. **Resume** runs the jobs in order, each as `narrate` would, Elite guard and
 encoding included, and removes each one when it finishes.
 
-**Details**, collapsed under the library, shows the job's book and chapter, sentences done in the chapter
+**Details**, collapsed under the library and hidden on a PC that cannot narrate, shows the job's book and chapter, sentences done in the chapter
 and in the job, the speed, the finish time, the batch size the worker is using, which guarded
 programs are running and since when (such as "EliteDangerous64.exe running since 21:04"), the card's
 free memory and the last lines of the log. The figures are the worker's own, as in `narrate`'s
@@ -334,6 +346,11 @@ voice** opens **Voice** on the book. The checked chapters are what **Narrate the
 first time, in the same browser. Under **Queue chapters of a book you have**, a book is queued by its
 folder and chapters (as `--chapters` takes them). The page asks for no batch size: before each worker
 start it picks the largest batch that fits in the card's free memory.
+
+On a PC that cannot narrate, the description box and **Make three samples** on **Voice** are hidden:
+a voice comes from a sound file, from Windows or from another book, and the narrator's button keeps a
+sample without narrating. **Sounds wrong?** on **Listen**, and the chapter choices and **Queue
+chapters of a book you have** on **Add a book**, are hidden too.
 
 **Voice**, opened by **Choose a voice** on the card of a book without a narrator, by **Change
 voice** on the card of a book with one, after **Add a book**, or from the row at the top of the
@@ -407,6 +424,10 @@ you already have**, **Moby-Dick's narrator** copies that book's narrator to this
 then reads **Narrate with the current voice** unless a sample is kept. When sentences are already
 narrated with the current voice, the page says how many would be generated again and asks for
 confirmation before switching. The narrator cannot be changed while the book is being narrated.
+
+On a PC that cannot narrate, **Find speakers**, **Group names**, **Make voices** and **Run the
+queue** are hidden on **Speakers**. Speakers are still edited by hand, and assigning a line from
+**Listen** records the speaker and queues nothing.
 
 **Speakers**, opened from a book's card or from the row at the top of the book's other pages, is where
 its characters are cast. **Find speakers** turns speakers on and queues a speakers job ahead of the
