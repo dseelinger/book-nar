@@ -61,7 +61,8 @@ Import a book from a plain-text, EPUB or Word (`.docx`) file, such as one downlo
 Gutenberg. A text with no blank lines, other than at its start or end, is read one paragraph per
 line. In a Word file, paragraphs with Heading 1 or Heading 2 start chapters; with neither, the styles
 of its "Chapter 1" lines do, and failing that the lines themselves, as in a text. If chapters are not
-found, give the chapter headings Word's Heading 1 style. Tracked changes are read as if accepted.
+found, give the chapter headings Word's Heading 1 style. Tracked changes are read as if accepted. A Project Gutenberg license header and footer are dropped from a text or an EPUB, and in an EPUB
+the title page that holds the header is front matter.
 This writes `books/moby-dick/book.json` with an ID, word count and SHA-256 for every chapter, paragraph and
 sentence:
 

@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- Added: an EPUB from Project Gutenberg imports without its license header and footer, and its
+  title page is front matter, as with a text file.
 - Added: **Voice** records a sample from what Windows plays, for the narrator or a character, on
   the PC that runs book-nar. Press **Record** and play a reader in any program; book-nar records the
   default output device, waits for speech, and stops by itself at the first pause after 15 s of

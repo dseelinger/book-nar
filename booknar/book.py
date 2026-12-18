@@ -164,7 +164,7 @@ def parse(raw, path, *, title=None, author=None, source=None):
     for option, value in (("--title", title or file_title), ("--author", author or file_author)):
         if not value:
             raise BookError(f"{path}: the file names no {option[2:]}; give {option}")
-    if layout in ("text", "docx") and data["frontMatter"]:
+    if layout in ("text", "docx", "epub") and data["frontMatter"]:
         data["chapters"][0]["title"] = title or file_title
         # A file with no headings is the book itself, which narration must not skip.
         data["frontMatter"] = len(data["chapters"]) > 1

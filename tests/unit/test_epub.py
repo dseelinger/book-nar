@@ -102,6 +102,51 @@ def spine(bodies, refs=None):
                  **{f"OEBPS/{name}.xhtml": page(body) for name, body in zip(names, bodies)}})
 
 
+class Gutenberg(unittest.TestCase):
+    HEADER = "<h1>The Project Gutenberg eBook of The Night Watch</h1><p>Release date: May 1, 2001</p>"
+    START = "<p>*** START OF THE PROJECT GUTENBERG EBOOK THE NIGHT WATCH ***</p>"
+    END = "<p>*** END OF THE PROJECT GUTENBERG EBOOK THE NIGHT WATCH ***</p>"
+
+    def bodies(self):
+        return [self.HEADER + self.START + "<h2>Title Page</h2><p>By H. G. Wellstone.</p>",
+                "<h2>Chapter 1</h2><p>It was night.</p>",
+                self.END + "<p>Full license text.</p>"]
+
+    def paragraphs(self, chapters):
+        return [p[0] if isinstance(p, list) else p for c in chapters["chapters"] for p in c["paragraphs"]]
+
+    def test_the_gutenberg_header_and_license_are_dropped_from_an_epub(self):
+        _, _, chapters = epub.read(spine(self.bodies()))
+        self.assertEqual([c["title"] for c in chapters["chapters"]], ["Title Page", "Chapter 1"])
+        self.assertEqual(self.paragraphs(chapters), ["By H. G. Wellstone.", "It was night."])
+
+    def test_spine_items_after_the_gutenberg_end_line_give_no_chapter(self):
+        _, _, chapters = epub.read(spine(self.bodies() + ["<p>back</p>"]))
+        self.assertEqual(len(chapters["chapters"]), 2)
+        self.assertNotIn("back", self.paragraphs(chapters))
+
+    def test_the_rest_of_the_gutenberg_header_item_is_front_matter(self):
+        _, _, chapters = epub.read(spine(self.bodies()))
+        self.assertTrue(chapters["frontMatter"])
+        b = book.parse(spine(self.bodies()), "night-watch.epub")
+        self.assertEqual(b["chapters"][0]["title"], "The Night Watch")
+
+    def test_a_gutenberg_header_alone_in_its_item_leaves_no_front_matter(self):
+        bodies = [self.HEADER + self.START, "<h2>Chapter 1</h2><p>It was night.</p>", self.END]
+        _, _, chapters = epub.read(spine(bodies))
+        self.assertFalse(chapters["frontMatter"])
+        self.assertEqual([c["title"] for c in chapters["chapters"]], ["Chapter 1"])
+
+    def test_an_epub_without_gutenberg_markers_reads_as_before(self):
+        _, _, chapters = epub.read(spine(["<h2>One</h2><p>A.</p>", "<h2>Two</h2><p>B.</p>"]))
+        self.assertFalse(chapters["frontMatter"])
+        self.assertEqual(self.paragraphs(chapters), ["A.", "B."])
+
+    def test_a_start_line_without_an_end_line_keeps_everything_after_it(self):
+        _, _, chapters = epub.read(spine([self.HEADER + self.START + "<p>Title.</p>", "<p>Story.</p>"]))
+        self.assertEqual(self.paragraphs(chapters), ["Title.", "Story."])
+
+
 class Limits(unittest.TestCase):
     SIZE = len(page("<p>Word.</p>").encode())
 

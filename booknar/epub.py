@@ -2,7 +2,9 @@
 
 The package file named by `META-INF/container.xml` is read, then each spine item in order, its markup
 reduced to paragraphs. A spine item's leading headings are its chapter's title; an item with no
-paragraphs, such as a cover, gives no chapter.
+paragraphs, such as a cover, gives no chapter. A Project Gutenberg header and license are dropped:
+everything up to the `*** START OF` paragraph, and the `*** END OF` paragraph and all after it. What
+follows the START paragraph in its item is front matter.
 """
 
 import html
@@ -15,6 +17,7 @@ from xml.etree import ElementTree
 from xml.parsers import expat
 
 from booknar import sentences
+from booknar.textbook import END_MARKER, START_MARKER
 
 MOST_ENTRY_BYTES = 32 * 1024 * 1024
 MOST_SPINE_BYTES = 128 * 1024 * 1024
@@ -101,7 +104,8 @@ def _read(archive):
     itemrefs = _children(package, "spine", "itemref")
     if len(itemrefs) > MOST_ITEMREFS:
         raise EpubError(f"the EPUB's spine has more than {MOST_ITEMREFS} references")
-    chapters, spine_bytes, tally = [], 0, sentences.Tally()
+    chapters, spine_bytes, tally, front = [], 0, sentences.Tally(), False
+    marks = {"started": False, "ended": False}
     # A repeated reference resolves its href once. An entry smaller than its compressed size is also
     # read once, since reading it again costs time `MOST_SPINE_BYTES` does not count.
     entries, kept = {}, {}
@@ -122,20 +126,38 @@ def _read(archive):
             spine_bytes += len(data)
             if spine_bytes > MOST_SPINE_BYTES:
                 raise EpubError(f"the EPUB's spine has more than {MOST_SPINE_BYTES} bytes of markup")
-            chapter = _chapter(_decode(data), len(chapters) + 1, tally)
+            was_started = marks["started"]
+            chapter = _chapter(_decode(data), len(chapters) + 1, tally, marks)
+            if marks["started"] and not was_started:
+                chapters.clear()
+                front = bool(chapter)
             if chapter:
                 chapters.append(chapter)
                 if len(chapters) > MOST_CHAPTERS:
                     raise EpubError(f"IDs have three digits; more than {MOST_CHAPTERS} chapters is not supported")
+            if marks["ended"]:
+                break
     if not chapters:
         raise EpubError("the EPUB's spine has no text to read")
     return (_metadata(package, "title"), _metadata(package, "creator"),
-            {"frontMatter": False, "chapters": chapters})
+            {"frontMatter": front, "chapters": chapters})
 
 
-def _chapter(markup, number, tally):
+def _chapter(markup, number, tally, marks):
+    """The chapter of one item, or None. `marks` records whether a Gutenberg START or END paragraph has
+    been seen; the START paragraph and what precedes it in the item are left out, and so is the END
+    paragraph and what follows it."""
     headings, paragraphs, gathered = [], [], 0
     for heading, text in _blocks(markup):
+        if marks["ended"]:
+            break
+        if not marks["started"] and START_MARKER.match(text):
+            marks["started"] = True
+            headings, paragraphs, gathered = [], [], 0
+            continue
+        if marks["started"] and END_MARKER.match(text):
+            marks["ended"] = True
+            break
         if heading and not paragraphs:
             tally.count(text)
             # Past the title limit the book is refused if this item has a paragraph, so join no more.
