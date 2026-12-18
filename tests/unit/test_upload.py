@@ -193,7 +193,7 @@ class Dispatch(unittest.TestCase):
     def reply(self, method, path, length):
         seen = []
         api = mock.Mock()
-        api.handle.side_effect = lambda *args: seen.append(args[3]) or web.text(200, "")
+        api.handle.side_effect = lambda *args, **kwargs: seen.append(args[3]) or web.text(200, "")
         handler = web.handler(api).__new__(web.handler(api))
         handler.path, handler.headers = path, headers(Content_Length=str(length))
         handler.rfile = io.BytesIO(b"x" * 8)

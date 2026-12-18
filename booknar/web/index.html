@@ -335,6 +335,19 @@
               <button type="submit" id="recording-make">Make a sample</button>
             </div>
           </form>
+
+          <div id="capture" class="card voice-design" hidden>
+            <div>
+              <p class="field-name">Or record it from Windows</p>
+              <p class="muted">Press Record, then play a reader in any program on this PC. book-nar records what
+                Windows plays, waits for speech, and stops by itself at the first pause after 15 seconds of speech.
+                Any other sound the PC plays is recorded too. The volume setting does not matter.</p>
+              <p id="capture-status" class="muted" role="status"></p>
+            </div>
+            <div class="make-row">
+              <button type="button" id="capture-button">Record</button>
+            </div>
+          </div>
         </div>
 
         <section class="voice-samples" aria-label="Voices">

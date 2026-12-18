@@ -265,7 +265,7 @@ class Upload(unittest.TestCase):
 
     def test_the_upload_may_send_more_than_the_usual_limit(self):
         api = mock.Mock()
-        api.handle.side_effect = lambda *args: web.text(200, "")
+        api.handle.side_effect = lambda *args, **kwargs: web.text(200, "")
         handler = web.handler(api).__new__(web.handler(api))
         handler.path = "/api/voice/sample?name=a.mp3"
         handler.headers = headers(Content_Length=str(web.MAX_BODY + 1))

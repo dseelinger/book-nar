@@ -1,8 +1,11 @@
 """A voice sample cut from a sound file: ffmpeg decodes at most 120 s of the file's first audio stream
 from a start time, as 24 kHz mono 16-bit, and `passage` finds the stretch of speech to keep.
+`resample` converts a clip recorded from Windows (see `record`) the same way.
 """
 
+import array
 import subprocess
+import sys
 
 from booknar import passage
 
@@ -45,6 +48,26 @@ def decode(path, start_s, *, name, ffmpeg="ffmpeg"):
     if done.returncode:
         lines = done.stderr.decode("utf-8", "replace").replace(path, name).strip().splitlines()
         raise RecordingError(f"{name}: ffmpeg could not read the file" + (f": {lines[-1]}" if lines else ""))
+    return passage.native(done.stdout)
+
+
+def resample_args(rate):
+    return ["-f", "f32le", "-ar", str(rate), "-ac", "1", "-i", "-", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-"]
+
+
+def resample(samples, rate, *, ffmpeg="ffmpeg"):
+    """`samples`, an `array("f")` of mono samples at `rate`, as an `array("h")` at 24 kHz. Raises
+    RecordingError when ffmpeg fails."""
+    data = samples.tobytes()
+    if sys.byteorder == "big":
+        swapped = array.array("f", samples)
+        swapped.byteswap()
+        data = swapped.tobytes()
+    done = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", *resample_args(rate)],
+                          input=data, capture_output=True)
+    if done.returncode:
+        lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise RecordingError("ffmpeg could not convert the recording" + (f": {lines[-1]}" if lines else ""))
     return passage.native(done.stdout)
 
 

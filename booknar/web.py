@@ -41,6 +41,14 @@ another book's. Either one, when it would make done sentences be generated again
 to their number, and is refused while the book is being narrated. A sample made from a sound file by
 `POST /api/voice/sample` is a candidate like the others, served and chosen the same way.
 
+`POST /api/record` with `{"book", "character"}` records what Windows plays on the default output
+device until it has a sample's passage (see `record`), and makes it a sample with no words for the
+narrator or the cast ID `character`. It answers 202 at once. `GET /api/record` gives the recording's
+`state`, `device`, `speech_s`, and `message` or the new sample's `seed` once it ends, with
+`available` true; for a request from another device, or off Windows, it gives only `available`
+false. `POST /api/record/cancel` ends it with no sample. One recording runs at a time. Only a request
+from this PC, whose client address is the address it connected to, may start or cancel one.
+
 `POST /api/narrate` queues a book unless a narration job for it is queued, and starts the queue.
 
 `GET /api/speakers/<book>` is the Speakers page's data (see `casting.view`), `/review` its
@@ -98,7 +106,7 @@ import time
 import urllib.parse
 
 from booknar import (cast, casting, design, encode, export, grouping, gutenberg, jobs, library, listen, narration,
-                     narrator, recording, runner, runtime, upload)
+                     narrator, record, recording, runner, runtime, upload)
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -204,15 +212,19 @@ class Api:
     `(status, content type, bytes, extra headers)`."""
 
     def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None,
-                 llm_setup=None, fetch=gutenberg.fetch, encoder=None, decoder=None):
+                 llm_setup=None, fetch=gutenberg.fetch, encoder=None, decoder=None, recorder=None):
         """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
         calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
         request. `llm_setup` is the `SetupJob` of `setup --llm`; without one, finding speakers never
         runs it. `fetch` is how `gutenberg` reads a URL. `encoder(source, output, tags, duration_s)` makes
         a chapter's MP3; by default `export.encode_mp3` with the `ffmpeg` setting. `decoder(path,
-        start_s, name)` decodes a sound file as `recording.decode` does, with the `ffmpeg` setting."""
+        start_s, name)` decodes a sound file as `recording.decode` does, with the `ffmpeg` setting.
+        `recorder` is the `record.Recorder` of `/api/record`; by default one that records the default
+        output device on Windows."""
         self.encoder = encoder or self.encode_mp3
         self.decoder = decoder or self.decode
+        self.recorder = recorder or record.Recorder(open_loopback, self.resample, self.make_recorded,
+                                                    supported=sys.platform == "win32")
         self.config = config
         self.setup = setup
         self.llm_setup = llm_setup
@@ -227,7 +239,8 @@ class Api:
         self.files = static_files() if files is None else files
         self._narrators = threading.Lock()  # one change of a narrator or narrate request at a time
 
-    def handle(self, method, target, headers, body=b""):
+    def handle(self, method, target, headers, body=b"", local=False):
+        """`local`: the request comes from this PC (see `same_address`)."""
         if self.loopback and host_name(headers.get("Host")) not in LOOPBACK_NAMES:
             return text(403, "this server answers only to localhost and 127.0.0.1")
         path = target.split("?", 1)[0]
@@ -241,6 +254,9 @@ class Api:
                 return 200, TYPES[os.path.splitext(file)[1]], f.read(), {}
         if method == "GET" and path == "/api/gutenberg":
             return self.find(urllib.parse.parse_qs(target.partition("?")[2]))
+        if method == "GET" and path == "/api/record":
+            available = local and self.recorder.supported
+            return js(200, dict(self.recorder.status(), available=True) if available else {"available": False})
         if method == "GET":
             try:
                 return self.get(path, headers, urllib.parse.parse_qs(target.partition("?")[2]))
@@ -269,6 +285,8 @@ class Api:
             return text(400, "the body is not JSON")
         if not isinstance(data, dict):
             return text(400, "the body must be a JSON object")
+        if method == "POST" and path in ("/api/record", "/api/record/cancel"):
+            return self.record(path, data, local)
         try:
             return self.change(method, path, data)
         except (jobs.NotFound, cast.Unknown) as e:
@@ -345,6 +363,39 @@ class Api:
         except (ValueError, OSError) as e:
             return text(400, str(e))
         return js(201, record)
+
+    def resample(self, samples, rate):
+        ffmpeg = self.config.ffmpeg if self.config is not None else "ffmpeg"
+        return recording.resample(samples, rate, ffmpeg=ffmpeg)
+
+    def make_recorded(self, name, character, pcm):
+        """Makes a sample of the book `name` from a recording; returns its record."""
+        folder = self.book_folder(name)
+        if folder is None:
+            raise design.DesignError(f"no book {name}")
+        return self.queue.add_sample(name, lambda seed: design.add_recorded(
+            folder, seed, pcm, recording.SAMPLE_RATE, character=character))
+
+    def record(self, path, data, local):
+        """Starts or cancels a recording from Windows. Refused unless the request comes from this PC."""
+        if not local:
+            return text(403, "a voice can be recorded only on the PC that runs book-nar")
+        if not self.recorder.supported:
+            return text(400, "a voice can be recorded only on Windows")
+        if path == "/api/record/cancel":
+            return js(200, self.recorder.cancel())
+        name, character = data.get("book"), data.get("character")
+        folder = self.book_folder(name)
+        if folder is None:
+            return text(404, f"no book {name}")
+        if character is not None:
+            stored = cast.read(folder)
+            if stored is None or cast.character(stored, character) is None:
+                return text(404, f"the cast has no character {character!r}")
+        try:
+            return js(202, self.recorder.start(name, character))
+        except record.Busy as e:
+            return text(409, str(e))
 
     def find(self, query):
         """Searches the Gutenberg catalog."""
@@ -1030,6 +1081,23 @@ class Api:
         return js(201 if queued else 200, {"job": job, "queued": queued})
 
 
+def open_loopback():
+    from booknar import loopback  # Windows only
+    return loopback.open_default()
+
+
+def same_address(client, server):
+    """Whether the client address `client` is the address `server` it connected to, which makes the
+    request one from this PC."""
+    def plain(address):
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+        return getattr(ip, "ipv4_mapped", None) or ip
+    try:
+        return plain(client) == plain(server)
+    except ValueError:
+        return False
+
+
 def refuse_length(length):
     """The reply refusing a `Content-Length` of `length`, or None when it is a number."""
     if not length:
@@ -1090,7 +1158,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             body = self.rfile.read(length) if length else b""
         try:
-            self.reply(*self.api.handle(method, self.path, self.headers, body))
+            local = same_address(self.client_address[0], self.connection.getsockname()[0])
+        except (AttributeError, OSError, IndexError, TypeError):
+            local = False
+        try:
+            self.reply(*self.api.handle(method, self.path, self.headers, body, local=local))
         except Exception as e:
             self.log_error("%s: %s", type(e).__name__, e)
             self.reply(*text(500, "server error"))
@@ -1162,6 +1234,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
                                          config=config)
             api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup,
                       llm_setup=llm_setup)
+            recorder = api.recorder
             server.RequestHandlerClass = handler(api)
             print(f"serving http://{shown}:{port}/ with the queue in {run.queue.path}", flush=True)
             if not loopback:
@@ -1174,6 +1247,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             except KeyboardInterrupt:
                 pass
             finally:
+                recorder.stop()
                 setup.stop()
                 llm_setup.stop()
                 run.close(timeout=30)

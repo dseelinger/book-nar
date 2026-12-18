@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+- Added: **Voice** records a sample from what Windows plays, for the narrator or a character, on
+  the PC that runs book-nar. Press **Record** and play a reader in any program; book-nar records the
+  default output device, waits for speech, and stops by itself at the first pause after 15 s of
+  speech, as a sample from a sound file does. **Cancel** stops it, and after 2 minutes without
+  enough speech it stops and says how much it heard. Other sounds the PC plays are recorded too; the
+  volume setting does not matter.
+
 - Added: **Voice** makes a sample from a sound file, for the narrator or a character. Choose a
   `.wav`, `.mp3`, `.flac`, `.m4a`, `.ogg` or `.opus` file of up to 200 MB and a time to start at;
   about 15 s of speech from there becomes a sample with no words, which the Base model copies from

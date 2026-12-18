@@ -1374,6 +1374,7 @@ function loadVoice(book, character) {
     $("voice-after").hidden = !!character;
     $("design-line").value = "";
     $("recording").reset();
+    if (capture.state !== "recording") setText($("capture-status"), "");
     $("design-description").value = draft || "";
     $("voice-body").hidden = true;
     $("voice-confirm").hidden = true;
@@ -1381,6 +1382,7 @@ function loadVoice(book, character) {
     showDescriptionNote();
   }
   refreshVoice(true);
+  refreshCapture();
 }
 
 async function refreshVoice(force) {
@@ -1529,6 +1531,7 @@ function playButton(name, url) {
 
 function showPlayButtons() {
   for (const b of document.querySelectorAll(".sample-play")) {
+    b.disabled = capture.state === "recording";
     const playing = sample.url === b.dataset.url && !sample.player.paused;
     if (b.dataset.playing === String(playing)) continue;
     b.dataset.playing = String(playing);
@@ -1539,6 +1542,7 @@ function showPlayButtons() {
 
 // One player for every clip; it loads again after a pause only when another clip was asked for.
 function playSample(url) {
+  if (capture.state === "recording") return;
   if (sample.url === url && !sample.player.paused) {
     sample.player.pause();
     return;
@@ -1596,6 +1600,7 @@ function showSamples(view) {
     const name = el("div", null, "sample-name");
     name.append(el("strong", `Sample ${c.seed}`), el("span", clockText(c.duration_s), "muted"));
     if (c.file) name.append(el("span", `${c.file} at ${startText(c.start_s)}`, "muted"));
+    else if (!c.model) name.append(el("span", c.description, "muted"));
     const keep = el("label", null, "keep");
     const radio = el("input");
     radio.type = "radio";
@@ -1844,6 +1849,60 @@ async function makeRecordingSample() {
   await refreshVoice(true);
 }
 
+// Recording what Windows plays, offered only on the PC that runs book-nar. state: the recording's
+// state as last seen; watched: this page saw it recording, so its end is reported here.
+const CAPTURE_POLL_MS = 500;
+const capture = { state: null, watched: false, timer: null };
+
+async function refreshCapture() {
+  clearTimeout(capture.timer);
+  let s;
+  try {
+    s = await api("GET", "/api/record");
+  } catch (e) {
+    if (capture.state === "recording") capture.timer = setTimeout(refreshCapture, CAPTURE_POLL_MS);
+    return;
+  }
+  $("capture").hidden = !s.available;
+  const recording = s.available && s.state === "recording";
+  capture.state = s.available ? s.state : null;
+  setText($("capture-button"), recording ? "Cancel" : "Record");
+  if (recording) {
+    capture.watched = true;
+    const seconds = Number(s.speech_s || 0).toFixed(1);
+    setText($("capture-status"), `Recording ${s.device || "the output device"}: ${seconds} s of speech so far.`);
+    capture.timer = setTimeout(refreshCapture, CAPTURE_POLL_MS);
+  } else if (capture.watched) {
+    capture.watched = false;
+    const ended = {
+      done: `Recorded sample ${s.seed}.`,
+      cancelled: "Recording cancelled; no sample was made.",
+      failed: `The recording made no sample: ${s.message}.`,
+    };
+    setText($("capture-status"), ended[s.state] || "");
+    refreshVoice(true);
+  }
+  showPlayButtons();
+}
+
+async function pressCapture() {
+  const button = $("capture-button");
+  button.disabled = true;
+  try {
+    if (capture.state === "recording") {
+      await api("POST", "/api/record/cancel");
+    } else {
+      stopSample();
+      setText($("capture-status"), "");
+      await api("POST", "/api/record", { book: voice.book, character: voice.character });
+    }
+  } catch (e) {
+    setText($("capture-status"), e.message);
+  }
+  button.disabled = false;
+  await refreshCapture();
+}
+
 function setupVoice() {
   $("line-next").onclick = () => {
     voice.line = (voice.line + 1) % voice.lines.length;
@@ -1858,6 +1917,7 @@ function setupVoice() {
     event.preventDefault();
     makeRecordingSample();
   });
+  $("capture-button").onclick = pressCapture;
   $("voice-narrate").onclick = narrate;
   $("voice-switch").onclick = () => { if (voice.confirm) voice.confirm(); };
   $("voice-cancel").onclick = () => { voice.confirm = null; $("voice-confirm").hidden = true; };

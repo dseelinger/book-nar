@@ -8,7 +8,8 @@ seeds that do not exist. Each seed is one model call with that seed set.
 
 A candidate cut from a sound file (`add_recording`) has no words: its `ref_text`, `model` and
 `language` are "", its `description` names the file and the start time, and `file` and `start_s`
-hold them. It is narrated from its speaker embedding alone (see `engine.QwenEngine.prompt`).
+hold them. One recorded from what Windows played (`add_recorded`) is the same, with the description
+"Recorded from Windows" and the date and time, and no `file` or `start_s`. It is narrated from its speaker embedding alone (see `engine.QwenEngine.prompt`).
 """
 
 import array
@@ -211,6 +212,27 @@ def add_recording(book_dir, seed, pcm, sample_rate, *, file, start_s, character=
     """Makes candidate `seed` from `pcm`, 16-bit mono samples cut from the sound file called `file` at
     `start_s` seconds, for the cast ID `character` or the narrator; returns its record. The caller
     gives a seed that no candidate and no queued job uses."""
+    return _add_wordless(book_dir, seed, pcm, sample_rate, f"{file} at {recording.clock(start_s)}",
+                         {"file": file, "start_s": start_s}, character, wallclock)
+
+
+def recorded_description(when):
+    """"Recorded from Windows" with the local date and time of `when`, a Unix time."""
+    t = time.localtime(when)
+    hour = t.tm_hour % 12 or 12
+    return (f"Recorded from Windows, {time.strftime('%B', t)} {t.tm_mday}, {t.tm_year}, "
+            f"{hour}:{t.tm_min:02d} {'AM' if t.tm_hour < 12 else 'PM'}")
+
+
+def add_recorded(book_dir, seed, pcm, sample_rate, *, character=None, wallclock=time.time):
+    """Makes candidate `seed` from `pcm`, 16-bit mono samples recorded from what Windows played, for the
+    cast ID `character` or the narrator; returns its record. The caller gives a seed that no candidate
+    and no queued job uses."""
+    return _add_wordless(book_dir, seed, pcm, sample_rate, recorded_description(wallclock()), {}, character,
+                         wallclock)
+
+
+def _add_wordless(book_dir, seed, pcm, sample_rate, description, fields, character, wallclock):
     if not os.path.isfile(os.path.join(book_dir, book.FILE)):
         raise DesignError(f"{book_dir}: no {book.FILE}; import the book first")
     if seed in used_seeds(book_dir):
@@ -218,8 +240,7 @@ def add_recording(book_dir, seed, pcm, sample_rate, *, file, start_s, character=
     data = pcm_wav_bytes(pcm, sample_rate)
     atomic.write_bytes(wav_path(book_dir, seed), data)
     record = {"format": FORMAT, "version": VERSION, "seed": seed,
-              "description": f"{file} at {recording.clock(start_s)}", "ref_text": "", "language": "", "model": "",
-              "file": file, "start_s": start_s}
+              "description": description, "ref_text": "", "language": "", "model": "", **fields}
     if character is not None:
         record["character"] = character
     record.update({"wav": f"{seed}.wav", "wav_sha256": hashlib.sha256(data).hexdigest(), "samples": len(pcm),

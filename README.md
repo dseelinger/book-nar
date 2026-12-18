@@ -382,6 +382,22 @@ sound alone, and its row shows the file's name and the time. Its JSON, beside it
  "made_at": "2026-12-17T20:00:00Z"}
 ```
 
+On the PC that runs book-nar, under **Or record it from Windows**, a sample can be recorded from a
+reader played in any program: a browser, a media player. Press **Record**, then start the reader.
+book-nar records what Windows plays on the default output device, waits for speech, and stops by
+itself at the first pause of 0.5 s after 15 s of speech, by the same rule as a sound file: the
+sample starts where speech resumes after the first pause of 0.3 s, is never longer than 30 s, and
+silence before and between speech is not counted. While it records, the page names the output
+device, counts the seconds of speech heard so far, and **Record** becomes **Cancel**, which leaves
+no sample. Any other sound the PC plays meanwhile, such as a notification, is recorded too. The
+Windows volume setting does not change the recording's level. After 2 minutes without enough speech the recording stops,
+makes no sample and says how much speech it heard. Pressing **Record** stops the sample the page is
+playing, and no sample plays until the recording ends. One recording runs at a time; it needs no
+model and runs while a book is being narrated. The sample is described as "Recorded from Windows"
+with the date and time, and the recording is kept nowhere else. **Record** is not shown on another
+device that has the page open, and the server refuses a recording asked for from one. A device that
+gives samples other than 32-bit float, or one that goes away, ends the recording with a message.
+
 The page lists the samples made for its speaker, newest first, below the current voice when the book
 has one. Play them and check **Keep** on one. **Narrate with sample 2** makes it the book's narrator, exactly as `voice import`
 does, queues the book unless a narration job for it is already queued (the chapters checked on **Add a
