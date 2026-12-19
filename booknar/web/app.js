@@ -1002,7 +1002,7 @@ async function downloadMp3() {
     if (!r.ok) await answer(r);
     const link = el("a");
     link.href = URL.createObjectURL(await r.blob());
-    link.download = `${listen.book}-${String(chapter.number).padStart(3, "0")}.mp3`;
+    link.download = /filename="([^"]*)"/.exec(r.headers.get("Content-Disposition"))[1];
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   } catch (e) {

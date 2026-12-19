@@ -35,10 +35,17 @@ def folder_name(name):
     return bool(NAME.fullmatch(name)) and name.lower() not in DEVICES
 
 
+def plain_name(text):
+    """`text` as lowercase ASCII letters, digits and hyphens, at most `SLUG_LENGTH` characters, or
+    "" when it has no ASCII letter or digit."""
+    spaced = re.sub("[\u2013\u2014]", "-", text)
+    plain = unicodedata.normalize("NFKD", spaced).encode("ascii", "ignore").decode("ascii").lower()
+    return re.sub(r"[^a-z0-9]+", "-", plain.replace("'", "")).strip("-")[:SLUG_LENGTH].rstrip("-")
+
+
 def slug(title):
-    """A folder name for `title`: lowercase ASCII letters, digits and hyphens."""
-    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii").lower()
-    words = re.sub(r"[^a-z0-9]+", "-", plain.replace("'", "")).strip("-")[:SLUG_LENGTH].rstrip("-") or "book"
+    """A folder name for `title`: `plain_name`, never empty or a Windows device name."""
+    words = plain_name(title) or "book"
     return f"{words}-book" if words in DEVICES else words
 
 

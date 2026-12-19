@@ -326,7 +326,7 @@ class Mp3(unittest.TestCase):
     def test_a_complete_chapter_is_sent_as_a_named_mp3_attachment(self):
         status, content_type, data, extra = self.get("/api/listen/moby-dick/mp3/001.mp3")
         self.assertEqual((status, content_type, data), (200, "audio/mpeg", b"opus as mp3"))
-        self.assertEqual(extra, {"Content-Disposition": 'attachment; filename="moby-dick-001.mp3"'})
+        self.assertEqual(extra, {"Content-Disposition": 'attachment; filename="moby-dick-001-loomings.mp3"'})
         source, tags, duration = self.calls[0]
         self.assertEqual(os.path.normpath(source), os.path.join(self.folder, "audio", "001.opus"))
         self.assertEqual((tags, duration), ({"title": "Loomings", "album": "Moby-Dick", "artist": "Herman Melville",
@@ -347,6 +347,23 @@ class Mp3(unittest.TestCase):
         self.failure = "001.opus: ffmpeg exited 1 encoding: boom"
         status, _, data, _ = self.get("/api/listen/moby-dick/mp3/001.mp3")
         self.assertEqual((status, data), (500, b"001.opus: ffmpeg exited 1 encoding: boom\n"))
+
+
+class Mp3Names(unittest.TestCase):
+    def test_a_downloaded_chapter_is_named_by_book_number_and_title(self):
+        for book, number, title, name in (
+                ("nttfhg-6-15", 0, "Chapter 6. Dismantling Lives (Sarah)",
+                 "nttfhg-6-15-000-chapter-6-dismantling-lives-sarah.mp3"),
+                ("a-tale-of-two-cities", 2, "CHAPTER II.", "a-tale-of-two-cities-002-chapter-ii.mp3"),
+                ("a-tale-of-two-cities", 1, "Book the First\u2014Recalled to Life. CHAPTER I.",
+                 "a-tale-of-two-cities-001-book-the-first-recalled-to-life-chapter-i.mp3"),
+                ("moby-dick", 4, "Part One\u2013The Start", "moby-dick-004-part-one-the-start.mp3")):
+            with self.subTest(title=title):
+                self.assertEqual(web.mp3_name(book, number, title), name)
+
+    def test_a_title_with_no_ascii_letter_or_digit_adds_nothing_to_the_name(self):
+        self.assertEqual(web.mp3_name("war-and-peace", 3, "\u0413\u043b\u0430\u0432\u0430 \u2014 * * *"),
+                         "war-and-peace-003.mp3")
 
 
 class Hosts(unittest.TestCase):

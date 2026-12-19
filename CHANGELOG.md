@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Changed: a newly added book whose title has a dash between two words gets a hyphen there in its
+  folder name, such as `first-recalled` where it was `firstrecalled`.
+
 - Changed: on a card that can narrate but has less than the 12,600 MB of memory that Gemma needs,
   **Find speakers**, **Group names**, **Make voices** and samples from an empty description are
   hidden, and the page says why. `setup --llm` refuses such a card before it downloads anything.
@@ -58,7 +61,7 @@
   with 2 s of silence between chapters and a chapter marker with each chapter's title, so a player can go
   to a chapter by name. It is refused while a chapter that is not front matter is incomplete.
 - Added: **Download MP3** on the Listen page saves the open chapter as an MP3 file, such as
-  `moby-dick-019.mp3`, on the device the page is open on.
+  `moby-dick-001-loomings.mp3`, on the device the page is open on.
 - Added: `export --book <folder>` writes each complete chapter as an MP3 file, `<folder>/mp3/019.mp3`, mono at
   64 kbps with title, album, artist and track tags, for players that do not read Opus. `--chapters` picks
   chapters. ffmpeg needs libmp3lame as well as libopus.

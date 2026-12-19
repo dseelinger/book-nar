@@ -31,8 +31,8 @@ query that is not the chapter's current version is refused with 412, so a page n
 two encodings of one file.
 
 `GET /api/listen/<book>/mp3/<number>.mp3` encodes a complete chapter as MP3 (see `export.encode_mp3`) and
-answers with it as an attachment named `<book>-<number>.mp3`. A chapter that is not complete is 404; a
-failed encode is 500 with ffmpeg's message.
+answers with it as an attachment named `<book>-<number>-<title>.mp3` (see `mp3_name`). A chapter that is
+not complete is 404; a failed encode is 500 with ffmpeg's message.
 
 A book's voice candidates are served as WAV under `/api/voice/<book>/candidates/`, and its narrator
 clip as `/api/voice/<book>/narrator.wav`. `/api/voice/<book>/lines` gives the sentences a sample may
@@ -217,6 +217,12 @@ def added(folder, b):
                  "words": c["words"]} for n, c in enumerate(b["chapters"])]
     return {"book": folder, "title": b["title"], "author": b["author"],
             "words": sum(c["words"] for c in chapters), "chapters": chapters}
+
+
+def mp3_name(book, number, title):
+    """The file name of the MP3 of chapter `number`, titled `title`, in the book folder `book`."""
+    words = upload.plain_name(title)
+    return f"{book}-{number:03d}{'-' + words if words else ''}.mp3"
 
 
 class Api:
@@ -494,7 +500,8 @@ class Api:
                     data = f.read()
             except (export.ExportError, OSError) as e:
                 return text(500, str(e))
-        return 200, "audio/mpeg", data, {"Content-Disposition": f'attachment; filename="{name}-{number:03d}.mp3"'}
+        disposition = f'attachment; filename="{mp3_name(name, number, entry["title"])}"'
+        return 200, "audio/mpeg", data, {"Content-Disposition": disposition}
 
     def status(self):
         """The runner's status, with the books folder in use and the one the settings file names,
