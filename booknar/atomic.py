@@ -13,9 +13,9 @@ _monotonic = time.monotonic
 _sleep = time.sleep
 
 
-def _rename(temp, path):
-    """Renames `temp` to `path`. Windows refuses with PermissionError while a program has `path`
-    open, so that error is raised only once the rename has been refused for `RETRY_S`."""
+def rename(temp, path):
+    """Renames the file or folder `temp` to `path`. Windows refuses with PermissionError while a program
+    has `path` open, so that error is raised only once the rename has been refused for `RETRY_S`."""
     deadline = None
     while True:
         try:
@@ -44,7 +44,7 @@ def write(path, fill):
             fill(f)
             f.flush()
             os.fsync(f.fileno())
-        _rename(temp, path)
+        rename(temp, path)
     except BaseException:
         try:
             os.remove(temp)
@@ -68,7 +68,7 @@ def produce(path, make):
         make(temp)
         with open(temp, "r+b") as f:
             os.fsync(f.fileno())
-        _rename(temp, path)
+        rename(temp, path)
     except BaseException:
         try:
             os.remove(temp)
@@ -88,6 +88,28 @@ def json_bytes(obj):
 
 def write_json(path, obj):
     write_bytes(path, json_bytes(obj))
+
+
+def create_json(path, obj):
+    """Writes `path` as `write_json` does, but never over a file that exists, whoever made it: it then
+    returns False. The folder must exist."""
+    folder, name = os.path.split(os.path.abspath(path))
+    fd, temp = tempfile.mkstemp(dir=folder, prefix="." + name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(json_bytes(obj))
+            f.flush()
+            os.fsync(f.fileno())
+        # Neither call replaces a file, unlike `os.replace`. Not every Windows drive has hard links.
+        (os.rename if os.name == "nt" else os.link)(temp, path)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        try:
+            os.remove(temp)
+        except FileNotFoundError:
+            pass
 
 
 def copy(source, path):

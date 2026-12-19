@@ -13,7 +13,7 @@ import json
 import os
 import sys
 
-from booknar import narration
+from booknar import home, narration
 from booknar.guard import EliteRunning
 
 MARK = "booknar"
@@ -26,6 +26,7 @@ def parser():
     p.add_argument("--chapters")
     p.add_argument("--batch", type=int, required=True)
     p.add_argument("--model", required=True)
+    p.add_argument("--state", required=True, help="this PC's state folder")
     p.add_argument("--guarded", type=program_list,
                    help="the programs to wait out, as a JSON list (default: Elite Dangerous)")
     p.add_argument("--pause-file", help="pause before the next batch once this file exists")
@@ -59,6 +60,7 @@ def opened(loaded):
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    home.use(args.state)
     from booknar import clips, engine, guard
     pause_file = args.pause_file
     programs = list(guard.DEFAULT) if args.guarded is None else args.guarded

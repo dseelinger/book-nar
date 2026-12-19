@@ -16,6 +16,10 @@ A speakers job runs the speakers worker under the same checks, with the language
 from the data folder that holds the settings file, and is held on a stopped queue as a narration
 job is.
 
+Before the thread takes a job it moves the work files that an earlier version left in the books'
+folders (see `moving`). A book that could not be moved, or that shares its ID with another, has its
+jobs refused.
+
 A voices job runs two workers, one after the other: the speakers worker, where the language model
 describes each character's voice, then the design worker, which makes every character's samples. Each
 has its own guard and free-memory checks, and one with nothing left to make is not started. Then each
@@ -38,8 +42,8 @@ import sys
 import threading
 import time
 
-from booknar import (cast, casting, cli, describe as describing, design, gpu, guard, jobs, narration, runtime, speakers,
-                     supervisor)
+from booknar import (book, cast, casting, cli, describe as describing, design, gpu, guard, home, jobs, moving, narration,
+                     perpc, runtime, speakers, supervisor)
 from booknar.settings import Settings, SettingsError
 
 LOG = 40
@@ -132,6 +136,8 @@ class Runner:
         self._halt = None  # None, "pause", "stop", or "yield": pause narration for a design or voices job
         self._process = None
         self._job = None
+        self._moving = None  # the book whose work files are being moved
+        self._not_moved = {}  # book to the last message that its files were not moved
         self._shown = None  # the job the progress figures belong to
         self._state = "idle"
         self._voices_given = 0  # voices the running voices job gave
@@ -232,8 +238,11 @@ class Runner:
 
     def remove_book(self, book, discard):
         """Calls `discard()`, then removes the jobs of `book` from the queue, and returns what
-        `discard` returned. Refused while one of those jobs runs. No job starts in between."""
+        `discard` returned. Refused while one of those jobs runs or the book's work files are being
+        moved. No job starts in between."""
         with self._lock:
+            if self._moving == book:
+                raise Busy("the book's work files are being moved; delete it when that is done")
             if self._job is not None and self._shown["book"] == book:
                 raise Busy("a job for the book is running; pause or stop it first")
             result = discard()
@@ -256,9 +265,43 @@ class Runner:
 
     # The thread.
 
+    def _leaving(self):
+        with self._lock:
+            return self._closing or self._quitting
+
+    def _move_books(self):
+        """Moves the files of every book that still has some in its folder. A book that cannot be moved is
+        logged, once for each reason, and left."""
+        try:
+            pc = perpc.pc(home.state())
+            for name in moving.waiting(self.queue.root, [j["book"] for j in self.queue.jobs()]):
+                folder = os.path.join(self.queue.root, *name.split("/"))
+                with self._lock:
+                    if self._closing or self._quitting:
+                        return
+                    if not os.path.isfile(os.path.join(folder, book.FILE)):  # deleted meanwhile
+                        continue
+                    self._moving = name
+                try:
+                    moving.move(folder, *pc, stopped=self._leaving, say=lambda text: self.log.write(text + "\n"))
+                    self._not_moved.pop(name, None)
+                except moving.Stopped:
+                    return
+                except (narration.NarrationError, OSError) as e:
+                    if self._not_moved.get(name) != str(e):
+                        self._not_moved[name] = str(e)
+                        self.log.write(f"booknar: {name}: {e}\n")
+                finally:
+                    with self._lock:
+                        self._moving = None
+        except Exception as e:  # a failed move must not end the thread
+            self.log.write(f"booknar: {type(e).__name__}: {e}\n")
+
     def _loop(self):
+        self._move_books()
         while True:
             self._go.wait()
+            self._move_books()
             with self._lock:
                 if self._closing or self._quitting:
                     return
@@ -279,7 +322,7 @@ class Runner:
             self.log.write(describe(job) + "\n")
             try:
                 code = self._run(job)
-            except SettingsError as e:
+            except (SettingsError, narration.Refused) as e:
                 self.log.write(f"booknar: {e}\n")
                 code = 1
             except Exception as e:  # a job's failure must not end the thread
@@ -315,6 +358,7 @@ class Runner:
 
     def _run(self, job):
         folder = self.queue.folder(job)
+        narration.check(folder)
         config = self.config
         if jobs.kind(job) == jobs.DESIGN:
             return self._run_design(job, folder)
@@ -329,7 +373,7 @@ class Runner:
                                    need_for="speaker attribution", elite_running=self._check_elite,
                                    gpu_memory=self._gpu_memory, start=self._started, sleep=self._sleep,
                                    out=self.log, err=self.log, halt=self._halted, on_message=self._message,
-                                   held=lambda: speakers.holder(folder), unit="chapters", verb="attributed")
+                                   held=lambda: speakers.blocked(folder), unit="chapters", verb="attributed")
         model = self.model or config.base_model
 
         def command(batch):
@@ -343,7 +387,7 @@ class Runner:
         return self._supervise(command, batch=job["batch"], elite_running=self._check_elite,
                                gpu_memory=self._gpu_memory, start=self._started, finish=finish,
                                sleep=self._sleep, out=self.log, err=self.log, halt=self._halted,
-                               on_message=self._message, held=lambda: narration.holder(folder))
+                               on_message=self._message, held=lambda: narration.blocked(folder))
 
     def _options(self):
         """`supervise`'s options for a worker of a design or voices job."""

@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from booknar import gpu, guard, supervisor
+from booknar import gpu, guard, home, supervisor
 
 ELITE_DOWN = [("[System Process]", 8), ("python.exe", 12)]
 ELITE_UP = ELITE_DOWN + [("EliteDangerous64.exe", 61)]
@@ -373,7 +373,7 @@ class Readings(unittest.TestCase):
         command = supervisor.worker_command("books/b", batch=4, model="m", chapters="19",
                                             python=r"D:\venv\python.exe", guarded=["a.exe"])
         self.assertEqual(command[:4], [r"D:\venv\python.exe", "-B", "-m", "booknar.worker"])
-        self.assertEqual(command[-4:], ["--chapters", "19", "--guarded", '["a.exe"]'])
+        self.assertEqual(command[-6:], ["--chapters", "19", "--state", home.state(), "--guarded", '["a.exe"]'])
         env = supervisor.worker_env({"PYTHONPATH": "x"}, hf_home=r"D:\hf")
         self.assertEqual((env["PYTHONDONTWRITEBYTECODE"], env["HF_HUB_OFFLINE"], env["HF_HOME"]),
                          ("1", "1", r"D:\hf"))

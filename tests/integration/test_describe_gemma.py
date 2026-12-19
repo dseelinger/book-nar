@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 
-from booknar import atomic, book, cast, describe, design, gpu, guard, narration, runtime, settings, supervisor
+from booknar import atomic, book, cast, describe, design, gpu, guard, home, narration, runtime, settings, supervisor
 from tests.integration.test_speakers_attribute_gemma import DATA, REFERENCE, TALE
 
 
@@ -32,6 +32,7 @@ class GemmaDescribes(unittest.TestCase):
         b = narration.load_book(TALE)
         [chapter] = [c for c in b["chapters"] if c["id"] == "c004"]
         atomic.write_json(os.path.join(self.book_dir, book.FILE), dict(b, chapters=[chapter]))
+        home.ensure(self.book_dir)
         with open(REFERENCE, encoding="utf-8") as f:
             reference = json.load(f)
         self.assertEqual(chapter["sha256"], reference["chapter_sha"])
@@ -84,6 +85,7 @@ class GemmaDescribesTheNarrator(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.book_dir = os.path.join(tmp.name, "tale")
         atomic.write_json(os.path.join(self.book_dir, book.FILE), narration.load_book(TALE))
+        home.ensure(self.book_dir)
 
     def test_gemma_describes_a_narrator_for_the_whole_book_that_voice_design_accepts(self):
         config = settings.Settings(os.path.join(DATA, runtime.SETTINGS))

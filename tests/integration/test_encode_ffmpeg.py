@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from booknar import atomic, book, clips, encode, engine, export, manifest, narration, narrator
+from booknar import atomic, book, clips, encode, engine, export, home, manifest, narration, narrator
 
 RATE = 24000
 
@@ -21,6 +21,7 @@ class FfmpegEncode(unittest.TestCase):
         b = book.from_chapters_json({"frontMatter": False, "chapters": chapters}, title="T", author="A",
                                     source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(self.book_dir, book.FILE), b)
+        home.ensure(self.book_dir)
         wav = os.path.join(self.tmp.name, "n.wav")
         with open(wav, "wb") as f:
             f.write(b"RIFF\x04\x00\x00\x00WAVE")
@@ -69,6 +70,7 @@ class FfmpegWholeBook(unittest.TestCase):
             b = book.from_chapters_json({"frontMatter": False, "chapters": chapters}, title="T", author="A",
                                         source="S", source_sha256="0" * 64)
             atomic.write_json(os.path.join(book_dir, book.FILE), b)
+            home.ensure(book_dir)
             wav = os.path.join(tmp, "n.wav")
             with open(wav, "wb") as f:
                 f.write(b"RIFF\x04\x00\x00\x00WAVE")

@@ -7,7 +7,7 @@ import unittest
 import wave
 from unittest import mock
 
-from booknar import book, clips, design, design_worker, engine, guard, jobs, narration, narrator, supervisor
+from booknar import book, clips, design, design_worker, engine, guard, home, jobs, narration, narrator, supervisor
 from booknar.guard import EliteRunning
 from tests.unit.test_jobs import write_book
 
@@ -52,7 +52,7 @@ def sentences(book_dir):
 def mark_done(book_dir, sentence_id, narrator_sha, clip=True):
     """Records the sentence as made with `narrator_sha`, with its FLAC clip unless `clip` is false."""
     s = sentences(book_dir)[sentence_id]
-    folder = os.path.join(book_dir, narration.WORK, sentence_id.split(".")[0])
+    folder = os.path.join(narration.work_dir(book_dir), sentence_id.split(".")[0])
     narration.JsonLines(os.path.join(folder, narration.DONE)).append(
         {"id": sentence_id, "text_sha": s["sha256"], "narrator_sha": narrator_sha, "seed": 1234,
          "made_at": "2026-12-07T20:00:00Z"})
@@ -203,7 +203,7 @@ class Choose(unittest.TestCase):
             design.choose(self.book_dir, 2)
         self.assertEqual([type(e) for e in refused], [narration.Held])
         self.assertEqual(design.current_narrator(self.book_dir)["seed"], 2)
-        self.assertEqual(narration.read_done(os.path.join(self.book_dir, "work", "c001", "done.jsonl")), {})
+        self.assertEqual(narration.read_done(os.path.join(narration.work_dir(self.book_dir), "c001", "done.jsonl")), {})
 
     def test_a_voice_cannot_be_chosen_while_the_book_is_narrated(self):
         before = self.import_first()
@@ -291,7 +291,8 @@ class Worker(unittest.TestCase):
         with mock.patch("booknar.guard.running", lambda programs: [guard.ELITE] if next(checks) else []), \
                 mock.patch.object(engine.QwenDesigner, "load", lambda path: loaded.append(path) or fake), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = design_worker.main(["--book", self.book_dir, f"--description=-{DESCRIPTION}", "--ref-text", LINE,
+            code = design_worker.main(["--state", home.state(), "--book", self.book_dir,
+                                       f"--description=-{DESCRIPTION}", "--ref-text", LINE,
                                        "--language", "English", "--seeds", "3,4", "--model", SNAPSHOT,
                                        *extra])
         return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue(), loaded

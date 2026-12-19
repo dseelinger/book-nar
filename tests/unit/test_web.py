@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from booknar import atomic, export, jobs, runner, web
+from booknar import atomic, export, jobs, narration, runner, web
 from tests.unit.test_jobs import write_book
 
 
@@ -262,7 +262,8 @@ class Audio(unittest.TestCase):
                 self.assertEqual((status, extra["Content-Range"]), (416, "bytes */1024"))
 
     def test_a_request_for_an_earlier_encoding_of_the_file_is_refused(self):
-        atomic.write_json(os.path.join(self.root, "moby-dick", "work", "c019", "encoded.json"), {"input_sha": "new"})
+        work = narration.work_dir(os.path.join(self.root, "moby-dick"))
+        atomic.write_json(os.path.join(work, "c019", "encoded.json"), {"input_sha": "new"})
         path = "/api/listen/moby-dick/audio/019.opus"
         self.assertEqual(self.get(path + "?v=old", range_header="bytes=0-9")[0], 412)
         self.assertEqual(self.get(path + "?v=new", range_header="bytes=0-9")[0], 206)

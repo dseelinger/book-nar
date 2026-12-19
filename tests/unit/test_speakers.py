@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import atomic, cast, narration, parts, speakers
+from booknar import atomic, cast, home, narration, parts, speakers
 from booknar.guard import EliteRunning
 from tests.unit.test_cast import DONE, REAL, make_book
 
@@ -259,6 +259,7 @@ class Stage(unittest.TestCase):
         b = narration.load_book(self.book_dir)
         b["chapters"][0]["front_matter"] = True
         atomic.write_json(os.path.join(self.book_dir, "book.json"), b)
+        home.ensure(self.book_dir)
         self.run_stage(numbers=None)
         self.assertFalse(os.path.exists(cast.speakers_path(self.book_dir, "c000")))
         self.assertTrue(os.path.exists(cast.speakers_path(self.book_dir, "c001")))
@@ -285,9 +286,9 @@ class Stage(unittest.TestCase):
         self.assertFalse(os.path.exists(cast.speakers_path(self.book_dir, "c004")))
         self.assertIn("speakers are off", self.messages[0][1])
         resolved = parts.Resolver(self.book_dir, self.voice).chapter(self.chapter)
-        done = narration.read_done(os.path.join(self.book_dir, narration.WORK, "c004", narration.DONE))
+        done = narration.read_done(os.path.join(narration.work_dir(self.book_dir), "c004", narration.DONE))
         self.assertEqual(sum(all(parts.is_done(p, done.get(p.id), os.path.join(
-            self.book_dir, narration.WORK, "c004", f"{p.id}.flac")) for p in ps) for _, ps in resolved.sentences), DONE)
+            narration.work_dir(self.book_dir), "c004", f"{p.id}.flac")) for p in ps) for _, ps in resolved.sentences), DONE)
 
     # The guard, pausing and the lock
 

@@ -7,15 +7,15 @@ Download `book-nar-setup-<version>.exe` from the newest
 [release](https://github.com/dseelinger/book-nar/releases) and run it. The installer is not
 code-signed, so Windows SmartScreen warns on first run: choose **More info**, then **Run anyway**. It
 needs no administrator rights. It installs the program, with its own Python and ffmpeg, into
-`%LOCALAPPDATA%\Programs\book-nar`, keeps the settings, the narration runtime and the models in
-`%LOCALAPPDATA%\book-nar`, and adds a **book-nar** shortcut to the Start menu, and to the desktop if
-you tick it.
+`%LOCALAPPDATA%\Programs\book-nar`, keeps the settings, the narration runtime, the models and the
+books' work files in `%LOCALAPPDATA%\book-nar`, and adds a **book-nar** shortcut to the Start menu,
+and to the desktop if you tick it.
 
-The installer asks where to keep books; the default is `Documents\book-nar\books`. While it is
-narrated, a book the length of Moby-Dick takes about 2 GB of work files. If OneDrive backs up
-Documents on this PC, a folder outside Documents keeps those files from being uploaded. To change the
-folder later, use **Change** beside the list of books in the Library, or set `books` in
-`%LOCALAPPDATA%\book-nar\settings.json`.
+The installer asks where to keep books; the default is `Documents\book-nar\books`. Each book's
+folder there holds its text, its voices and its finished audio. The work files of its narration,
+about 2 GB for a book the length of Moby-Dick, are in `%LOCALAPPDATA%\book-nar\state\books`, which
+OneDrive does not back up. To change the books folder later, use **Change** beside the list of books
+in the Library, or set `books` in `%LOCALAPPDATA%\book-nar\settings.json`.
 
 The first time the page opens, it shows **Set up narration**, which downloads PyTorch and the
 Qwen3-TTS models, about 11 GB. Narration needs an NVIDIA card with compute capability 7.5 or later, a
@@ -24,7 +24,8 @@ book-nar still installs and plays books: the page says why it cannot narrate, an
 that need the card.
 
 Uninstalling stops a running book-nar server first, then removes the program and the shortcuts. It
-keeps the books folder and `%LOCALAPPDATA%\book-nar`, and says where they are.
+keeps the books folder and `%LOCALAPPDATA%\book-nar`, which holds the books' work files, and says
+where they are.
 
 `python tools/build-installer.py <version>` builds the installer into `dist/`. It downloads the
 pinned embeddable Python, pip wheel and LGPL ffmpeg build into `build/downloads/`, each checked
@@ -46,7 +47,7 @@ The machine's paths are in `settings.json` in the repository root, which git ign
 | `speakers_setup` | A folder that `setup --llm` filled, to find speakers with | none |
 | `hf_home` | `HF_HOME` for the worker | `.hf-home` |
 | `books` | The books folder `serve` uses; the page can change it | `books` |
-| `state` | This PC's folder for the queue, the server's lock and log, and the Gutenberg catalog | `state` |
+| `state` | This PC's folder for the books' work files, the queue, the server's lock and log, and the Gutenberg catalog | `state` |
 | `ffmpeg` | ffmpeg, with libopus and libmp3lame | `ffmpeg`, on PATH |
 | `guarded_programs` | Programs that must not share the GPU with Qwen | `["EliteDangerous64.exe"]` |
 | `pip_wheel` | A pip wheel, which **Set up narration** runs pip from | required to set up narration |
@@ -90,14 +91,15 @@ and every speaker without a voice. The command copies the clip to
 
 Narrate a book's pending sentences with Qwen3-TTS on the GPU, in batches of 8 (`--batch`). Without
 `--chapters`, every chapter but the front matter is narrated; `--chapters` takes numbers and ranges
-such as `19`, `19,21` or `1-5`. Each sentence becomes `books/moby-dick/work/c019/c019.p003.s001.flac`
-with a line in that chapter's `done.jsonl`. With speakers on, a sentence with speech in it can be
+such as `19`, `19,21` or `1-5`. Each sentence becomes `work/c019/c019.p003.s001.flac` in the book's
+folder of work files, `state/books/<id>`, with a line in that chapter's `done.jsonl`. `<id>` is the
+`id` in `books/moby-dick/home.json`. With speakers on, a sentence with speech in it can be
 spoken in parts, the narration in one voice and each quotation in its speaker's: `c004.p099.s001`
 becomes `c004.p099.s001.part1.flac`, `.part2.flac` and `.part3.flac`, and a batch can hold parts in
 several voices. A chapter that waits for its speakers is skipped, and the first line printed says how
 many wait. A rerun generates only the parts that are not done, or whose text or voice has changed;
 changing one character's voice generates only that character's parts again. One progress line is
-printed per batch and recorded in `books/moby-dick/runs/`, with PyTorch's peak allocated and reserved
+printed per batch and recorded in `runs/` beside `work/`, with PyTorch's peak allocated and reserved
 GPU memory for the batch and the card's memory in use. Before the model loads, the worker checks the
 clip of every voice the run will use, then caps PyTorch at the card's free memory less 1,000 MB and
 prints the cap; a batch that would need more is made again one part at a time:
@@ -231,8 +233,8 @@ shortcut, running its own Python with `%LOCALAPPDATA%\book-nar\settings.json`.
 at the top of the Library says why, and the actions that need it are hidden; the requests behind them
 answer 409. Books are still added, deleted, played and downloaded as MP3. The server then neither
 reads nor writes `queue.json` and starts no job, and leaves the files an earlier version kept in the
-books folder where they are. A check that times out or cannot be read counts as a card that can
-narrate. Restart book-nar to check again.
+books folder, and in each book's folder, where they are. A check that times out or cannot be read
+counts as a card that can narrate. Restart book-nar to check again.
 
 **Set up narration** is hidden on a PC that cannot narrate. Elsewhere it shows at the top of the Library while narration's packages or models are
 missing or out of date in the folder that holds the settings file `serve` was started with. It does
@@ -293,9 +295,9 @@ line, the actions for that status and **Speakers**:
 | 3 of 135 ready | it has a narrator, is not queued and not every chapter is ready | **Narrate the rest** queues its other chapters and starts the queue, and **Change voice** |
 
 On a PC that cannot narrate, a book's card takes its status from the book's manifest alone: **Ready · 8 h 40
-min**, **3 of 10 ready** or **Not narrated yet**. **Listen** shows whenever a chapter is ready, with
-or without a narrator or work files, and the narration card, the queue buttons and the narrate
-actions are hidden.
+min**, **3 of 10 ready** or **Not narrated yet**. **Listen** shows whenever a chapter is ready. It
+needs neither a narrator nor the work files, which are in the state folder of the PC that narrated
+the book. The narration card, the queue buttons and the narrate actions are hidden.
 
 Every card of a book with a narrator has **Change voice**, except the book being narrated. The
 existing audio of a book given a new voice can be played until the new narration encodes its first
@@ -306,8 +308,8 @@ Front matter is not counted. Books in the queue come first, in the order they ru
 `queue.json` in the state folder.
 
 Every card has **Delete**, except the book being narrated. After a confirmation it removes the
-book's folder from the books folder, with its text, its voice, its samples and every clip and
-chapter narrated so far, and takes the book out of the queue. Nothing is kept, so a book added
+book's folder from the books folder, with its text, its voice, its samples and every chapter
+narrated so far, removes the book's work files, and takes the book out of the queue. Nothing is kept, so a book added
 again is narrated from its first sentence. Delete is refused while voice samples are being made for
 the book or another process narrates it, and, on Windows, while a program has one of its files open.
 
@@ -541,11 +543,24 @@ The server listens on `127.0.0.1` and answers only requests addressed to `localh
 `--port` changes the port. The page has no login, so anyone who can reach it can add and delete
 books and control narration, and `serve` prints a warning when `--host` is not a loopback address.
 
-The queue, the server's lock and log, the Gutenberg catalog and `pc.json`, which names this PC, are
-in the state folder: `state` beside the settings file, or the folder the `state` setting names. PCs
-that share a books folder each have their own. One server at a time uses a state folder: a second
+The books' work files, the queue, the server's lock and log, the Gutenberg catalog and `pc.json`,
+which names this PC, are in the state folder: `state` beside the settings file, or the folder the
+`state` setting names. PCs that share a books folder each have their own. One server at a time uses a state folder: a second
 `serve` with it, on any port, exits with code 1 and names the process that is serving and when it
 started. The first start moves the queue and the catalog there from the books folder. `.\run.ps1 serve`
 first stops the server already using the state folder, and its worker, so that the same command
 restarts it: the batch in progress is lost, and a queue that was running carries on. `serve` on a port
 already in use also exits with code 1.
+
+A book's work files are in `books/<id>` in the state folder: `work/`, with the clips and the records
+of what is done, and `runs/`, with the logs. `home.json` in the book's folder holds that ID and the
+PC that has the work files, so the book's folder can be renamed or moved. When two books have the
+same ID, because a folder was copied, neither is narrated or changed until one of them is deleted.
+
+An earlier version kept `work/` and `runs/` in the book's folder. A server that can narrate moves
+them to the state folder after it starts and before it takes a job, for the books in the books folder
+and in the queue. Until a book's files are moved, it is played but not narrated or changed.
+
+To move to a new PC, stop book-nar, copy the state folder with the books folder, and name both in
+the new PC's settings before book-nar starts there. Without the state folder the books still play,
+but book-nar takes them as not narrated, and narrating one makes every sentence again.

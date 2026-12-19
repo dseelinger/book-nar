@@ -33,7 +33,7 @@ class RedoBook(Book):
                     if s["id"] == sid)
 
     def seeds(self, sid):
-        lines = narration.read_lines(self.path("work", sid.split(".")[0], "done.jsonl"))
+        lines = narration.read_lines(self.work(sid.split(".")[0], "done.jsonl"))
         return [r["seed"] for r in lines if r["id"] == sid]
 
     def offsets(self, m, cid):
@@ -70,7 +70,7 @@ class Redo(RedoBook):
             self.assertEqual((round(start - old_start, 3), round(end - old_end, 3)), (moved, moved))
         self.assertEqual(self.offsets(after, "c002"), self.offsets(before, "c002"))
         self.assertIn(f"{sid}.1236.flac", [os.path.basename(p) for p in self.ffmpeg.listing])
-        self.assertTrue(os.path.isfile(self.path("work", "c001", f"{sid}.flac")))
+        self.assertTrue(os.path.isfile(self.work("c001", f"{sid}.flac")))
         self.assertEqual(self.narrate(), 0)
 
     def test_a_second_flag_makes_a_seed_unlike_every_earlier_one(self):
@@ -98,14 +98,14 @@ class Redo(RedoBook):
         for sid in ("c002.p001.s001", "c001.p009.s001", "nonsense", None):
             with self.subTest(sid=sid), self.assertRaises(narration.NarrationError):
                 narration.flag(self.book_dir, sid)
-        self.assertFalse(os.path.exists(self.path("work", "c002", "redo.jsonl")))
+        self.assertFalse(os.path.exists(self.work("c002", "redo.jsonl")))
 
     def test_a_done_line_without_a_seed_cannot_be_flagged(self):
         self.narrate(numbers={1})
         sid = "c001.p001.s001"
-        done = narration.read_done(self.path("work", "c001", "done.jsonl"))[sid]
+        done = narration.read_done(self.work("c001", "done.jsonl"))[sid]
         del done["seed"]
-        narration.JsonLines(self.path("work", "c001", "done.jsonl")).append(done)
+        narration.JsonLines(self.work("c001", "done.jsonl")).append(done)
         with self.assertRaisesRegex(narration.NarrationError, "no seed"):
             narration.flag(self.book_dir, sid)
 
@@ -124,7 +124,7 @@ class Redo(RedoBook):
 
         with mock.patch.object(narration.JsonLines, "append", append), self.assertRaises(Killed):
             self.narrate()
-        self.assertTrue(os.path.isfile(self.path("work", "c001", f"{second}.1236.flac")))
+        self.assertTrue(os.path.isfile(self.work("c001", f"{second}.1236.flac")))
         self.assertEqual(self.update(), ["c001"])
         listed = [os.path.basename(p) for p in self.ffmpeg.listing if not os.path.basename(p).startswith("gap")]
         self.assertEqual(listed, [f"{first}.1236.flac", "c001.p001.s002.flac", "c001.p001.s003.flac",
@@ -192,7 +192,7 @@ class FlagApi(RedoBook):
         status, reply = self.flag({"book": "book", "sentence": "c002.p001.s002"})
         self.assertEqual(status, 201)
         self.assertEqual(json.loads(reply)["job"]["chapters"], "2")
-        self.assertEqual(list(narration.read_done(self.path("work", "c002", "redo.jsonl"))), ["c002.p001.s002"])
+        self.assertEqual(list(narration.read_done(self.work("c002", "redo.jsonl"))), ["c002.p001.s002"])
         self.assertEqual(self.flag({"book": "book", "sentence": "c002.p001.s003"})[0], 200)
         self.assertEqual([(j["book"], j["chapters"], j["batch"]) for j in self.runner.queue.jobs()],
                          [("book", "2", 1)])

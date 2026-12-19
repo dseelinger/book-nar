@@ -5,9 +5,9 @@ joined in book order: a sentence's parts with no gap, sentences of a paragraph w
 between them and paragraphs with 0.8 s, and ffmpeg encodes them as mono Opus at 32 kbps in an Ogg
 file. The file is renamed into place only when it decodes to within 0.1 s of the clips plus the gaps.
 
-After the rename, `work/<chapter id>/encoded.json` records the input hash: the SHA-256 of the
-settings and of each part's ID and done record, in order. The settings include `part_gap_s` only for
-a chapter with a sentence in more than one part. A chapter's file is current when that hash matches
+After the rename, `encoded.json` in the chapter's work folder records the input hash: the SHA-256 of
+the settings and of each part's ID and done record, in order. The settings include `part_gap_s` only
+for a chapter with a sentence in more than one part. A chapter's file is current when that hash matches
 the hash of its done records now. Imports no audio library; ffmpeg is the program the
 caller names, `ffmpeg` on PATH by default.
 """
@@ -226,8 +226,10 @@ def encode_chapter(book_dir, chapter, records, ffmpeg=None):
 
 def update(book_dir, *, ids=None, force=False, ffmpeg=None):
     """Encodes each finished chapter whose file is missing or not current, or every finished chapter
-    with `force`. `ids` limits it to those chapter IDs. Returns `(chapter, layout)` for each encoded."""
+    with `force`. `ids` limits it to those chapter IDs. Returns `(chapter, layout)` for each encoded.
+    Raises `narration.Refused` as `narration.check` does."""
     b = narration.load_book(book_dir)
+    narration.check(book_dir)
     narrator_record, _ = narration.load_narrator(book_dir)
     resolver = narration.resolver(book_dir, narrator_record)
     encoded = []

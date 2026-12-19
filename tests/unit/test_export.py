@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from booknar import cli, export
+from booknar import cli, export, narration
 
 RATE = 24000
 
@@ -135,7 +135,7 @@ class Exports(unittest.TestCase):
         self.assertEqual(len(self.ffmpeg.calls), 2 * calls)
         with open(os.path.join(self.book_dir, "manifest.json"), "rb") as f:
             self.assertEqual(f.read(), before)
-        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work")))
+        self.assertFalse(os.path.exists(narration.work_dir(self.book_dir)))
 
 
 class Command(unittest.TestCase):

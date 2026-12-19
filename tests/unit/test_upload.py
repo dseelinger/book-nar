@@ -63,7 +63,7 @@ class AddBook(unittest.TestCase):
         self.assertEqual(added["words"], 9)
         self.assertEqual(self.book("the-night-watch")["source"], "watch.txt")
         self.assertEqual(os.listdir(self.root), ["the-night-watch"])
-        self.assertEqual(os.listdir(os.path.join(self.root, "the-night-watch")), ["book.json"])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.root, "the-night-watch"))), ["book.json", "home.json"])
 
     def test_pasted_text_imports_as_the_same_file_does(self):
         self.add()

@@ -24,7 +24,8 @@ import sys
 import tempfile
 import unittest
 
-from booknar import atomic, cast, cli, grouping, guard, narration, parts, quotes, runtime, settings, speakers, supervisor
+from booknar import (atomic, cast, cli, grouping, guard, home, narration, parts, quotes, runtime, settings, speakers,
+                     supervisor)
 from tests.unit.test_cast import wav
 
 DATA = os.path.abspath(os.environ.get("BOOKNAR_DATA", settings.REPO))
@@ -132,6 +133,7 @@ class GemmaAttributes(unittest.TestCase):
         book_dir = os.path.join(tmp.name, os.path.basename(book))
         os.makedirs(book_dir)
         shutil.copy(os.path.join(book, "book.json"), book_dir)
+        home.ensure(book_dir)
         cast.set_speakers(book_dir, True)
         return book_dir
 
@@ -174,6 +176,8 @@ class GemmaAttributes(unittest.TestCase):
 
     def test_gemma_names_at_least_95_percent_of_c004s_speakers_and_a_rerun_does_not_load_it(self):
         book_dir = self.copy(TALE)
+        with home.using(settings.Settings(os.path.join(DATA, runtime.SETTINGS)).state):
+            self.addCleanup(shutil.rmtree, home.folder(book_dir), ignore_errors=True)
         argv = ["--settings", os.path.join(DATA, runtime.SETTINGS), "speakers", "--book", book_dir,
                 "--chapters", str(C004), "--on-elite", "stop"]
         out = io.StringIO()

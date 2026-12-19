@@ -31,7 +31,7 @@ class QwenNarration(unittest.TestCase):
             elite_running=guard.elite_running,
             open_engine=lambda: engine.QwenEngine.load(model_path=engine.BASE_MODEL))
         self.assertEqual(made, 3)
-        folder = os.path.join(self.book_dir, "work", "c019")
+        folder = os.path.join(narration.work_dir(self.book_dir), "c019")
         done = narration.read_done(os.path.join(folder, "done.jsonl"))
         self.assertEqual(sorted(done), ["c019.p001.s001", "c019.p002.s001", "c019.p002.s002"])
         for sid, record in done.items():

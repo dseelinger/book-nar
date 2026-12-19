@@ -4,7 +4,7 @@ import re
 import tempfile
 import unittest
 
-from booknar import atomic, book, cast, grouping, jobs, narration, parts, speakers, web
+from booknar import atomic, book, cast, grouping, home, jobs, narration, parts, speakers, web
 from booknar.guard import EliteRunning
 from tests.unit.test_speakers_api import Case
 from tests.unit.test_web import FakeRunner, headers
@@ -33,6 +33,7 @@ def make_book(root):
                                 source="S", source_sha256="0" * 64)
     book_dir = os.path.join(root, "books", "grouped")
     atomic.write_json(os.path.join(book_dir, book.FILE), b)
+    home.ensure(book_dir)
     return book_dir
 
 

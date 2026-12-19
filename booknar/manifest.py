@@ -128,7 +128,9 @@ def _sentence(s, wanted, default, offsets=None):
 
 
 def write(book_dir, *, model):
-    """Builds the manifest and writes it to `<book_dir>/manifest.json`; returns it."""
+    """Builds the manifest and writes it to `<book_dir>/manifest.json`; returns it. Raises
+    `narration.Refused`, writing nothing, as `narration.check` does."""
     m = build(book_dir, model=model)
+    narration.check(book_dir)
     atomic.write_json(os.path.join(book_dir, FILE), m)
     return m

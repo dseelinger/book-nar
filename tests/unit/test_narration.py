@@ -8,7 +8,7 @@ import unittest
 import wave
 from unittest import mock
 
-from booknar import atomic, book, clips, engine, narration, narrator
+from booknar import atomic, book, clips, engine, home, narration, narrator
 from booknar.guard import EliteRunning
 
 FRONT = {"index": 0, "title": "Front", "paragraphs": [["Title page words."]]}
@@ -61,6 +61,7 @@ class Narration(unittest.TestCase):
         b = book.from_chapters_json({"frontMatter": True, "chapters": self.chapters},
                                     title="T", author="A", source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(self.book_dir, book.FILE), b)
+        home.ensure(self.book_dir)
 
     def write_narrator(self, data, ref_text):
         with open(self.wav, "wb") as f:
@@ -85,7 +86,7 @@ class Narration(unittest.TestCase):
         return [t for texts, _ in self.engine.calls for t in texts]
 
     def done_ids(self, cid):
-        return sorted(narration.read_done(os.path.join(self.book_dir, "work", cid, "done.jsonl")))
+        return sorted(narration.read_done(os.path.join(narration.work_dir(self.book_dir), cid, "done.jsonl")))
 
     def sentence_ids(self, cid):
         n = int(cid[1:])
@@ -97,12 +98,12 @@ class Narration(unittest.TestCase):
         self.assertEqual(made, 9)
         self.assertEqual(self.done_ids("c001"), self.sentence_ids("c001"))
         self.assertEqual(self.done_ids("c002"), self.sentence_ids("c002"))
-        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work", "c000")))
-        done = narration.read_done(os.path.join(self.book_dir, "work", "c001", "done.jsonl"))
+        self.assertFalse(os.path.exists(os.path.join(narration.work_dir(self.book_dir), "c000")))
+        done = narration.read_done(os.path.join(narration.work_dir(self.book_dir), "c001", "done.jsonl"))
         record = done["c001.p001.s002"]
         self.assertEqual(set(record), {"id", "text_sha", "narrator_sha", "samples", "sample_rate", "seed",
                                        "batch", "made_at"})
-        with wave.open(os.path.join(self.book_dir, "work", "c001", "c001.p001.s002.wav")) as w:
+        with wave.open(os.path.join(narration.work_dir(self.book_dir), "c001", "c001.p001.s002.wav")) as w:
             self.assertEqual((w.getnframes(), w.getframerate(), w.getnchannels()),
                              (record["samples"], 8000, 1))
         self.assertEqual(record["samples"], round(7 * 0.01 * 8000))
@@ -164,7 +165,7 @@ class Narration(unittest.TestCase):
         with mock.patch.object(narration.JsonLines, "append", append), self.assertRaises(Killed):
             self.run_narrate(batch=2)
         ids = self.sentence_ids("c001")
-        self.assertTrue(os.path.isfile(os.path.join(self.book_dir, "work", "c001", ids[2] + ".wav")))
+        self.assertTrue(os.path.isfile(os.path.join(narration.work_dir(self.book_dir), "c001", ids[2] + ".wav")))
         self.assertEqual(self.done_ids("c001"), ids[:2])
 
         self.run_narrate(batch=2)
@@ -174,7 +175,7 @@ class Narration(unittest.TestCase):
 
     def test_a_torn_last_done_line_regenerates_only_its_sentence(self):
         self.run_narrate(numbers={1}, batch=8)
-        path = os.path.join(self.book_dir, "work", "c001", "done.jsonl")
+        path = os.path.join(narration.work_dir(self.book_dir), "c001", "done.jsonl")
         with open(path, "rb") as f:
             lines = f.read().split(b"\n")[:-1]
         torn = lines[-1][:20]
@@ -191,12 +192,12 @@ class Narration(unittest.TestCase):
 
     def test_a_whole_last_done_line_without_its_newline_stays_done(self):
         self.run_narrate(numbers={1}, batch=8)
-        path = os.path.join(self.book_dir, "work", "c001", "done.jsonl")
+        path = os.path.join(narration.work_dir(self.book_dir), "c001", "done.jsonl")
         with open(path, "rb") as f:
             data = f.read()
         with open(path, "wb") as f:
             f.write(data[:-1])
-        os.remove(os.path.join(self.book_dir, "work", "c001", "c001.p001.s001.wav"))
+        os.remove(os.path.join(narration.work_dir(self.book_dir), "c001", "c001.p001.s001.wav"))
 
         self.run_narrate(numbers={1}, batch=8)
         self.assertEqual(self.generated(), [self.chapters[1]["paragraphs"][0][0]])
@@ -217,12 +218,12 @@ class Narration(unittest.TestCase):
 
     def test_a_clip_with_no_done_line_is_pending(self):
         self.run_narrate(numbers={2}, batch=8)
-        os.remove(os.path.join(self.book_dir, "work", "c002", "done.jsonl"))
+        os.remove(os.path.join(narration.work_dir(self.book_dir), "c002", "done.jsonl"))
         self.assertEqual(self.run_narrate(numbers={2}, batch=8), 4)
 
     def test_a_done_line_with_no_clip_is_pending(self):
         self.run_narrate(numbers={2}, batch=8)
-        os.remove(os.path.join(self.book_dir, "work", "c002", "c002.p001.s004.wav"))
+        os.remove(os.path.join(narration.work_dir(self.book_dir), "c002", "c002.p001.s004.wav"))
         self.assertEqual(self.run_narrate(numbers={2}, batch=8), 1)
 
     def test_with_nothing_pending_no_engine_is_opened(self):
@@ -234,8 +235,8 @@ class Narration(unittest.TestCase):
         with self.assertRaises(EliteRunning):
             self.run_narrate(batch=8, elite_running=lambda: True)
         self.assertEqual(self.opened, 0)
-        self.assertEqual(os.listdir(os.path.join(self.book_dir, "work")), [narration.LOCK])
-        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "runs")))
+        self.assertEqual(os.listdir(home.folder(self.book_dir)), [narration.LOCK])
+        self.assertFalse(os.path.exists(narration.runs_dir(self.book_dir)))
 
     def test_a_limit_caps_the_sentences_generated(self):
         self.assertEqual(self.run_narrate(batch=2, limit=3), 3)
@@ -253,9 +254,9 @@ class Narration(unittest.TestCase):
         self.assertEqual(lines[0], "0/5 sentences done; 5 to narrate, 35 words")
         self.assertRegex(lines[1], r"^c001 One  chapter 2/5  run 2/5  [0-9.]+x real time  "
                                    r"[0-9.]+ words/s  ETA \d\d:\d\d$")
-        runs = os.listdir(os.path.join(self.book_dir, "runs"))
+        runs = os.listdir(narration.runs_dir(self.book_dir))
         self.assertEqual(runs, ["20270115T080000Z.jsonl"])
-        with open(os.path.join(self.book_dir, "runs", runs[0]), encoding="utf-8") as f:
+        with open(os.path.join(narration.runs_dir(self.book_dir), runs[0]), encoding="utf-8") as f:
             records = [json.loads(line) for line in f]
         self.assertEqual([r["run_done"] for r in records], [2, 4, 5])
         self.assertEqual(records[-1]["remaining_words"], 0)
@@ -266,7 +267,7 @@ class Narration(unittest.TestCase):
                         {"allocated_mb": 5400, "reserved_mb": 6100, "gpu_used_mb": 9010}, {}])
         with mock.patch.object(engine.FakeEngine, "memory", lambda self: next(figures)):
             self.run_narrate(numbers={1}, batch=2)
-        runs = os.path.join(self.book_dir, "runs")
+        runs = narration.runs_dir(self.book_dir)
         with open(os.path.join(runs, os.listdir(runs)[0]), encoding="utf-8") as f:
             records = [json.loads(line) for line in f]
         self.assertEqual([r.get("allocated_mb") for r in records], [5360, 5400, None])
@@ -289,7 +290,7 @@ class Narration(unittest.TestCase):
         return made, opened
 
     def done_lines(self, cid):
-        with open(os.path.join(self.book_dir, "work", cid, "done.jsonl"), encoding="utf-8") as f:
+        with open(os.path.join(narration.work_dir(self.book_dir), cid, "done.jsonl"), encoding="utf-8") as f:
             return collections.Counter(json.loads(line)["id"] for line in f if line.strip())
 
     def test_a_second_narrate_of_a_book_being_narrated_is_refused_naming_the_holder_and_opens_no_engine(self):
@@ -321,6 +322,7 @@ class Narration(unittest.TestCase):
         b = book.from_chapters_json({"frontMatter": True, "chapters": self.chapters},
                                     title="T", author="A", source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(other, book.FILE), b)
+        home.ensure(other)
         narrator.import_voice(other, self.wav, ref_text="The reference words.", description="d", seed=7, model="m")
         seen = []
         self.assertEqual(self.run_narrate(batch=2, during=lambda: seen.append(self.narrate_inside(other))), 9)
@@ -328,7 +330,7 @@ class Narration(unittest.TestCase):
 
     def test_holder_names_the_process_only_while_the_book_is_held_and_creates_nothing(self):
         self.assertIsNone(narration.holder(self.book_dir))
-        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work")))
+        self.assertFalse(os.path.exists(narration.work_dir(self.book_dir)))
         seen = []
         self.run_narrate(batch=2, during=lambda: seen.append(narration.holder(self.book_dir)))
         self.assertIn(f"by process {os.getpid()}, since ", seen[0])
@@ -342,12 +344,12 @@ class Narration(unittest.TestCase):
         self.with_chapter_one([["Before the line."], ["————————"], ["After the line.", "* * *", "Last words."]])
         self.assertEqual(self.run_narrate(batch=8), 5)
         self.assertEqual(self.engine.calls, [(["Before the line.", "After the line.", "Last words."], 1235)])
-        done = narration.read_done(os.path.join(self.book_dir, "work", "c001", "done.jsonl"))
+        done = narration.read_done(os.path.join(narration.work_dir(self.book_dir), "c001", "done.jsonl"))
         self.assertEqual(sorted(done), self.sentence_ids("c001"))
         for sid in ("c001.p002.s001", "c001.p003.s002"):
             self.assertEqual((done[sid]["silent"], done[sid]["samples"], done[sid]["sample_rate"], done[sid]["batch"]),
                              (True, round(narration.WORDLESS_S * 8000), 8000, 0))
-            with wave.open(os.path.join(self.book_dir, "work", "c001", f"{sid}.wav")) as w:
+            with wave.open(os.path.join(narration.work_dir(self.book_dir), "c001", f"{sid}.wav")) as w:
                 self.assertEqual((w.getnframes(), w.getframerate()), (round(narration.WORDLESS_S * 8000), 8000))
         self.assertNotIn("silent", done["c001.p003.s001"])
         self.assertEqual(done["c001.p003.s001"]["samples"], round(3 * 0.01 * 8000))

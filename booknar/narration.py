@@ -1,4 +1,5 @@
-"""Narrates a book's pending parts in batches into `<book>/work/<chapter id>/`.
+"""Narrates a book's pending parts in batches into `<chapter id>/` in the folder `work_dir` gives, which
+is in this PC's state folder (see `home`).
 
 A sentence is spoken as one or more parts, as `parts.Resolver` gives them; without speakers a
 sentence is one part with the sentence's ID. Each part's clip is `<part id>.<extension>`, written
@@ -25,9 +26,9 @@ which never ends a clip for it. Its clip is `WORDLESS_S` of silence at the sampl
 clips, and its done record has `silent` true. While no clip of this run or of the book gives that
 rate, a batch of only such parts stays pending.
 
-One `narrate` at a time holds a book: it takes an OS byte-range lock on `<book>/work/narrating.lock`,
-which the OS releases when the holder exits or is killed. The holder writes its PID and start time
-into the file for the refusal message.
+One `narrate` at a time holds a book: it takes an OS byte-range lock on `narrating.lock` in the
+book's state folder, which the OS releases when the holder exits or is killed. The holder writes its
+PID and start time into the file for the refusal message.
 """
 
 import array
@@ -40,7 +41,7 @@ import time
 from collections import Counter
 from typing import NamedTuple
 
-from booknar import atomic, book, cast, clips, engine, narrator, parts
+from booknar import atomic, book, cast, clips, engine, home, narrator, parts
 from booknar.guard import EliteRunning, is_running
 
 if os.name == "nt":
@@ -49,8 +50,6 @@ else:
     import fcntl
 
 SEED = 1234
-WORK = "work"
-RUNS = "runs"
 DONE = "done.jsonl"
 REDO = "redo.jsonl"
 LOCK = "narrating.lock"
@@ -66,18 +65,39 @@ class Held(NarrationError):
     pass
 
 
+class Refused(NarrationError):
+    """The book must not be narrated or changed now, as `home.refusal` says."""
+
+
 class Paused(Exception):
     pass
 
 
 def work_dir(book_dir):
-    """The folder of the book's work files."""
-    return os.path.join(book_dir, WORK)
+    """The folder of the book's work files. A caller that writes there calls `check` first."""
+    return home.place(book_dir, home.WORK)
 
 
 def runs_dir(book_dir):
     """The folder of the book's run logs."""
-    return os.path.join(book_dir, RUNS)
+    return home.place(book_dir, home.RUNS)
+
+
+def check(book_dir):
+    """Raises `Refused` when the book must not be narrated or changed now (see `home.refusal`)."""
+    why = home.refusal(book_dir)
+    if why:
+        raise Refused(why)
+
+
+def lock_path(book_dir, name):
+    """The path of the book's lock file `name`, after `check`. Creates the book's state folder, and an
+    ID for a book without one."""
+    check(book_dir)
+    home.ensure(book_dir)
+    folder = home.folder(book_dir)
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, name)
 
 
 def _try_lock(fd):
@@ -140,14 +160,24 @@ def locked(path, refusal, wallclock=time.time):
 
 
 def holding(book_dir, wallclock=time.time):
-    """Holds the book's narration lock for the `with` block. Raises `Held` while another handle holds it."""
-    os.makedirs(work_dir(book_dir), exist_ok=True)
-    return locked(os.path.join(work_dir(book_dir), LOCK), lambda who: _held_message(book_dir, who), wallclock)
+    """Holds the book's narration lock for the `with` block. Raises `Held` while another handle holds
+    it, and `Refused` as `check` does."""
+    return locked(lock_path(book_dir, LOCK), lambda who: _held_message(book_dir, who), wallclock)
 
 
 def holder(book_dir, now=time.time):
-    """The refusal message while another handle holds the book's narration lock, else None. Creates nothing."""
-    return lock_holder(os.path.join(work_dir(book_dir), LOCK), lambda who: _held_message(book_dir, who), now)
+    """The refusal message while another handle holds the book's narration lock, or the one that an
+    earlier version keeps in the book's own `work/`, else None. Creates nothing."""
+    for folder in (home.folder(book_dir), os.path.join(book_dir, home.WORK)):
+        held = folder and lock_holder(os.path.join(folder, LOCK), lambda who: _held_message(book_dir, who), now)
+        if held:
+            return held
+    return None
+
+
+def blocked(book_dir):
+    """Why a narration run would not start now, as `home.refusal` or `holder` says, or None."""
+    return home.refusal(book_dir) or holder(book_dir)
 
 
 def lock_holder(path, refusal, now=time.time):
@@ -350,8 +380,9 @@ def plan(b, chapters, book_dir, resolver, extension):
             for s in p["sentences"]:
                 index[s["id"]] = len(index)
     result = []
+    work = work_dir(book_dir)
     for c in chapters:
-        folder = os.path.join(work_dir(book_dir), c["id"])
+        folder = os.path.join(work, c["id"])
         lines = read_lines(os.path.join(folder, DONE))
         done = {r["id"]: r for r in lines}
         flags = read_done(os.path.join(folder, REDO))
@@ -411,8 +442,9 @@ def silence(sample_rate):
 def known_rate(book_dir, chapters):
     """The sample rate of the last done record in the chapters, or None."""
     rate = None
+    work = work_dir(book_dir)
     for c in chapters:
-        for record in read_lines(os.path.join(work_dir(book_dir), c["id"], DONE)):
+        for record in read_lines(os.path.join(work, c["id"], DONE)):
             if isinstance(record.get("sample_rate"), int):
                 rate = record["sample_rate"]
     return rate
@@ -468,9 +500,10 @@ def flag(book_dir, item_id, extension=clips.FlacWriter.extension, wallclock=time
     of each current part of the sentence `item_id`.
 
     Returns `(chapter number, chapter)`. Raises NarrationError when the book has no such sentence or
-    part, it is not done, or its chapter waits for its speakers.
+    part, it is not done, or its chapter waits for its speakers, and `Refused` as `check` does.
     """
     b = load_book(book_dir)
+    check(book_dir)
     voice, _ = load_narrator(book_dir)
     cid = item_id.split(".", 1)[0] if isinstance(item_id, str) else None
     for number, c in enumerate(b["chapters"]):

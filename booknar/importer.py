@@ -2,7 +2,7 @@
 
 import os
 
-from booknar import atomic, book, clips, design, narration, parts
+from booknar import atomic, book, clips, design, home, narration, parts
 
 
 def import_file(path, book_dir, *, title=None, author=None, source=None, replace=False):
@@ -10,8 +10,8 @@ def import_file(path, book_dir, *, title=None, author=None, source=None, replace
 
     Returns `(book, again)`. `again` is None when the folder had no `book.json`, else
     `(ids_gone, text_changed)`: how many done sentences will be generated again. A folder with a
-    `book.json` is refused unless `replace`, and while it is being narrated. Writes no other file
-    but the narration lock.
+    `book.json` is refused unless `replace`, and while it is being narrated. Gives a book without an
+    ID one (see `home`). Writes no other file but the narration lock.
     """
     try:
         with open(path, "rb") as f:
@@ -24,6 +24,7 @@ def import_file(path, book_dir, *, title=None, author=None, source=None, replace
     target = os.path.join(book_dir, book.FILE)
     if not os.path.exists(target):
         atomic.write_json(target, new)
+        home.ensure(book_dir)
         return new, None
     if not replace:
         raise book.BookError(f"{target} exists; give --replace to import over it")
@@ -46,8 +47,9 @@ def generated_again(book_dir, new):
     hashes = {s["id"]: s["sha256"] for c in new["chapters"] for p in c["paragraphs"] for s in p["sentences"]}
     resolver = parts.Resolver(book_dir, voice)
     gone = changed = 0
+    work = narration.work_dir(book_dir)
     for c in old["chapters"]:
-        folder = os.path.join(narration.work_dir(book_dir), c["id"])
+        folder = os.path.join(work, c["id"])
         done = narration.read_done(os.path.join(folder, narration.DONE))
         for s, wanted in resolver.chapter(c).sentences:
             if narration.done_records(folder, wanted, done, clips.FlacWriter.extension) is None:

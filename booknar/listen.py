@@ -3,9 +3,9 @@ page shows as flagged, and who speaks each quotation.
 
 A sentence is shown as flagged while its chapter's file does not hold what a narration run would
 make of it: while a redo of one of its parts is outstanding, or the chapter has a file that is not
-current and one of its parts is not done, has a clip newer than the file, or differs in text or voice
-from the sentence the manifest lists for that file. While the chapter waits for its speakers, only an
-outstanding redo and a newer clip count.
+current and one of its parts is not done, has a clip newer than the chapter's `encoded.json` (written
+just after the file), or differs in text or voice from the sentence the manifest lists for that file.
+While the chapter waits for its speakers, only an outstanding redo and a newer clip count.
 """
 
 import json
@@ -89,20 +89,21 @@ def flagged(book_dir, chapter_id, listed=None):
     c = next((c for c in b["chapters"] if c["id"] == chapter_id), None)
     if c is None:
         return []
-    encoded_ns = mtime_ns(os.path.join(book_dir, encode.AUDIO, encode.file_name(c)))
-    if encoded_ns is None and not redo:
+    has_file = os.path.isfile(os.path.join(book_dir, encode.AUDIO, encode.file_name(c)))
+    if not has_file and not redo:
         return []
     voice, _ = narration.load_narrator(book_dir)
     resolved = narration.resolve(narration.resolver(book_dir, voice), c)
     records = encode.finished_parts(book_dir, c, resolved.sentences)
-    stale = encoded_ns is not None and (records is None or not encode.is_current(book_dir, c, records))
+    stale = has_file and (records is None or not encode.is_current(book_dir, c, records))
     held = _held(book_dir, chapter_id, listed) if stale and resolved.ready else {}
     default = voice["narrator_hash"]
+    encoded_ns = mtime_ns(os.path.join(folder, encode.RECORD))
     done = narration.read_done(os.path.join(folder, narration.DONE))
 
     def newer(part):
         record = done.get(part.id)
-        if record is None:
+        if record is None or encoded_ns is None:
             return False
         clip_ns = mtime_ns(narration.clip_path(folder, part.id, record, encode.EXTENSION))
         return clip_ns is not None and clip_ns > encoded_ns

@@ -21,7 +21,7 @@ import json
 import os
 import sys
 
-from booknar import cast, describe, narration, runtime, speakers, worker
+from booknar import cast, describe, home, narration, runtime, speakers, worker
 from booknar.guard import EliteRunning
 
 
@@ -57,6 +57,7 @@ def parser():
     p.add_argument("--voice", help="describe this speaker's voice: a cast ID, or narrator")
     p.add_argument("--ref-text", help="with --voice, the line its samples read")
     p.add_argument("--seeds", type=seed_list, default=[], help="with --voice, its samples' seeds, comma-separated")
+    p.add_argument("--state", required=True, help="this PC's state folder")
     p.add_argument("--guarded", type=worker.program_list,
                    help="the programs to wait out, as a JSON list (default: Elite Dangerous)")
     p.add_argument("--pause-file", help="pause before the next chapter or character once this file exists")
@@ -70,6 +71,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.voice is not None and args.ref_text is None:
         p.error("give --ref-text with --voice")
+    home.use(args.state)
     from booknar import guard
     missing = [folder for folder in args.path if not os.path.isdir(folder)]
     if missing:
@@ -90,6 +92,7 @@ def main(argv=None):
                "pause_requested": (lambda: os.path.exists(pause_file)) if pause_file else None,
                "report": lambda kind, text, record: worker.emit(kind, text=text, record=record)}
     try:
+        narration.check(args.book)
         if args.voice is not None:
             made = describe.describe_voice(args.book, args.voice, args.ref_text, args.seeds, **options)
         elif args.describe is not None:

@@ -5,7 +5,7 @@ import unittest
 import wave
 from unittest import mock
 
-from booknar import atomic, book, clips, encode, engine, listen, manifest, narration, narrator, parts
+from booknar import atomic, book, clips, encode, engine, home, listen, manifest, narration, narrator, parts
 
 RATE = 8000
 SENTENCE_GAP = 2400  # 0.3 s at 8 kHz
@@ -77,6 +77,7 @@ class Book(unittest.TestCase):
         b = book.from_chapters_json({"frontMatter": True, "chapters": self.chapters},
                                     title="T", author="A", source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(self.book_dir, book.FILE), b)
+        home.ensure(self.book_dir)
         self.wav = os.path.join(self.tmp.name, "n.wav")
         self.write_narrator("The reference words.")
         self.ffmpeg = FakeFfmpeg()
@@ -99,6 +100,9 @@ class Book(unittest.TestCase):
     def path(self, *parts):
         return os.path.join(self.book_dir, *parts)
 
+    def work(self, *names):
+        return os.path.join(narration.work_dir(self.book_dir), *names)
+
     def chapter(self, cid):
         return narration.load_book(self.book_dir)["chapters"][int(cid[1:])]
 
@@ -109,8 +113,8 @@ class Book(unittest.TestCase):
     def redo(self, sid, made_at="2030-01-01T00:00:00Z"):
         """Appends a new done line for `sid`, as a regenerated clip would."""
         cid = sid.split(".")[0]
-        done = narration.read_done(self.path("work", cid, "done.jsonl"))
-        narration.JsonLines(self.path("work", cid, "done.jsonl")).append({**done[sid], "made_at": made_at})
+        done = narration.read_done(self.work(cid, "done.jsonl"))
+        narration.JsonLines(self.work(cid, "done.jsonl")).append({**done[sid], "made_at": made_at})
 
     def manifest(self):
         return manifest.build(self.book_dir, model="Base")
@@ -144,7 +148,7 @@ class Encode(Book):
         self.assertEqual([os.path.basename(p) for p in self.ffmpeg.listing],
                          ["c002.p001.s001.flac", "gap-2400.flac", "c002.p001.s002.flac", "gap-2400.flac",
                           "c002.p001.s003.flac", "gap-2400.flac", "c002.p001.s004.flac"])
-        with open(self.path("work", "c001", "encoded.json"), encoding="utf-8") as f:
+        with open(self.work("c001", "encoded.json"), encoding="utf-8") as f:
             record = json.load(f)
         self.assertEqual(record["file"], "audio/001.opus")
         self.assertEqual(record["input_sha"], encode.input_hash(self.chapter("c001"), self.records("c001")))
@@ -180,15 +184,15 @@ class Encode(Book):
         with self.assertRaisesRegex(encode.EncodeError, "c001: ffmpeg exited 1 encoding: Error while encoding"):
             self.update()
         self.assertEqual(os.listdir(self.path("audio")), [])
-        self.assertFalse(os.path.exists(self.path("work", "c001", "encoded.json")))
-        self.assertEqual([n for n in os.listdir(self.path("work", "c001")) if n.startswith(".")], [])
+        self.assertFalse(os.path.exists(self.work("c001", "encoded.json")))
+        self.assertEqual([n for n in os.listdir(self.work("c001")) if n.startswith(".")], [])
 
     def test_a_failed_encode_keeps_the_previous_opus_and_its_record(self):
         self.narrate(numbers={1})
         self.update()
         with open(self.path("audio", "001.opus"), "rb") as f:
             before = f.read()
-        with open(self.path("work", "c001", "encoded.json"), "rb") as f:
+        with open(self.work("c001", "encoded.json"), "rb") as f:
             record = f.read()
         self.redo("c001.p001.s001")
         self.ffmpeg.fail_encode = True
@@ -197,7 +201,7 @@ class Encode(Book):
         self.assertEqual(os.listdir(self.path("audio")), ["001.opus"])
         with open(self.path("audio", "001.opus"), "rb") as f:
             self.assertEqual(f.read(), before)
-        with open(self.path("work", "c001", "encoded.json"), "rb") as f:
+        with open(self.work("c001", "encoded.json"), "rb") as f:
             self.assertEqual(f.read(), record)
 
     def test_a_file_that_decodes_more_than_0_1_s_off_is_not_kept(self):

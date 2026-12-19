@@ -19,7 +19,10 @@ for the cast ID `character`; the reply is its record.
 adds book `n` as an upload does, unless it is still under US copyright.
 
 `DELETE /api/books/<book>` deletes the book's folder, with its text, narrator and audio, and removes
-its jobs from the queue. It is refused while one of its jobs runs or another process narrates it.
+its jobs from the queue, then the book's work files from the state folder (see `home`). It is refused
+while one of its jobs runs, another process narrates it or finds its speakers, or its work files are
+being moved. Any other request that changes a book is refused with 409 while `home.refusal` gives a
+reason.
 
 What belongs to one PC is in its state folder (see `perpc`), so several PCs can share a books
 folder. One server at a time uses a state folder: it holds the lock file `<state>/serving.lock` (see
@@ -118,8 +121,8 @@ import time
 import urllib.parse
 import uuid
 
-from booknar import (cast, casting, design, encode, export, grouping, gutenberg, jobs, library, listen, narration,
-                     narrator, perpc, record, recording, runner, runtime, upload)
+from booknar import (cast, casting, design, encode, export, grouping, gutenberg, home, jobs, library, listen, narration,
+                     narrator, perpc, record, recording, runner, runtime, speakers, upload)
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -321,7 +324,7 @@ class Api:
             return self.change(method, path, data)
         except (jobs.NotFound, cast.Unknown) as e:
             return text(404, str(e))
-        except (runner.Busy, runtime.SetupError, narration.Held) as e:
+        except (runner.Busy, runtime.SetupError, narration.Held, narration.Refused) as e:
             return text(409, str(e))
         except jobs.QueueError as e:
             return text(400, str(e))
@@ -367,6 +370,9 @@ class Api:
         folder = self.book_folder(book_name)
         if folder is None:
             return text(404, f"no book {book_name}")
+        why = home.refusal(folder)
+        if why:
+            return text(409, why)
         character = query.get("character", [None])[0]
         if character is not None:
             stored = cast.read(folder)
@@ -403,6 +409,7 @@ class Api:
         folder = self.book_folder(name)
         if folder is None:
             raise design.DesignError(f"no book {name}")
+        narration.check(folder)
         return self.queue.add_sample(name, lambda seed: design.add_recorded(
             folder, seed, pcm, recording.SAMPLE_RATE, character=character))
 
@@ -418,6 +425,9 @@ class Api:
         folder = self.book_folder(name)
         if folder is None:
             return text(404, f"no book {name}")
+        why = home.refusal(folder)
+        if why:
+            return text(409, why)
         if character is not None:
             stored = cast.read(folder)
             if stored is None or cast.character(stored, character) is None:
@@ -622,6 +632,10 @@ class Api:
                 self.llm_setup.stop()
             return js(200, self.status())
         m = SPEAKERS.match(path)
+        if method == "POST":
+            folder = self.book_folder(m.group(1) if m else data.get("book"))
+            if folder is not None:
+                narration.check(folder)
         if m and m.group(5) and method == "POST":
             return self.speakers_change(m.group(1), m.group(5), data)
         if method == "POST" and path in ("/api/start", "/api/narrate", "/api/voice/design"):
@@ -722,7 +736,7 @@ class Api:
             folder = self.book_folder(name)
             if folder is None:
                 raise jobs.NotFound(f"no book {name}")
-            held = narration.holder(folder)
+            held = narration.holder(folder) or speakers.holder(folder)
             if held:
                 raise runner.Busy(held)
             name = os.path.basename(folder)
@@ -1272,7 +1286,7 @@ def serve(host, port, *, books, state, config=None, model=None, server_class=Ser
     def refusal(who):
         return f"book-nar with the state folder {os.path.realpath(state)} is being served by {who}; nothing started"
 
-    with narration.locked(os.path.join(state, LOCK), refusal):
+    with home.using(state), narration.locked(os.path.join(state, LOCK), refusal):
         who = perpc.old_server(books, state)
         if who:
             raise narration.Held(f"{os.path.realpath(books)} is being served by {who}, an older book-nar; "

@@ -3,14 +3,15 @@
 Modules imported here load no audio or model library (torch, numpy, soundfile). Exit codes: 0 done,
 1 refused or failed, 3 a guarded program is running and `narrate --on-elite stop` was given.
 
-`--settings` names the settings file (see `settings`); a command reads only the keys it uses.
+`--settings` names the settings file (see `settings`); a command reads only the keys it uses. A command
+on a book reads `state`, whose folder holds the book's work files.
 """
 
 import argparse
 import os
 import sys
 
-from booknar import book, cast, encode, engine, export, importer, jobs, manifest, narration, narrator, settings
+from booknar import book, cast, encode, engine, export, home, importer, jobs, manifest, narration, narrator, settings
 from booknar.guard import EliteRunning
 
 
@@ -71,7 +72,7 @@ def parser():
     asn.set_defaults(run=run_speakers_assign, parser=asn)
 
     enc =commands.add_parser("encode", help="encode finished chapters to <book>/audio/ and write the manifest")
-    enc.add_argument("--book", required=True, help="the book's folder, holding book.json and work/")
+    enc.add_argument("--book", required=True, help="the book's folder, holding book.json")
     enc.add_argument("--chapters", help="chapter numbers, such as 19, 19,21 or 19-22; default: every chapter")
     enc.add_argument("--force", action="store_true", help="encode finished chapters whose file is current too")
     enc.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder, named in the manifest")
@@ -85,7 +86,7 @@ def parser():
     exp.set_defaults(run=run_export, parser=exp)
 
     man = commands.add_parser("manifest", help="write <book>/manifest.json")
-    man.add_argument("--book", required=True, help="the book's folder, holding book.json and work/")
+    man.add_argument("--book", required=True, help="the book's folder, holding book.json")
     man.add_argument("--model", default=None, help="the Qwen3-TTS Base model folder, named in the manifest")
     man.set_defaults(run=run_manifest)
 
@@ -122,7 +123,15 @@ def model_name(path, config=None):
     return os.path.basename(os.path.normpath(path)) if path else engine.BASE_MODEL_NAME
 
 
+def book_settings(args):
+    """The settings of a command on a book, after making their state folder the process's."""
+    config = settings.Settings(args.settings)
+    home.use(config.state)
+    return config
+
+
 def run_import(args):
+    book_settings(args)
     b, again = importer.import_file(args.file, args.book, title=args.title, author=args.author,
                                     source=args.source, replace=args.replace)
     chapters = b["chapters"]
@@ -139,6 +148,8 @@ def run_import(args):
 def run_voice_import(args):
     if not args.ref_text.strip():
         raise narrator.NarratorError("the reference text is empty")
+    book_settings(args)
+    narration.check(args.book)
     r = narrator.import_voice(args.book, args.wav, ref_text=args.ref_text, description=args.description,
                               seed=args.seed, model=args.model)
     print(f"wrote {os.path.join(args.book, narrator.FOLDER, narrator.FILE)}: "
@@ -150,7 +161,7 @@ def run_narrate(args):
 
     if args.chapters:
         narration.parse_chapters(args.chapters)
-    config = settings.Settings(args.settings)
+    config = book_settings(args)
     model = args.model or config.base_model
     programs = config.guarded_programs
     hf_home = config.hf_home
@@ -160,12 +171,14 @@ def run_narrate(args):
     return supervisor.supervise(command, batch=args.batch, min_free_mb=args.min_free_mb,
                                 on_elite=args.on_elite, elite_running=lambda: guard.running(programs),
                                 gpu_memory=gpu.memory, start=lambda c: supervisor.start_process(c, hf_home),
-                                finish=finish, held=lambda: narration.holder(args.book))
+                                finish=finish, held=lambda: narration.blocked(args.book))
 
 
 def run_speakers_assign(args):
     if not args.book:
         args.parser.error("the following arguments are required: --book")
+    book_settings(args)
+    narration.check(args.book)
     stored = cast.read(args.book)
     characters = stored["characters"] if stored else []
     key = cast.name_key(args.speaker)
@@ -189,7 +202,7 @@ def run_speakers(args):
         args.parser.error("the following arguments are required: --book")
     if args.chapters:
         narration.parse_chapters(args.chapters)
-    config = settings.Settings(args.settings)
+    config = book_settings(args)
     programs = config.guarded_programs
     hf_home = config.hf_home
     llm = config.for_speakers()
@@ -199,7 +212,7 @@ def run_speakers(args):
     return supervisor.supervise(command, batch=1, min_free_mb=gpu.SPEAKERS_FREE_MB, need_for="speaker attribution",
                                 on_elite=args.on_elite, elite_running=lambda: guard.running(programs),
                                 gpu_memory=gpu.memory, start=lambda c: supervisor.start_process(c, hf_home),
-                                held=lambda: speakers.holder(args.book), unit="chapters", verb="attributed")
+                                held=lambda: speakers.blocked(args.book), unit="chapters", verb="attributed")
 
 
 def finisher(book_dir, chapters, model, out=None, err=None, ffmpeg="ffmpeg"):
@@ -315,11 +328,11 @@ def run_launch(args):
 
 
 def run_encode(args):
+    config = book_settings(args)
     ids = None
     if args.chapters:
         ids = {c["id"] for c in narration.select(narration.load_book(args.book),
                                                  narration.parse_chapters(args.chapters))}
-    config = settings.Settings(args.settings)
     encode_and_write(args.book, ids=ids, force=args.force, model=model_name(args.model, config),
                      ffmpeg=config.ffmpeg)
 
@@ -328,7 +341,7 @@ def run_export(args):
     if args.whole and args.chapters:
         raise export.ExportError("--whole and --chapters cannot be used together")
     numbers = narration.parse_chapters(args.chapters) if args.chapters else None
-    config = settings.Settings(args.settings)
+    config = book_settings(args)
 
     def run(ffmpeg_args):
         return encode.run_ffmpeg(ffmpeg_args, config.ffmpeg)
@@ -348,13 +361,14 @@ def run_export(args):
 
 
 def run_manifest(args):
-    write_manifest(args.book, model_name(args.model, settings.Settings(args.settings)))
+    write_manifest(args.book, model_name(args.model, book_settings(args)))
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        code = args.run(args)
+        with home.using(None):  # a command names its state folder or has none
+            code = args.run(args)
     except EliteRunning as e:
         print(f"booknar: {e}", file=sys.stderr)
         return 3

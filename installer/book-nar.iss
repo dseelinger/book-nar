@@ -112,10 +112,9 @@ var
   Books: String;
 begin
   BooksPage := CreateInputDirPage(wpSelectTasks, 'Books folder', 'Where should book-nar keep books?',
-    'book-nar keeps each book you add in a folder of its own here. While it is narrated, a book the ' +
-    'length of Moby-Dick takes about 2 GB of work files.' + #13#10#13#10 +
-    'If OneDrive backs up Documents on this PC, choose a folder outside Documents, so those files ' +
-    'are not uploaded.', False, '');
+    'book-nar keeps each book you add in a folder of its own here, with its finished audio.' + #13#10#13#10 +
+    'The work files of its narration, about 2 GB for a book the length of Moby-Dick, are kept in ' +
+    ExpandConstant('{#Data}\state') + '.', False, '');
   BooksPage.Add('');
   Books := CurrentBooks(ExpandConstant('{#AppDir}\python.exe'));
   if Books = '' then
@@ -174,7 +173,7 @@ var
 begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
-  Kept := 'Settings, the narration runtime and the models: ' + ExpandConstant('{#Data}');
+  Kept := 'Settings, the narration runtime, the models and the books'' work files: ' + ExpandConstant('{#Data}');
   if KeptBooks <> '' then
     Kept := 'Books: ' + KeptBooks + #13#10 + Kept;
   SuppressibleMsgBox('book-nar is removed. These folders were kept:' + #13#10#13#10 + Kept + #13#10#13#10 +

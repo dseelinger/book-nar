@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import atomic, book, cast, jobs, speakers
+from booknar import atomic, book, cast, home, jobs, speakers
 
 
 def write_book(folder, title="Moby-Dick"):
@@ -14,6 +14,7 @@ def write_book(folder, title="Moby-Dick"):
         {"index": 2, "title": "The Carpet-Bag", "paragraphs": [["I stuffed a shirt or two."]]}]},
         title=title, author="Herman Melville", source="S", source_sha256="0" * 64)
     atomic.write_json(os.path.join(folder, book.FILE), b)
+    home.ensure(folder)
 
 
 class Queue(unittest.TestCase):

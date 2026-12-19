@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import atomic, book, cast, design, library, narration, narrator, parts
+from booknar import atomic, book, cast, design, home, library, narration, narrator, parts
 
 # Real paragraphs of A Tale of Two Cities, chapter c004, by paragraph number; the others are filler.
 REAL = {
@@ -49,9 +49,10 @@ def make_book(root, changed=None):
     b = book.from_chapters_json({"frontMatter": False, "chapters": chapters}, title="A Tale of Two Cities",
                                 author="Charles Dickens", source="S", source_sha256="0" * 64)
     atomic.write_json(os.path.join(book_dir, book.FILE), b)
+    home.ensure(book_dir)
     voice = narrator.import_voice(book_dir, wav(root, "narrator.wav"), ref_text="The narrator's words.",
                                   description="Warm.", seed=7, model="VoiceDesign")
-    work = os.path.join(book_dir, narration.WORK, "c004")
+    work = os.path.join(narration.work_dir(book_dir), "c004")
     log = narration.JsonLines(os.path.join(work, narration.DONE))
     for s in (s for p in b["chapters"][4]["paragraphs"] for s in p["sentences"]):
         write(os.path.join(work, f"{s['id']}.flac"), b"x")
@@ -382,6 +383,7 @@ class OneChapter(unittest.TestCase):
             {"frontMatter": False, "chapters": [{"index": 0, "title": "One", "paragraphs": paragraphs}]},
             title="T", author="A", source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(self.book_dir, book.FILE), b)
+        home.ensure(self.book_dir)
         self.voice = narrator.import_voice(self.book_dir, wav(self.root, "narrator.wav"), ref_text="Words.",
                                            description="Warm.", seed=7, model="VoiceDesign")
         self.voices = {}

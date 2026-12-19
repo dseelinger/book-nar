@@ -6,8 +6,8 @@ import tempfile
 import unittest
 import urllib.parse
 
-from booknar import (atomic, cast, cli, clips, design, jobs, library, narration, narrator, parts, runner, runtime,
-                     settings, speakers_worker, web)
+from booknar import (atomic, cast, cli, clips, design, home, jobs, library, narration, narrator, parts, runner,
+                     runtime, settings, speakers_worker, web)
 from tests.unit.test_cast import REAL, make_book, wav
 from tests.unit.test_design import run_design
 from tests.unit.test_jobs import write_book
@@ -86,7 +86,7 @@ class Case(unittest.TestCase):
 
     def narrate(self):
         """Records every part of c004 as done in the voice it now has."""
-        folder = os.path.join(self.book_dir, narration.WORK, "c004")
+        folder = os.path.join(narration.work_dir(self.book_dir), "c004")
         log = narration.JsonLines(os.path.join(folder, narration.DONE))
         for _, wanted in self.resolver().chapter(self.chapter).sentences:
             for part in wanted:
@@ -462,7 +462,7 @@ class CommandLine(Case):
         err = io.StringIO()
         model = os.path.join(self.tmp, "models", "gemma")
         with contextlib.redirect_stderr(err):
-            code = speakers_worker.main(["--book", self.book_dir, "--model", model])
+            code = speakers_worker.main(["--state", home.state(), "--book", self.book_dir, "--model", model])
         self.assertEqual(code, 1)
         self.assertIn("the speaker model is not installed", err.getvalue())
 

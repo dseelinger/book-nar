@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from booknar import book, cli, importer, narration
+from booknar import book, cli, home, importer, narration
 
 TEXT = """Title: T
 
@@ -30,6 +30,7 @@ class Import(unittest.TestCase):
         self.root = tmp.name
         self.book_dir = os.path.join(self.root, "book")
         self.settings = os.path.join(self.root, "settings.json")
+        self.addCleanup(home.use, home.use(os.path.join(self.root, "state")))  # the settings' default
         self.source = self.write("t.txt", TEXT)
 
     def write(self, name, text):
@@ -58,12 +59,13 @@ class Import(unittest.TestCase):
         """A narrator, and a done line and clip for every sentence of the imported book."""
         self.write("book/narrator/narrator.json", json.dumps({"narrator_hash": NARRATOR}))
         for c in narration.load_book(self.book_dir)["chapters"]:
+            folder = os.path.join(narration.work_dir(self.book_dir), c["id"])
             lines = []
             for p in c["paragraphs"]:
                 for s in p["sentences"]:
-                    self.write(f"book/work/{c['id']}/{s['id']}.flac", "clip")
+                    self.write(os.path.join(folder, f"{s['id']}.flac"), "clip")
                     lines.append(json.dumps({"id": s["id"], "text_sha": s["sha256"], "narrator_sha": NARRATOR}))
-            self.write(f"book/work/{c['id']}/done.jsonl", "\n".join(lines) + "\n")
+            self.write(os.path.join(folder, "done.jsonl"), "\n".join(lines) + "\n")
 
     def test_a_second_import_into_a_folder_with_a_book_is_refused(self):
         self.assertEqual(self.run_cli(self.source)[0], 0)
@@ -87,7 +89,7 @@ class Import(unittest.TestCase):
     def test_only_done_sentences_are_counted(self):
         self.run_cli(self.source)
         self.narrate_all()
-        os.remove(os.path.join(self.book_dir, "work", "c000", "c000.p001.s002.flac"))
+        os.remove(os.path.join(narration.work_dir(self.book_dir), "c000", "c000.p001.s002.flac"))
         _, again = importer.import_file(self.write("new.txt", NEW_TEXT), self.book_dir, replace=True)
         self.assertEqual(again, (1, 0))
 

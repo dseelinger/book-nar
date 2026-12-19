@@ -9,8 +9,8 @@ import time
 import unittest
 from unittest import mock
 
-from booknar import (atomic, book, cast, clips, engine, gpu, guard, jobs, narration, narrator, runner, runtime, settings,
-                     supervisor)
+from booknar import (atomic, book, cast, clips, engine, gpu, guard, home, jobs, narration, narrator, runner, runtime,
+                     settings, supervisor)
 from tests.unit.test_jobs import write_book
 from tests.unit.test_narration import FRONT, chapter
 
@@ -489,6 +489,7 @@ class DesignGoesFirst(unittest.TestCase):
         text = {"frontMatter": True, "chapters": [FRONT, chapter(1, "One", [3, 2]), chapter(2, "Two", [4])]}
         b = book.from_chapters_json(text, title="Typee", author="A", source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(folder, book.FILE), b)
+        home.ensure(folder)
         wav = os.path.join(self.tmp.name, "n.wav")
         with open(wav, "wb") as f:
             f.write(b"RIFF\x04\x00\x00\x00WAVE")

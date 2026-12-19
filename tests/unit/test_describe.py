@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest import mock
 
-from booknar import (book, cast, casting, describe, design, design_worker, engine, gpu, guard, jobs, narration,
+from booknar import (book, cast, casting, describe, design, design_worker, engine, gpu, guard, home, jobs, narration,
                      runner, speakers, speakers_worker)
 from booknar.guard import EliteRunning
 from tests.unit.test_cast import REAL
@@ -200,7 +200,7 @@ class Workers(Book):
             patches.enter_context(mock.patch.dict(os.environ))
             patches.enter_context(contextlib.redirect_stdout(out))
             patches.enter_context(contextlib.redirect_stderr(err))
-            code = main(["--book", self.book_dir, *argv])
+            code = main(["--state", home.state(), "--book", self.book_dir, *argv])
         return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue()
 
     def test_the_two_workers_describe_the_characters_and_then_make_their_samples(self):
@@ -436,7 +436,7 @@ class VoicesJob(JobCase):
         self.assertFalse(self.queue.running)
 
     def forget_narration(self):
-        os.remove(os.path.join(self.book_dir, narration.WORK, "c004", narration.DONE))
+        os.remove(os.path.join(narration.work_dir(self.book_dir), "c004", narration.DONE))
 
     def test_a_character_whose_finished_parts_would_be_generated_again_gets_no_voice(self):
         self.narrate()

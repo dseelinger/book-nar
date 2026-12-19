@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 
-from booknar import atomic, book, engine, gpu, guard, narration, narrator, supervisor
+from booknar import atomic, book, engine, gpu, guard, home, narration, narrator, supervisor
 
 SPIKE = r"C:\dev\d47\spikes\2806"
 WAV = os.path.join(SPIKE, "out", "narrator.wav")
@@ -55,6 +55,7 @@ class SupervisorElite(unittest.TestCase):
             {"index": 0, "title": "Harbor", "paragraphs": [SENTENCES]}]},
             title="T", author="A", source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(self.book_dir, book.FILE), b)
+        home.ensure(self.book_dir)
         narrator.import_voice(self.book_dir, WAV, ref_text=REF, seed=7, model="Qwen3-TTS-12Hz-1.7B-VoiceDesign",
                               description="A warm, mature male narrator in his fifties.")
         self.elite_exe = os.path.join(self.tmp.name, guard.ELITE)
@@ -100,7 +101,7 @@ class SupervisorElite(unittest.TestCase):
         self.assertTrue(after, "the supervisor never waited for the stand-in Elite")
         self.assertEqual(workers[0].batches + workers[1].batches, 3)
         self.assertLessEqual(abs(after[-1] - before), 300, f"in use before {before} MB, after {after} MB")
-        done = narration.read_done(os.path.join(self.book_dir, "work", "c000", "done.jsonl"))
+        done = narration.read_done(os.path.join(narration.work_dir(self.book_dir), "c000", "done.jsonl"))
         self.assertEqual(len(done), len(SENTENCES))
 
 

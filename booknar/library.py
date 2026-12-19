@@ -3,20 +3,33 @@
 Chapter and sentence counts leave out front matter. A book's files are read again only when one of
 them changes size or modification time.
 
-A deleted book's folder is renamed into a trash folder in the books folder, then removed from there.
+A deleted book's folder is renamed into a trash folder in the books folder. Then its work files are
+removed from the state folder, and last the trash folder.
 """
 
 import os
 import shutil
 import tempfile
 
-from booknar import book, cast, casting, design, listen, manifest, narration, narrator
+from booknar import book, cast, casting, design, home, listen, manifest, narration, narrator
 
 TRASH = ".booknar-delete-"
+TRASHED = "book"  # the deleted book's folder in a trash folder
 
 
 def empty(trash):
-    """Removes the trash folder `trash` and the book in it. What cannot be removed is left for `sweep`."""
+    """Removes the trash folder `trash` and the book in it, with the book's work files unless another
+    book in the books folder has its ID. What cannot be removed is left for `sweep`."""
+    deleted = os.path.join(trash, TRASHED)
+    try:
+        record = home.read(deleted)
+        if record and not home.having(os.path.dirname(trash), record["id"]):
+            work = home.folder(deleted)
+            shutil.rmtree(work, ignore_errors=True)
+            if os.path.isdir(work):
+                return  # `home.json` in the trash is what finds it again
+    except OSError:
+        pass
     shutil.rmtree(trash, ignore_errors=True)
 
 
@@ -76,7 +89,7 @@ class Library:
         renamed; on Windows that is while a program has one of its files open."""
         trash = tempfile.mkdtemp(prefix=TRASH, dir=self.root)
         try:
-            os.rename(os.path.join(self.root, name), os.path.join(trash, "book"))
+            os.rename(os.path.join(self.root, name), os.path.join(trash, TRASHED))
         except OSError as e:
             empty(trash)
             raise OSError(f"{name} was not deleted: {e.strerror or e}. "
@@ -89,7 +102,8 @@ class Library:
         if cached and [_stamp(p) for p in cached[0]] == cached[1]:
             return cached[2]
         folder = os.path.join(self.root, name)
-        paths = [os.path.join(folder, book.FILE), os.path.join(folder, narrator.FOLDER, narrator.FILE),
+        paths = [os.path.join(folder, book.FILE), os.path.join(folder, home.FILE),
+                 os.path.join(folder, narrator.FOLDER, narrator.FILE),
                  os.path.join(folder, manifest.FILE), cast.path(folder)]
         stamps = [_stamp(p) for p in paths]
         try:
@@ -99,10 +113,15 @@ class Library:
                      "chapters": {"total": len(chapters), "complete": 0, "duration_s": 0},
                      "sentences": {"total": sum(len(p["sentences"]) for c in chapters for p in c["paragraphs"]),
                                    "done": 0}, "review": 0}
-            done = [os.path.join(narration.work_dir(folder), c["id"], narration.DONE) for c in chapters]
         except (narration.NarrationError, OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
         whole = True  # False after a failure that another read may not repeat
+        done = []
+        try:
+            work = narration.work_dir(folder)
+            done += [os.path.join(work, c["id"], narration.DONE) for c in chapters]
+        except OSError:
+            whole = False
         try:
             if cast.is_on(cast.read(folder)):
                 done += [cast.speakers_path(folder, c["id"]) for c in b["chapters"]] + [cast.assigned_path(folder)]

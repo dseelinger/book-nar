@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import atomic, book, clips, engine, guard, narrator, worker
+from booknar import atomic, book, clips, engine, guard, home, narration, narrator, worker
 
 
 class Worker(unittest.TestCase):
@@ -19,6 +19,7 @@ class Worker(unittest.TestCase):
                                                                          "paragraphs": paragraphs}]},
                                     title="T", author="A", source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(self.book_dir, book.FILE), b)
+        home.ensure(self.book_dir)
         wav = os.path.join(self.tmp.name, "n.wav")
         with open(wav, "wb") as f:
             f.write(b"RIFF\x04\x00\x00\x00WAVE")
@@ -38,7 +39,7 @@ class Worker(unittest.TestCase):
                 mock.patch.object(engine.QwenEngine, "load", lambda model_path: fake), \
                 mock.patch.object(clips, "FlacWriter", clips.WavWriter), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = worker.main(["--book", self.book_dir, "--batch", "2", "--model", "m", *extra])
+            code = worker.main(["--state", home.state(), "--book", self.book_dir, "--batch", "2", "--model", "m", *extra])
         return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue()
 
     def test_a_pause_file_made_during_a_batch_ends_the_worker_with_code_4_after_that_batch(self):
@@ -54,7 +55,7 @@ class Worker(unittest.TestCase):
         self.assertEqual(code, worker.PAUSED)
         self.assertEqual([m["booknar"] for m in messages], ["plan", "batch"])
         self.assertIn("paused", err)
-        done = os.listdir(os.path.join(self.book_dir, "work", "c000"))
+        done = os.listdir(os.path.join(narration.work_dir(self.book_dir), "c000"))
         self.assertEqual(sorted(f for f in done if f.endswith(".wav")), ["c000.p001.s001.wav", "c000.p001.s002.wav"])
 
     def test_a_pause_file_that_is_never_made_changes_nothing(self):
@@ -75,7 +76,7 @@ class Worker(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertEqual([m["booknar"] for m in messages], ["plan", "batch"])
         self.assertIn("EliteDangerous64.exe is running", err)
-        done = os.listdir(os.path.join(self.book_dir, "work", "c000"))
+        done = os.listdir(os.path.join(narration.work_dir(self.book_dir), "c000"))
         self.assertEqual(sorted(f for f in done if f.endswith(".wav")), ["c000.p001.s001.wav", "c000.p001.s002.wav"])
 
     def test_the_worker_watches_the_programs_it_is_given(self):
@@ -105,7 +106,7 @@ class Worker(unittest.TestCase):
         with mock.patch("booknar.guard.running", lambda programs: []), \
                 mock.patch.object(engine.QwenEngine, "load", refuse), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = worker.main(["--book", self.book_dir, "--batch", "2", "--model", "m"])
+            code = worker.main(["--state", home.state(), "--book", self.book_dir, "--batch", "2", "--model", "m"])
         self.assertEqual(code, 1)
         self.assertIn("400 MB free on the GPU", err.getvalue())
         self.assertEqual([json.loads(line)["booknar"] for line in out.getvalue().splitlines()], ["plan"])

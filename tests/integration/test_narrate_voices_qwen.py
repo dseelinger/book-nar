@@ -53,7 +53,7 @@ class QwenVoices(unittest.TestCase):
                        "chapter_sha": self.chapter["sha256"], "lines": {q: {"speaker": "Speaker"} for q in QUOTATIONS},
                        "narrators": []}, f)
         # Every other sentence of c004 is recorded as done, so the run makes only the quoted ones.
-        work = os.path.join(self.book_dir, narration.WORK, "c004")
+        work = os.path.join(narration.work_dir(self.book_dir), "c004")
         log = narration.JsonLines(os.path.join(work, narration.DONE))
         for s, wanted in parts.Resolver(self.book_dir, self.voice).chapter(self.chapter).sentences:
             if s["id"] in SPLIT or wanted[0].voice["narrator_hash"] != self.voice["narrator_hash"]:
@@ -74,7 +74,7 @@ class QwenVoices(unittest.TestCase):
 
         made = narration.narrate(self.book_dir, numbers={4}, batch=8, writer=clips.FlacWriter(),
                                  elite_running=guard.elite_running, open_engine=open_engine)
-        work = os.path.join(self.book_dir, narration.WORK, "c004")
+        work = os.path.join(narration.work_dir(self.book_dir), "c004")
         done = narration.read_done(os.path.join(work, narration.DONE))
         made_ids = sorted(pid for pid, r in done.items() if "seed" in r)
         self.assertEqual(made, len(made_ids))

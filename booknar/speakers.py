@@ -29,8 +29,8 @@ asked when the file was not made from the current speakers files, or was made wi
 prompt and `again` is given; with fewer than two names the file is written without asking. An answer
 that cannot be read, or a prompt too long for the card, is reported and leaves no file.
 
-One run at a time holds a book's `speakers/attributing.lock`. This module imports torch and
-transformers only in `GemmaModel`.
+One run at a time holds `attributing.lock` in the book's state folder (see `home`). This module
+imports torch and transformers only in `GemmaModel`.
 """
 
 import hashlib
@@ -41,7 +41,7 @@ import sys
 import time
 from typing import NamedTuple
 
-from booknar import atomic, cast, gpu, grouping, narration, quotes
+from booknar import atomic, cast, gpu, grouping, home, narration, quotes
 
 PROMPT_VERSION = 3
 WINDOW_TOKENS = 9000  # the longest prompt, by the model's count, of a window of more than one paragraph
@@ -147,24 +147,25 @@ class Planned(NamedTuple):
     state: str  # "new": no current file; "older": made with another model or prompt; "current"
 
 
-def lock_path(book_dir):
-    return os.path.join(book_dir, cast.SPEAKERS, LOCK)
-
-
 def _held_message(book_dir, who):
     return f"{book_dir} is being attributed by {who}; nothing started"
 
 
 def holding(book_dir, wallclock=time.time):
     """Holds the book's speaker stage lock for the `with` block. Raises `narration.Held` while another
-    handle holds it."""
-    os.makedirs(os.path.join(book_dir, cast.SPEAKERS), exist_ok=True)
-    return narration.locked(lock_path(book_dir), lambda who: _held_message(book_dir, who), wallclock)
+    handle holds it, and `narration.Refused` as `narration.check` does."""
+    return narration.locked(narration.lock_path(book_dir, LOCK), lambda who: _held_message(book_dir, who), wallclock)
 
 
 def holder(book_dir, now=time.time):
     """The refusal message while another handle holds the book's speaker stage lock, else None."""
-    return narration.lock_holder(lock_path(book_dir), lambda who: _held_message(book_dir, who), now)
+    folder = home.folder(book_dir)
+    return folder and narration.lock_holder(os.path.join(folder, LOCK), lambda who: _held_message(book_dir, who), now)
+
+
+def blocked(book_dir):
+    """Why a speakers run would not start now, as `home.refusal` or `holder` says, or None."""
+    return home.refusal(book_dir) or holder(book_dir)
 
 
 def identity(model_folder):

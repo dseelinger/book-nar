@@ -25,7 +25,7 @@ def give_narrator(folder, sha="voice"):
 def finish(folder, chapter, sha="voice"):
     """Records every sentence of the chapter as done with the narrator `sha`."""
     b = narration.load_book(folder)
-    work = os.path.join(folder, narration.WORK, chapter)
+    work = os.path.join(narration.work_dir(folder), chapter)
     log = narration.JsonLines(os.path.join(work, narration.DONE))
     for c in b["chapters"]:
         if c["id"] == chapter:
@@ -181,7 +181,7 @@ class Delete(unittest.TestCase):
             with self.subTest(job=job["id"]):
                 self.runner.active = job["id"]
                 self.assertEqual(self.delete("omoo")[0], 409)
-                self.assertTrue(os.path.isfile(os.path.join(folder, narration.WORK, "c001", narration.DONE)))
+                self.assertTrue(os.path.isfile(os.path.join(narration.work_dir(folder), "c001", narration.DONE)))
                 self.assertEqual(len(self.runner.queue.jobs()), 2)
 
     def test_a_book_another_process_narrates_is_not_deleted(self):

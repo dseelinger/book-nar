@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import atomic, book, design, jobs, narration, narrator, web
+from booknar import atomic, book, design, home, jobs, narration, narrator, web
 from tests.unit.test_design import DESCRIPTION, LINE, mark_done, run_design
 from tests.unit.test_jobs import write_book
 from tests.unit.test_web import FakeRunner, headers
@@ -203,6 +203,7 @@ class Voice(unittest.TestCase):
             {"index": 2, "title": "Two", "paragraphs": [[words(15)]]}]},
             title="T", author="A", source="S", source_sha256="0" * 64)
         atomic.write_json(os.path.join(self.book_dir, book.FILE), data)
+        home.ensure(self.book_dir)
         status, reply = self.call("GET", "/api/voice/moby-dick/lines")
         self.assertEqual(status, 200)
         self.assertEqual([(x["id"], x["chapter"], x["text"]) for x in reply["lines"]],

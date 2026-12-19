@@ -32,7 +32,7 @@ class VoicedBook(unittest.TestCase):
         self.chapter = self.book["chapters"][4]
 
     def work(self, *names):
-        return os.path.join(self.book_dir, narration.WORK, "c004", *names)
+        return os.path.join(narration.work_dir(self.book_dir), "c004", *names)
 
     def narrate(self, **kw):
         self.engine = engine.FakeEngine(sample_rate=RATE)
@@ -309,7 +309,7 @@ class SpeakersOff(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         book_dir, voice = make_book(tmp.name)
-        shutil.rmtree(os.path.join(book_dir, narration.WORK, "c004"))
+        shutil.rmtree(os.path.join(narration.work_dir(book_dir), "c004"))
         if with_cast:
             cast.add_character(book_dir, "Mr. Lorry")
             cast.give_voice(book_dir, "k1", wav(tmp.name, "lorry.wav"), ref_text="Lorry speaks.", description="d",
@@ -330,7 +330,7 @@ class SpeakersOff(unittest.TestCase):
         narrate()
         c = narration.load_book(book_dir)["chapters"][4]
         records = encode.finished(book_dir, c, parts.Resolver(book_dir, voice))
-        work = os.path.join(book_dir, narration.WORK, "c004")
+        work = os.path.join(narration.work_dir(book_dir), "c004")
         files = {}
         for name in (narration.DONE, narration.REDO):
             with open(os.path.join(work, name), "rb") as f:

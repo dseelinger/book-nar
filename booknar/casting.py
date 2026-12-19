@@ -21,10 +21,11 @@ def generated_again(book_dir, before, after, chapter_ids=None):
     pending, and how many sentences those are in. `chapter_ids` limits the chapters looked at."""
     extension = clips.FlacWriter.extension
     count = sentences = 0
+    work = narration.work_dir(book_dir)
     for c in narration.load_book(book_dir)["chapters"]:
         if chapter_ids is not None and c["id"] not in chapter_ids:
             continue
-        folder = os.path.join(narration.work_dir(book_dir), c["id"])
+        folder = os.path.join(work, c["id"])
         done = narration.read_done(os.path.join(folder, narration.DONE))
         if not done:
             continue

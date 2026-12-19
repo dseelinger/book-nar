@@ -1,5 +1,6 @@
 """What belongs to one PC, in its state folder (the `state` setting): `pc.json`, with a random `id`
-made once and the computer's `name`, the queue, the server's lock and log, and the Gutenberg catalog.
+made once and the computer's `name`, the queue, the server's lock and log, the Gutenberg catalog, and
+the books' work files (see `home`).
 
 `adopt` moves a queue and a catalog found in the books folder, and `old_server` finds a server that
 locks the books folder.
@@ -19,9 +20,9 @@ LOCK = "serving.lock"
 ID = re.compile(r"[0-9a-f]{32}")
 
 
-def pc_id(state):
-    """This PC's ID, from `<state>/pc.json`, which is written when missing. Raises OSError for a file
-    that does not hold one, rather than replacing it."""
+def pc(state):
+    """This PC's ID and name, from `<state>/pc.json`, which is written when missing. Raises OSError for a
+    file that does not hold an ID, rather than replacing it."""
     path = os.path.join(state, PC)
     try:
         with open(path, encoding="utf-8") as f:
@@ -34,7 +35,11 @@ def pc_id(state):
     value = record.get("id") if isinstance(record, dict) else None
     if not isinstance(value, str) or not ID.fullmatch(value):
         raise OSError(f"{path}: holds no PC ID; delete it to make a new one")
-    return value
+    return value, record.get("name")
+
+
+def pc_id(state):
+    return pc(state)[0]
 
 
 def _same(books, state):

@@ -93,7 +93,7 @@ class CappedClip(Book):
         return next(s for p in self.chapter("c001")["paragraphs"] for s in p["sentences"] if s["id"] == SID)
 
     def lines(self, name):
-        return [r for r in narration.read_lines(self.path("work", "c001", name)) if r["id"] == SID]
+        return [r for r in narration.read_lines(self.work("c001", name)) if r["id"] == SID]
 
     def capped(self):
         return [text for kind, text, _ in self.reports if kind == "capped"]
@@ -109,10 +109,10 @@ class CappedClip(Book):
         (done,), (redo,) = self.lines("done.jsonl"), self.lines("redo.jsonl")
         self.assertTrue(narration.outstanding(done, redo))
         self.assertEqual(self.capped(), [f"{SID}: reached the {self.limit_s():g} s limit; flagged"])
-        self.assertTrue(os.path.isfile(self.path("work", "c001", f"{SID}.flac")))
-        recorded = narration.read_done(self.path("work", "c001", "done.jsonl"))
+        self.assertTrue(os.path.isfile(self.work("c001", f"{SID}.flac")))
+        recorded = narration.read_done(self.work("c001", "done.jsonl"))
         self.assertEqual(len(recorded), 5)
-        self.assertEqual(len(narration.read_lines(self.path("work", "c001", "redo.jsonl"))), 1)
+        self.assertEqual(len(narration.read_lines(self.work("c001", "redo.jsonl"))), 1)
 
     def test_a_chapter_with_a_capped_clip_is_not_reported_as_finished(self):
         self.narrate(short=0)

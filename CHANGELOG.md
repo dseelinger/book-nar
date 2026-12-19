@@ -8,6 +8,14 @@
 
 ## Unreleased
 
+- Changed: a book's work files, the clips, records and logs of its narration, are now kept in the
+  state folder of the PC that narrates it instead of the book's folder, so a synced books folder no
+  longer uploads them. A new file in the book's folder, `home.json`, says where they are, so the
+  folder can be renamed or moved. After the server starts, it moves the work files of the books you
+  have, and no finished sentence is narrated again. If PCs share a books folder, start the new
+  version first on the PC that narrated the books. Until a book's files are moved, it can be played
+  but not narrated or changed. Deleting a book deletes its work files too.
+
 - Changed: the narration queue, the server's lock and `serve.log`, and the Project Gutenberg catalog
   are now kept in a state folder for each PC, `state` beside the settings file or the folder the new
   `state` setting names, so PCs that share a books folder each have their own queue. The first start

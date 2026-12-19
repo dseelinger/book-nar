@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from booknar import cli, guard
+from booknar import cli, guard, home, narration
 
 
 class Imports(unittest.TestCase):
@@ -50,6 +50,7 @@ class Commands(unittest.TestCase):
             f.write(b"RIFF\x04\x00\x00\x00WAVE")
         self.book_dir = os.path.join(self.tmp.name, "book")
         self.settings = os.path.join(self.tmp.name, "settings.json")
+        self.addCleanup(home.use, home.use(os.path.join(self.tmp.name, "state")))  # the settings' default
         self.write_settings(python="python.exe", base_model="Qwen3-TTS-12Hz-1.7B-Base", design_model="VoiceDesign")
 
     def write_settings(self, **values):
@@ -92,7 +93,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("EliteDangerous64.exe is running", err)
         running.assert_called_with([guard.ELITE])
-        self.assertFalse(os.path.exists(os.path.join(self.book_dir, "work")))
+        self.assertFalse(os.path.exists(narration.work_dir(self.book_dir)))
 
     def test_speakers_runs_the_speakers_worker_from_the_settings_folder_under_supervise(self):
         self.write_settings(python="python.exe", speakers_model="models/gemma", guarded_programs=["a.exe"])

@@ -19,7 +19,7 @@ import tempfile
 import time
 import uuid
 
-from booknar import gpu, settings, worker
+from booknar import gpu, home, settings, worker
 from booknar.guard import has_exited, is_running
 
 REPO = settings.REPO
@@ -28,8 +28,9 @@ TAIL = 20
 PAUSED = worker.PAUSED
 
 
-def guarded_args(guarded):
-    return ["--guarded", json.dumps(list(guarded))]
+def shared_args(guarded):
+    """The arguments every worker takes: this process's state folder and the guarded programs."""
+    return ["--state", home.state(), "--guarded", json.dumps(list(guarded))]
 
 
 def worker_command(book, *, batch, model, chapters=None, python=None, guarded=None):
@@ -39,7 +40,7 @@ def worker_command(book, *, batch, model, chapters=None, python=None, guarded=No
     command = [python, "-B", "-m", "booknar.worker", "--book", book, "--batch", str(batch), "--model", model]
     if chapters:
         command += ["--chapters", chapters]
-    return command + guarded_args(guarded)
+    return command + shared_args(guarded)
 
 
 def design_command(book, *, description, ref_text, language, seeds, model, character=None, python=None,
@@ -52,7 +53,7 @@ def design_command(book, *, description, ref_text, language, seeds, model, chara
                "--model", model]
     if character is not None:
         command += ["--character", character]
-    return command + guarded_args(guarded)
+    return command + shared_args(guarded)
 
 
 def samples_command(book, *, seeds, language, model, python=None, guarded=None):
@@ -61,7 +62,7 @@ def samples_command(book, *, seeds, language, model, python=None, guarded=None):
     python = python or settings.Settings().python
     guarded = settings.Settings().guarded_programs if guarded is None else guarded
     return [python, "-B", "-m", "booknar.design_worker", "--book", book, "--characters", json.dumps(seeds),
-            f"--language={language}", "--model", model] + guarded_args(guarded)
+            f"--language={language}", "--model", model] + shared_args(guarded)
 
 
 def speakers_command(book, *, model, path, chapters=None, again=False, describe=None, voice=None, ref_text=None,
@@ -84,7 +85,7 @@ def speakers_command(book, *, model, path, chapters=None, again=False, describe=
         command += ["--voice", voice, f"--ref-text={ref_text}"]
         if seeds:
             command += ["--seeds", ",".join(map(str, seeds))]
-    return command + guarded_args(guarded)
+    return command + shared_args(guarded)
 
 
 def worker_env(environ=None, hf_home=None):
