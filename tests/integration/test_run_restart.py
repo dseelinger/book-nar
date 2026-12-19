@@ -46,6 +46,17 @@ class Restart(unittest.TestCase):
         first.wait(30)
         self.assertIsNone(second.poll())
 
+    def test_a_second_run_finds_the_server_through_the_state_setting(self):
+        with open(self.settings, "w", encoding="utf-8") as f:
+            json.dump({"state": "elsewhere"}, f)
+        port = free_port()
+        first = self.serve(port)
+        self.started(first, port)
+        second = self.serve(port)
+        self.assertIn("stopping the server already running", self.started(second, port))
+        first.wait(30)
+        self.assertIsNone(second.poll())
+
     def test_a_run_after_the_page_changed_the_books_folder_replaces_the_server(self):
         port = free_port()
         first = self.serve(port)
@@ -59,7 +70,9 @@ class Restart(unittest.TestCase):
         second = self.serve(port)
         printed = self.started(second, port)
         self.assertIn("stopping the server already running", printed)
-        self.assertIn(os.path.join("shelf", "queue.json"), printed)
+        self.assertIn(os.path.join("state", "queue.json"), printed)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=30) as reply:
+            self.assertEqual(json.load(reply)["books_folder"], os.path.realpath(shelf))
         first.wait(30)
         self.assertIsNone(second.poll())
 

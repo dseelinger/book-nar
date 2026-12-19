@@ -49,22 +49,27 @@ class Serve(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.books = os.path.join(tmp.name, "books")
         os.makedirs(self.books)
+        self.state = os.path.join(tmp.name, "state")
+        os.makedirs(self.state)
         FakeServer.made, FakeRunner.made = [], []
         card = mock.patch.object(runtime, "serve_refusals", return_value=(None, None))
         card.start()
         self.addCleanup(card.stop)
 
-    def serve(self, port=8470, server_class=FakeServer):
+    def serve(self, port=8470, server_class=FakeServer, state=None):
         with contextlib.redirect_stdout(io.StringIO()):
-            return web.serve("127.0.0.1", port, books=self.books, server_class=server_class,
-                             runner_class=FakeRunner)
+            return web.serve("127.0.0.1", port, books=self.books, state=state or self.state,
+                             server_class=server_class, runner_class=FakeRunner)
+
+    def queue(self, **kwargs):
+        return jobs.Queue(self.books, folder=self.state, **kwargs)
 
     def lock(self):
-        return narration.locked(os.path.join(self.books, web.LOCK), lambda who: who)
+        return narration.locked(os.path.join(self.state, web.LOCK), lambda who: who)
 
-    def test_a_second_serve_on_one_books_folder_names_the_holder_and_leaves_the_queue_alone(self):
-        jobs.Queue(self.books).set_running(True)
-        queue = os.path.join(self.books, jobs.FILE)
+    def test_a_second_serve_with_one_state_folder_names_the_holder_and_leaves_the_queue_alone(self):
+        self.queue().set_running(True)
+        queue = os.path.join(self.state, jobs.FILE)
         with open(queue, "rb") as f:
             before = f.read()
         with self.lock():
@@ -84,7 +89,7 @@ class Serve(unittest.TestCase):
         with self.lock():
             pass
 
-    def test_the_books_folder_is_held_while_serving_and_free_afterwards(self):
+    def test_the_state_folder_is_held_while_serving_and_free_afterwards(self):
         refused = []
 
         def second():
@@ -103,8 +108,8 @@ class Serve(unittest.TestCase):
         with self.lock():
             pass
 
-    def test_an_unreadable_queue_closes_the_server_and_frees_the_books_folder(self):
-        with open(os.path.join(self.books, jobs.FILE), "w", encoding="utf-8") as f:
+    def test_an_unreadable_queue_closes_the_server_and_frees_the_state_folder(self):
+        with open(os.path.join(self.state, jobs.FILE), "w", encoding="utf-8") as f:
             f.write("not json")
         with self.assertRaises(jobs.QueueError):
             self.serve()
@@ -112,7 +117,7 @@ class Serve(unittest.TestCase):
         with self.lock():
             pass
 
-    def test_serve_exits_with_code_1_when_the_books_folder_is_held(self):
+    def test_serve_exits_with_code_1_when_the_state_folder_is_held(self):
         err = io.StringIO()
         config = os.path.join(os.path.dirname(self.books), "settings.json")
         fakes = mock.patch.dict(web.serve.__kwdefaults__,

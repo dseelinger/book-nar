@@ -119,10 +119,20 @@ class BooksFolder(unittest.TestCase):
         self.assertEqual((view["books_folder"], view["saved_books_folder"]), (self.old, self.new))
         self.assertEqual(self.runner.queue.root, self.old)
 
-    def test_the_new_folders_lock_file_names_the_server_for_run_ps1_to_stop(self):
-        self.save(self.new)
-        with open(os.path.join(self.new, web.LOCK), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["pid"], os.getpid())
+    def test_saving_a_folder_leaves_nothing_in_it(self):
+        self.assertEqual(self.save(self.new)[0], 200)
+        self.assertEqual(os.listdir(self.new), [])
+
+    def test_a_folder_that_cannot_be_written_is_refused(self):
+        real = open
+
+        def refuse(path, mode="r", *args, **kwargs):
+            if ".booknar-write-" in str(path):
+                raise PermissionError(13, "Access is denied")
+            return real(path, mode, *args, **kwargs)
+
+        with mock.patch.object(web, "open", refuse, create=True):
+            self.assert_refused(400, self.new, "Access is denied")
 
     def test_a_folder_another_server_holds_is_refused(self):
         os.makedirs(self.new)

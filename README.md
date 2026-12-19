@@ -46,6 +46,7 @@ The machine's paths are in `settings.json` in the repository root, which git ign
 | `speakers_setup` | A folder that `setup --llm` filled, to find speakers with | none |
 | `hf_home` | `HF_HOME` for the worker | `.hf-home` |
 | `books` | The books folder `serve` uses; the page can change it | `books` |
+| `state` | This PC's folder for the queue, the server's lock and log, and the Gutenberg catalog | `state` |
 | `ffmpeg` | ffmpeg, with libopus and libmp3lame | `ffmpeg`, on PATH |
 | `guarded_programs` | Programs that must not share the GPU with Qwen | `["EliteDangerous64.exe"]` |
 | `pip_wheel` | A pip wheel, which **Set up narration** runs pip from | required to set up narration |
@@ -217,7 +218,7 @@ desktop, and `uninstall` removes both:
 
 The shortcut starts `serve` with no window, unless a book-nar server already answers on
 `127.0.0.1:8470`, and opens the page on **Now playing** in an Edge app window (in the default browser
-without Edge). The server's output is appended to `serve.log` in the books folder. Closing the window
+without Edge). The server's output is appended to `serve.log` in the state folder. Closing the window
 leaves the server running, so narration carries on; nothing starts at logon. **Quit**, at the top of
 the page, stops the server: it pauses the queue as **Pause narration** does, waits for the batch in
 progress, and the next start waits for **Resume**. It asks first while a job is running. The shortcut
@@ -229,8 +230,9 @@ shortcut, running its own Python with `%LOCALAPPDATA%\book-nar\settings.json`.
 `serve` reads the card with `nvidia-smi` once, as it starts. When the card cannot narrate, one line
 at the top of the Library says why, and the actions that need it are hidden; the requests behind them
 answer 409. Books are still added, deleted, played and downloaded as MP3. The server then neither
-reads nor writes `queue.json` and starts no job. A check that times out or cannot be read counts as a
-card that can narrate. Restart book-nar to check again.
+reads nor writes `queue.json` and starts no job, and leaves the files an earlier version kept in the
+books folder where they are. A check that times out or cannot be read counts as a card that can
+narrate. Restart book-nar to check again.
 
 **Set up narration** is hidden on a PC that cannot narrate. Elsewhere it shows at the top of the Library while narration's packages or models are
 missing or out of date in the folder that holds the settings file `serve` was started with. It does
@@ -301,7 +303,7 @@ chapter; the other chapters then wait to be recorded.
 
 Front matter is not counted. Books in the queue come first, in the order they run, with **Move up**,
 **Move down** and, unless the book is being narrated, **Remove from queue**. The queue is kept in
-`queue.json` in the books folder.
+`queue.json` in the state folder.
 
 Every card has **Delete**, except the book being narrated. After a confirmation it removes the
 book's folder from the books folder, with its text, its voice, its samples and every clip and
@@ -312,8 +314,8 @@ the book or another process narrates it, and, on Windows, while a program has on
 The books folder is the `books` setting. The Library shows the folder in use, and **Change** sets
 another for the next start: type its full path. The folder is created if needed and written to the
 settings file `serve` was started with, keeping the other settings. It is refused while a job is
-running or the queue is started, and for a folder another server is serving. With `--host` on a
-non-loopback address a network path (`\\server\share`) is refused too. Books are not moved: to keep
+running or the queue is started, and for a folder that an older book-nar, one with no state folder, is
+serving. With `--host` on a non-loopback address a network path (`\\server\share`) is refused too. Books are not moved: to keep
 using them, move them while book-nar is stopped.
 
 While the queue holds a job, a card above the library names the book, the chapter being recorded,
@@ -342,7 +344,7 @@ the file names them; a `.docx` always needs **Author**. **Find a book** searches
 title or author, in English unless the language is changed, and sorts by title, author or release date.
 **Add** downloads the book's EPUB, and only if Gutenberg lists it as public domain in the US; a book still
 under US copyright is refused. The catalog is downloaded when a search first needs it and again once it
-is a week old, and is kept in the books folder. The book goes into a new folder in the books folder,
+is a week old, and is kept in the state folder. The book goes into a new folder in the books folder,
 named for its title (`the-night-watch`, then `the-night-watch-2`); an existing book is never
 replaced. The page then lists the chapters it found, front matter unchecked, and **Next: give it a
 voice** opens **Voice** on the book. The checked chapters are what **Narrate the rest** queues the
@@ -537,8 +539,13 @@ theirs, or `narrator`; casting is on the page only, where the voices can be hear
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
 `127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and
 `--port` changes the port. The page has no login, so anyone who can reach it can add and delete
-books and control narration, and `serve` prints a warning when `--host` is not a loopback address. One server at a time serves a books folder: a second `serve` on it, on any
-port, exits with code 1 and names the process that is serving and when it started. `.\run.ps1 serve`
-first stops the server already serving the books folder, and its worker, so that the same command
+books and control narration, and `serve` prints a warning when `--host` is not a loopback address.
+
+The queue, the server's lock and log, the Gutenberg catalog and `pc.json`, which names this PC, are
+in the state folder: `state` beside the settings file, or the folder the `state` setting names. PCs
+that share a books folder each have their own. One server at a time uses a state folder: a second
+`serve` with it, on any port, exits with code 1 and names the process that is serving and when it
+started. The first start moves the queue and the catalog there from the books folder. `.\run.ps1 serve`
+first stops the server already using the state folder, and its worker, so that the same command
 restarts it: the batch in progress is lost, and a queue that was running carries on. `serve` on a port
 already in use also exits with code 1.

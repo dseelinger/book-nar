@@ -6,6 +6,7 @@
   "speakers_setup": "",
   "hf_home": ".hf-home",
   "books": "books",
+  "state": "state",
   "ffmpeg": "ffmpeg",
   "guarded_programs": ["EliteDangerous64.exe"],
   "pip_wheel": "C:\\path\\to\\pip-25.3-py3-none-any.whl"

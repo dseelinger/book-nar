@@ -191,7 +191,8 @@ class Recording(unittest.TestCase):
         books = os.path.join(os.path.dirname(self.root), "served")
         os.makedirs(books)
         with mock.patch.object(record.Recorder, "stop") as stop, contextlib.redirect_stdout(io.StringIO()):
-            web.serve("127.0.0.1", 8470, books=books, server_class=FakeServer, runner_class=ServeRunner,
+            web.serve("127.0.0.1", 8470, books=books, state=books + "-state", server_class=FakeServer,
+                      runner_class=ServeRunner,
                           card_check=lambda: (None, None))
         stop.assert_called_once_with()
 

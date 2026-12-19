@@ -246,7 +246,7 @@ def write_manifest(book_dir, model, out=None):
 def run_serve(args):
     from booknar import web
     config = settings.Settings(args.settings)
-    return web.serve(args.host, args.port, books=config.books, config=config, model=args.model)
+    return web.serve(args.host, args.port, books=config.books, state=config.state, config=config, model=args.model)
 
 
 def shortcut_folders(args):
@@ -302,7 +302,7 @@ def run_launch(args):
 
     try:
         config = settings.Settings(args.settings)
-        log = os.path.join(config.books, desktop.LOG)
+        log = os.path.join(config.state, desktop.LOG)
 
         def start():
             command = desktop.server_command(desktop.program(config.python), config.path, args.port)

@@ -55,7 +55,12 @@ def most_bytes(name):
     return MAX_BYTES.get(_extension(file_name(name)), max(MAX_BYTES.values()))
 
 
-def add(root, stream, length, name, *, title=None, author=None, source=None, folder=None):
+def staging(root, pc):
+    """A new staging folder in `root` for the PC with the ID `pc`."""
+    return tempfile.mkdtemp(prefix=f"{STAGING}{pc}-", dir=root)
+
+
+def add(root, stream, length, name, *, title=None, author=None, source=None, folder=None, pc=""):
     """Imports the `length` bytes of `stream`, a file called `name`, into a new folder directly
     inside `root`, and returns `(folder, book)`.
 
@@ -71,11 +76,11 @@ def add(root, stream, length, name, *, title=None, author=None, source=None, fol
     folder = _line(folder)
     if folder and not folder_name(folder):
         raise UploadError(f"{folder}: not a folder name")
-    staging = tempfile.mkdtemp(prefix=STAGING, dir=root)
+    held = staging(root, pc)
     try:
-        path = os.path.join(staging, "upload" + extension)
+        path = os.path.join(held, "upload" + extension)
         receive(stream, length, path)
-        made = os.path.join(staging, "book")
+        made = os.path.join(held, "book")
         with _importing:
             try:
                 b, _ = importer.import_file(path, made, title=_line(title), author=_line(author),
@@ -86,14 +91,14 @@ def add(root, stream, length, name, *, title=None, author=None, source=None, fol
                                          message)) from None
             return _place(made, root, folder or slug(b["title"])), b
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(held, ignore_errors=True)
 
 
-def sweep(root):
-    """Removes the staging folders a killed server left in `root`. The caller holds the lock that
-    keeps every other server off `root`."""
+def sweep(root, pc):
+    """Removes the staging folders a killed server of the PC `pc` left in `root`. The caller holds
+    that PC's server lock."""
     for entry in os.scandir(root):
-        if entry.name.startswith(STAGING) and entry.is_dir(follow_symlinks=False):
+        if entry.name.startswith(f"{STAGING}{pc}-") and entry.is_dir(follow_symlinks=False):
             shutil.rmtree(entry.path, ignore_errors=True)
 
 

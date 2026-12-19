@@ -137,9 +137,15 @@ class Narrated(VoicedBook):
 
 
 class QueueFile(Books):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = tmp.name
+
     def test_starting_deleting_a_book_and_quitting_leave_a_started_queue_as_it_was(self):
         write_book(os.path.join(self.root, "other"))
-        queue = jobs.Queue(self.root)
+        queue = jobs.Queue(self.root, folder=self.state)
         queue.add("moby-dick")
         queue.add("other")
         queue.set_running(True)
@@ -166,7 +172,7 @@ class QueueFile(Books):
 
         real = functools.partial(runner.Runner, elite_running=lambda: [], gpu_memory=lambda: (0, 0), echo=None)
         with contextlib.redirect_stdout(io.StringIO()):
-            web.serve("127.0.0.1", 8470, books=self.root, server_class=Server, runner_class=real,
+            web.serve("127.0.0.1", 8470, books=self.root, state=self.state, server_class=Server, runner_class=real,
                       card_check=lambda: (REASON, REASON))
         self.assertEqual(replies, [{"running": False, "active": None, "jobs": []}, 200, 202])
         self.assertFalse(os.path.exists(os.path.join(self.root, "moby-dick")))
@@ -174,7 +180,7 @@ class QueueFile(Books):
             self.assertEqual(f.read(), before)
 
     def test_a_check_that_gives_no_answer_reads_and_runs_the_queue_as_before(self):
-        jobs.Queue(self.root).add("moby-dick")
+        jobs.Queue(self.root, folder=self.state).add("moby-dick")
         seen = []
 
         class Runner(FakeRunner):
@@ -201,7 +207,7 @@ class QueueFile(Books):
 
         unread = functools.partial(runtime.serve_refusals, answers(raises=subprocess.TimeoutExpired("nvidia-smi", 1)))
         with contextlib.redirect_stdout(io.StringIO()):
-            web.serve("127.0.0.1", 8470, books=self.root, server_class=Server, runner_class=Runner,
+            web.serve("127.0.0.1", 8470, books=self.root, state=self.state, server_class=Server, runner_class=Runner,
                       card_check=unread)
         self.assertEqual(seen, ["run", {"able": True, "reason": None}, 1])
 

@@ -80,7 +80,7 @@ class SecondServe(unittest.TestCase):
         self.addCleanup(first.kill)
         self.assertIn(f"serving http://127.0.0.1:{port}/", first.stdout.readline())
         # Not `first.pid`: a venv's python.exe runs the interpreter as a child process.
-        with open(os.path.join(self.folder, "books", web.LOCK), encoding="utf-8") as f:
+        with open(os.path.join(self.folder, "state", web.LOCK), encoding="utf-8") as f:
             holder = json.load(f)["pid"]
         for other in (port, free_port()):
             second = self.run_in(self.folder, other)

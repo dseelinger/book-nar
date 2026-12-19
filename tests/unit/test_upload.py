@@ -181,10 +181,15 @@ class AddBook(unittest.TestCase):
         self.assertLessEqual(max(sizes), 16)
 
     def test_the_sweep_removes_only_what_a_killed_upload_left(self):
-        atomic.write_bytes(os.path.join(self.root, upload.STAGING + "x", "upload.txt"), TEXT)
+        atomic.write_bytes(os.path.join(upload.staging(self.root, "aaaa"), "upload.txt"), TEXT)
         atomic.write_bytes(os.path.join(self.root, "moby-dick", "book.json"), b"{}")
-        upload.sweep(self.root)
+        upload.sweep(self.root, "aaaa")
         self.assertEqual(os.listdir(self.root), ["moby-dick"])
+
+    def test_the_sweep_leaves_another_pcs_staging_folder(self):
+        other = upload.staging(self.root, "bbbb")
+        upload.sweep(self.root, "aaaa")
+        self.assertEqual(os.listdir(self.root), [os.path.basename(other)])
 
 
 class Dispatch(unittest.TestCase):

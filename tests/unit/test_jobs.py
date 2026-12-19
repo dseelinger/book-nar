@@ -23,7 +23,9 @@ class Queue(unittest.TestCase):
         self.root = os.path.join(self.tmp.name, "books")
         write_book(os.path.join(self.root, "moby-dick"))
         write_book(os.path.join(self.root, "typee"), title="Typee")
-        self.q = jobs.Queue(self.root)
+        self.state = os.path.join(self.tmp.name, "state")
+        os.makedirs(self.state)
+        self.q = jobs.Queue(self.root, folder=self.state)
 
     def ids(self, q=None):
         return [j["id"] for j in (q or self.q).jobs()]
@@ -32,7 +34,7 @@ class Queue(unittest.TestCase):
         self.q.add("moby-dick", "1-2", 4)
         self.q.add("typee")
         self.q.set_running(True)
-        again = jobs.Queue(self.root)
+        again = jobs.Queue(self.root, folder=self.state)
         self.assertEqual(again.jobs(), [
             {"id": 1, "book": "moby-dick", "title": "Moby-Dick", "chapters": "1-2", "batch": 4},
             {"id": 2, "book": "typee", "title": "Typee", "chapters": None, "batch": None}])
@@ -47,7 +49,7 @@ class Queue(unittest.TestCase):
         self.q.move(3, 99)
         self.assertEqual(self.ids(), [1, 2, 3])
         self.q.remove(2)
-        self.assertEqual(self.ids(jobs.Queue(self.root)), [1, 3])
+        self.assertEqual(self.ids(jobs.Queue(self.root, folder=self.state)), [1, 3])
 
     def test_removing_a_book_removes_each_of_its_jobs_and_no_other(self):
         self.q.add("moby-dick")
@@ -56,13 +58,14 @@ class Queue(unittest.TestCase):
         self.q.add_design("moby-dick", "A calm voice", "One two three four five.", "English", 1)
         self.q.remove_book("moby-dick")
         self.assertEqual(self.ids(), [2])
-        self.assertEqual(self.ids(jobs.Queue(self.root)), [2])
+        self.assertEqual(self.ids(jobs.Queue(self.root, folder=self.state)), [2])
         self.assertEqual(self.q.add("typee")["id"], 5)
 
     def test_the_queue_file_is_replaced_whole_and_leaves_no_temporary_file(self):
         self.q.add("moby-dick")
-        self.assertEqual(sorted(os.listdir(self.root)), ["moby-dick", "queue.json", "typee"])
-        with open(os.path.join(self.root, "queue.json"), encoding="utf-8") as f:
+        self.assertEqual(sorted(os.listdir(self.root)), ["moby-dick", "typee"])
+        self.assertEqual(os.listdir(self.state), ["queue.json"])
+        with open(os.path.join(self.state, "queue.json"), encoding="utf-8") as f:
             saved = json.load(f)
         self.assertEqual((saved["format"], saved["version"]), (jobs.FORMAT, jobs.VERSION))
 
@@ -103,13 +106,13 @@ class Queue(unittest.TestCase):
         with open(self.q.path, "w", encoding="utf-8") as f:
             json.dump({"format": jobs.FORMAT, "version": jobs.VERSION, "running": False, "next_id": 3,
                        "jobs": saved}, f)
-        self.assertEqual(jobs.Queue(self.root).jobs(), saved)
+        self.assertEqual(jobs.Queue(self.root, folder=self.state).jobs(), saved)
 
     def test_bad_chapters_or_batch_sizes_are_refused_and_nothing_is_saved(self):
         for chapters, batch in (("7", 8), ("x", 8), ("1", 0), ("1", 9), ("1", "8"), ("1", True), (19, 8)):
             with self.subTest(chapters=chapters, batch=batch), self.assertRaises(jobs.QueueError):
                 self.q.add("moby-dick", chapters, batch)
-        self.assertFalse(os.path.exists(os.path.join(self.root, "queue.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "queue.json")))
 
     def test_an_unknown_job_is_not_found(self):
         with self.assertRaises(jobs.NotFound):
@@ -118,12 +121,12 @@ class Queue(unittest.TestCase):
             self.q.move(5, 0)
 
     def test_a_queue_file_of_another_format_is_refused(self):
-        atomic.write_json(os.path.join(self.root, "queue.json"), {"format": "other", "version": 1})
+        atomic.write_json(os.path.join(self.state, "queue.json"), {"format": "other", "version": 1})
         with self.assertRaises(jobs.QueueError):
-            jobs.Queue(self.root)
-        atomic.write_bytes(os.path.join(self.root, "queue.json"), b"{not json")
+            jobs.Queue(self.root, folder=self.state)
+        atomic.write_bytes(os.path.join(self.state, "queue.json"), b"{not json")
         with self.assertRaises(jobs.QueueError):
-            jobs.Queue(self.root)
+            jobs.Queue(self.root, folder=self.state)
 
     def test_books_lists_each_book_folder_with_its_chapters(self):
         self.q.add("typee")

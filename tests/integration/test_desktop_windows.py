@@ -70,7 +70,8 @@ class Windows(unittest.TestCase):
         port = free_port()
         config = os.path.join(self.tmp, "settings.json")
         books = os.path.join(self.tmp, "books")
-        log = os.path.join(books, desktop.LOG)
+        state = os.path.join(self.tmp, "state")
+        log = os.path.join(state, desktop.LOG)
         with open(config, "w", encoding="utf-8") as f:
             json.dump({"python": sys.executable, "guarded_programs": []}, f)
         started, opened, reported = [], [], []
@@ -94,7 +95,7 @@ class Windows(unittest.TestCase):
             self.assertTrue(json.load(reply)["quitting"])
         self.assertEqual(started[0].wait(30), 0)
         self.assertIsNone(desktop.check(port))
-        self.assertFalse(jobs.Queue(books).running)
+        self.assertFalse(jobs.Queue(books, folder=state).running)
         with open(log, encoding="utf-8") as f:
             self.assertIn(f"serving http://127.0.0.1:{port}/", f.read())
 

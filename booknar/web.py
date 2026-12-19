@@ -21,7 +21,8 @@ adds book `n` as an upload does, unless it is still under US copyright.
 `DELETE /api/books/<book>` deletes the book's folder, with its text, narrator and audio, and removes
 its jobs from the queue. It is refused while one of its jobs runs or another process narrates it.
 
-One server at a time serves a books folder: it holds the lock file `<books>/serving.lock` (see
+What belongs to one PC is in its state folder (see `perpc`), so several PCs can share a books
+folder. One server at a time uses a state folder: it holds the lock file `<state>/serving.lock` (see
 `narration.locked`) from before it reads the queue until after its runner has closed. It binds its
 port exclusively.
 
@@ -115,9 +116,10 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import uuid
 
 from booknar import (cast, casting, design, encode, export, grouping, gutenberg, jobs, library, listen, narration,
-                     narrator, record, recording, runner, runtime, upload)
+                     narrator, perpc, record, recording, runner, runtime, upload)
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -138,7 +140,7 @@ RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 AUDIO = "audio/ogg"
 WAV = "audio/wav"
 REDO_BATCH = 1
-LOCK = "serving.lock"
+LOCK = perpc.LOCK
 QUIT_REPLY_S = 0.5  # for the reply to `/api/quit` to be sent before the process ends
 FIND_RETRY_S = 5  # between tries to turn on the speakers of a book that is being narrated
 
@@ -231,7 +233,7 @@ class Api:
 
     def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None,
                  llm_setup=None, fetch=gutenberg.fetch, encoder=None, decoder=None, recorder=None, card=None,
-                 gemma=None):
+                 gemma=None, state=None, pc=""):
         """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
         calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
         request. `llm_setup` is the `SetupJob` of `setup --llm`; without one, finding speakers never
@@ -241,12 +243,15 @@ class Api:
         `recorder` is the `record.Recorder` of `/api/record`; by default one that records the default
         output device on Windows. `card` is the `{"able", "reason"}` of the card check, which
         `/api/status` gives as `narration`, and `gemma` the same for running Gemma, given as `gemma`;
-        without one the card counts as able."""
+        without one the card counts as able. `state` is the folder of the Gutenberg catalog, by default
+        the books folder, and `pc` the ID in the names of the staging folders."""
         self.encoder = encoder or self.encode_mp3
         self.decoder = decoder or self.decode
         self.recorder = recorder or record.Recorder(open_loopback, self.resample, self.make_recorded,
                                                     supported=sys.platform == "win32")
         self.config = config
+        self.state = state or run.queue.root
+        self.pc = pc
         self.card = card
         self.refusal = card["reason"] if card else None
         self.gemma = gemma
@@ -259,7 +264,7 @@ class Api:
         self.runner = run
         self.queue = run.queue
         self.library = library.Library(self.queue.root)
-        self.gutenberg = gutenberg.Finder(self.queue.root, fetch=fetch)
+        self.gutenberg = gutenberg.Finder(self.queue.root, self.state, self.pc, fetch=fetch)
         self.loopback = loopback
         self.files = static_files() if files is None else files
         self._narrators = threading.Lock()  # one change of a narrator or narrate request at a time
@@ -338,7 +343,7 @@ class Api:
         given = {key: query.get(key, [None])[0] for key in ("title", "author", "source", "folder")}
         try:
             folder, b = upload.add(self.queue.root, io.BytesIO(body) if isinstance(body, bytes) else body,
-                                   int(length), name, **given)
+                                   int(length), name, **given, pc=self.pc)
         except (ValueError, OSError) as e:
             return text(400, str(e))
         return js(201, added(folder, b))
@@ -373,7 +378,7 @@ class Api:
             return text(400, "the start time must be from 0:00 to 100 hours")
         if int(length) > recording.MAX_BYTES:
             return text(413, f"a sound file may be at most {recording.MAX_BYTES // (1024 * 1024)} MB")
-        staging = tempfile.mkdtemp(prefix=upload.STAGING, dir=self.queue.root)
+        staging = upload.staging(self.queue.root, self.pc)
         try:
             path = os.path.join(staging, "sound" + extension)
             upload.receive(io.BytesIO(body) if isinstance(body, bytes) else body, int(length), path)
@@ -541,15 +546,15 @@ class Api:
         if os.path.exists(folder) and not os.path.isdir(folder):
             raise jobs.QueueError(f"{folder}: is a file, not a folder")
         os.makedirs(folder, exist_ok=True)
-        # Fails now if `serve` could not write there. The lock file is left naming this process, which
-        # is how `run.ps1 serve` finds the server to stop once the settings name this folder.
-        # The folder in use is locked by this server already.
         if os.path.normcase(os.path.realpath(folder)) != os.path.normcase(self.queue.root):
-            try:
-                with narration.locked(os.path.join(folder, LOCK), lambda who: f"{folder} is being served by {who}"):
-                    pass
-            except narration.Held as e:
-                raise runner.Busy(str(e)) from None
+            who = perpc.old_server(folder, self.state)
+            if who:
+                raise runner.Busy(f"{folder} is being served by {who}")
+        # Fails now if `serve` could not write there.
+        probe = os.path.join(folder, f".booknar-write-{uuid.uuid4().hex}")
+        with open(probe, "xb"):
+            pass
+        os.remove(probe)
         self.config.save("books", folder)
         return js(200, self.status())
 
@@ -1253,20 +1258,27 @@ class Server(http.server.ThreadingHTTPServer):
         super().server_bind()
 
 
-def serve(host, port, *, books, config=None, model=None, server_class=Server, runner_class=runner.Runner,
+def serve(host, port, *, books, state, config=None, model=None, server_class=Server, runner_class=runner.Runner,
           card_check=None):
-    """Serves the books folder `books`; `config` and `model` are handed to the runner. The page
-    writes the books folder to `config`'s file, the default one when `config` is None.
+    """Serves the books folder `books` with this PC's state folder `state`; `config` and `model` are
+    handed to the runner. The page writes the books folder to `config`'s
+    file, the default one when `config` is None.
     `card_check()` gives `(narration, gemma)` as `runtime.serve_refusals`, the default, does."""
     config = config or Settings()
     os.makedirs(books, exist_ok=True)
+    os.makedirs(state, exist_ok=True)
     shown = f"[{host}]" if ":" in host else host
 
     def refusal(who):
-        return f"{os.path.realpath(books)} is being served by {who}; nothing started"
+        return f"book-nar with the state folder {os.path.realpath(state)} is being served by {who}; nothing started"
 
-    with narration.locked(os.path.join(books, LOCK), refusal):
-        upload.sweep(books)
+    with narration.locked(os.path.join(state, LOCK), refusal):
+        who = perpc.old_server(books, state)
+        if who:
+            raise narration.Held(f"{os.path.realpath(books)} is being served by {who}, an older book-nar; "
+                                 f"stop it first; nothing started")
+        pc = perpc.pc_id(state)
+        upload.sweep(books, pc)
         library.sweep(books)
         try:
             server = server_class((host, port), Handler)
@@ -1274,7 +1286,11 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             raise OSError(f"cannot listen on {shown}:{port}: {e.strerror or e}; nothing started") from None
         try:
             refusal, gemma = (card_check or runtime.serve_refusals)()
-            queue = jobs.Queue(books, stored=refusal is None, gemma=gemma is None)
+            if refusal is None:
+                perpc.adopt(books, state)
+            queue = jobs.Queue(books, stored=refusal is None, gemma=gemma is None, folder=state)
+            for job in queue.drop_missing():
+                print(f"dropped job {job['id']} from the queue: no book {job['book']} in {queue.root}", flush=True)
             run = runner_class(queue, config=config, model=model)
             loopback = is_loopback(host)
             data = os.path.dirname(config.path)
@@ -1284,7 +1300,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             llm_setup = runtime.SetupJob(data, [*setup.command, "--llm"], log=runner.Log(sys.stdout),
                                          llm_requirements=runtime.REQUIREMENTS_LLM, on_done=config.reload,
                                          config=config)
-            api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup,
+            api = Api(run, state=state, pc=pc, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup,
                       llm_setup=llm_setup,
                       card={"able": refusal is None, "reason": refusal},
                       gemma={"able": gemma is None, "reason": gemma})

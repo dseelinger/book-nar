@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+- Changed: the narration queue, the server's lock and `serve.log`, and the Project Gutenberg catalog
+  are now kept in a state folder for each PC, `state` beside the settings file or the folder the new
+  `state` setting names, so PCs that share a books folder each have their own queue. The first start
+  moves the queue and the catalog there. A queued job whose book is not in the books folder is
+  removed at startup. `run.ps1 serve` does not stop a server that a checkout started before this
+  change; quit that one from its page once.
+
 - Changed: a newly added book whose title has a dash between two words gets a hyphen there in its
   folder name, such as `first-recalled` where it was `firstrecalled`.
 

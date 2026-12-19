@@ -37,10 +37,10 @@ def write_books(settings_file, out):
     atomic.write_bytes(out, settings.Settings(settings_file).books.encode("utf-8"))
 
 
-def serving_pid(books):
-    """The process ID that `<books>/serving.lock` names, or None."""
+def serving_pid(state):
+    """The process ID that `<state>/serving.lock` names, or None."""
     try:
-        with open(os.path.join(books, web.LOCK), encoding="utf-8") as f:
+        with open(os.path.join(state, web.LOCK), encoding="utf-8") as f:
             pid = json.load(f).get("pid")
     except (OSError, ValueError, AttributeError):
         return None
@@ -67,13 +67,13 @@ def wait_for_exit(pid, seconds):
         ctypes.windll.kernel32.CloseHandle(handle)
 
 
-def stop(books, port=desktop.PORT, *, check=desktop.check, post=post_quit, wait=wait_for_exit,
+def stop(state, port=desktop.PORT, *, check=desktop.check, post=post_quit, wait=wait_for_exit,
          clock=time.monotonic, sleep=time.sleep, timeout=STOP_S):
     """Asks the book-nar server on `port` to quit, then waits for its port to close and its process,
-    named in the books folder's lock file, to exit. True when none is running afterward."""
+    named in the state folder's lock file, to exit. True when none is running afterward."""
     if check(port) != "book-nar":
         return True
-    pid = serving_pid(books)
+    pid = serving_pid(state)
     post(port)
     deadline = clock() + timeout
     while check(port) is not None:
@@ -102,7 +102,7 @@ def main(argv=None):
                       books=args.books)
         elif args.command == "books":
             write_books(args.settings, args.out)
-        elif not stop(settings.Settings(args.settings).books, args.port):
+        elif not stop(settings.Settings(args.settings).state, args.port):
             print(f"booknar: the server on port {args.port} did not stop within {STOP_S} s", file=sys.stderr)
             return STILL_RUNNING
     except (settings.SettingsError, OSError) as e:

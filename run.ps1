@@ -21,7 +21,7 @@ if (Split-Path -Path $python -Parent) {
     $python = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, $python))
 }
 
-# Kills the `serve` that holds `<books>/serving.lock`, and its worker, so the new one can start. The
+# Kills the `serve` that holds `<state>/serving.lock`, and its worker, so the new one can start. The
 # worker's batch in progress is lost; a started queue stays started.
 function Stop-RunningServer([string[]] $words) {
     $named = $file
@@ -34,13 +34,13 @@ function Stop-RunningServer([string[]] $words) {
     if ($words[$i] -cne 'serve' -or $words -contains '-h' -or $words -contains '--help') { return }
 
     $named = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($named)
-    $books = 'books'
+    $state = 'state'
     if (Test-Path -LiteralPath $named -PathType Leaf) {
-        try { $value = (Get-Content -LiteralPath $named -Raw -Encoding utf8 | ConvertFrom-Json).books }
+        try { $value = (Get-Content -LiteralPath $named -Raw -Encoding utf8 | ConvertFrom-Json).state }
         catch { return }  # `serve` reports the file
-        if ($value) { $books = $value }
+        if ($value) { $state = $value }
     }
-    $lock = [IO.Path]::Combine((Split-Path -Path $named -Parent), $books, 'serving.lock')
+    $lock = [IO.Path]::Combine((Split-Path -Path $named -Parent), $state, 'serving.lock')
     if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) { return }
     try { $id = [int] (Get-Content -LiteralPath $lock -Raw | ConvertFrom-Json).pid }
     catch { return }

@@ -56,11 +56,13 @@ def fetch(url, limit):
 
 
 class Finder:
-    """Searches the catalog stored in `root` and adds books to it."""
+    """Searches the catalog stored in `folder`, by default `root`, and adds books to `root`. `pc` is
+    the ID in the names of the staging folders."""
 
-    def __init__(self, root, *, fetch=fetch, now=time.time):
+    def __init__(self, root, folder=None, pc="", *, fetch=fetch, now=time.time):
         self.root = root
-        self.path = os.path.join(root, CATALOG_FILE)
+        self.pc = pc
+        self.path = os.path.join(folder or root, CATALOG_FILE)
         self._fetch = fetch
         self._now = now
         self._catalog = threading.Lock()  # one catalog download at a time
@@ -112,7 +114,7 @@ class Finder:
         if len(data) > most:
             raise GutenbergError(f"#{number} is larger than {most // (1024 * 1024)} MB")
         return upload.add(self.root, io.BytesIO(data), len(data), f"pg{number}.epub",
-                          source=f"Project Gutenberg #{number}")
+                          source=f"Project Gutenberg #{number}", pc=self.pc)
 
     def _refresh(self):
         """Downloads the catalog when it is missing or old; returns a warning when that failed."""

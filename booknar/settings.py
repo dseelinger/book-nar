@@ -17,9 +17,9 @@ from booknar.guard import ELITE
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILE = os.path.join(REPO, "settings.json")
 PROGRAMS = ("python", "ffmpeg")
-FOLDERS = ("base_model", "design_model", "speakers_model", "speakers_setup", "hf_home", "books")
+FOLDERS = ("base_model", "design_model", "speakers_model", "speakers_setup", "hf_home", "books", "state")
 FILES = ("pip_wheel",)
-DEFAULTS = {"hf_home": ".hf-home", "books": "books", "ffmpeg": "ffmpeg", "guarded_programs": [ELITE]}
+DEFAULTS = {"hf_home": ".hf-home", "books": "books", "state": "state", "ffmpeg": "ffmpeg", "guarded_programs": [ELITE]}
 
 
 class SettingsError(Exception):
@@ -134,6 +134,10 @@ class Settings:
     @property
     def books(self):
         return self.get("books")
+
+    @property
+    def state(self):
+        return self.get("state")
 
     @property
     def ffmpeg(self):

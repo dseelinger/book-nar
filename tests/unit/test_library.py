@@ -47,7 +47,8 @@ class Library(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = os.path.join(self.tmp.name, "books")
         os.makedirs(self.root)
-        self.runner = CountingRunner(jobs.Queue(self.root))
+        self.state = os.path.join(self.tmp.name, "state")
+        self.runner = CountingRunner(jobs.Queue(self.root, folder=self.state))
         self.api = web.Api(self.runner)
 
     def book(self, name, title, *, voice=True, done=(), complete=None):
@@ -160,8 +161,9 @@ class Delete(unittest.TestCase):
         self.assertEqual(sorted(self.books()), ["omoo", "typee"])
         status, view = self.delete("omoo")
         self.assertEqual((status, [b["book"] for b in view["books"]]), (200, ["typee"]))
-        self.assertEqual(sorted(os.listdir(self.root)), ["queue.json", "typee"])
-        self.assertEqual([j["book"] for j in jobs.Queue(self.root).jobs()], ["typee"])
+        self.assertEqual(sorted(os.listdir(self.root)), ["typee"])
+        self.assertEqual(os.listdir(self.state), ["queue.json"])
+        self.assertEqual([j["book"] for j in jobs.Queue(self.root, folder=self.state).jobs()], ["typee"])
         self.assertEqual(self.delete("omoo")[0], 404)
 
     def test_a_book_added_again_under_a_deleted_books_name_starts_with_nothing_done(self):
@@ -199,7 +201,7 @@ class Delete(unittest.TestCase):
             status, message = self.delete("omoo")
         self.assertEqual((status, message), (400, "omoo was not deleted: Access is denied. "
                                                   "Close any program that has one of its files open.\n"))
-        self.assertEqual(sorted(os.listdir(self.root)), ["omoo", "queue.json"])
+        self.assertEqual(sorted(os.listdir(self.root)), ["omoo"])
         self.assertEqual((self.books(), len(self.runner.queue.jobs())), (before, 1))
 
     def test_only_a_book_folder_can_be_deleted(self):
@@ -209,7 +211,7 @@ class Delete(unittest.TestCase):
         for name in ("notes", "queue.json", "..", "%2e%2e", "typee", ".omoo", "omoo/audio"):
             with self.subTest(name=name):
                 self.assertEqual(self.delete(name)[0], 404)
-        self.assertEqual(sorted(os.listdir(self.root)), ["notes", "omoo", "queue.json"])
+        self.assertEqual(sorted(os.listdir(self.root)), ["notes", "omoo"])
 
     def test_the_sweep_removes_only_what_a_killed_delete_left(self):
         self.book("omoo", "Omoo")

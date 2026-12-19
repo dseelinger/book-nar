@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 from booknar import desktop, inno, narration, runtime, settings, web
 
@@ -221,10 +222,10 @@ class Inno(unittest.TestCase):
             self.assertEqual(f.read(), os.path.join(self.tmp, "data", "Bücher"))
 
     def stop(self, answers, pid=None, exits=True):
-        books = os.path.join(self.tmp, "books")
-        os.makedirs(books, exist_ok=True)
+        state = os.path.join(self.tmp, "state")
+        os.makedirs(state, exist_ok=True)
         if pid is not None:
-            with open(os.path.join(books, web.LOCK), "w", encoding="utf-8") as f:
+            with open(os.path.join(state, web.LOCK), "w", encoding="utf-8") as f:
                 json.dump({"pid": pid, "since": 0}, f)
         answers = list(answers)
         posted, waited, now = [], [], [0.0]
@@ -239,15 +240,25 @@ class Inno(unittest.TestCase):
             waited.append(p)
             return exits
 
-        stopped = inno.stop(books, 8470, check=check, post=posted.append, wait=wait, clock=lambda: now[0],
+        stopped = inno.stop(state, 8470, check=check, post=posted.append, wait=wait, clock=lambda: now[0],
                             sleep=sleep, timeout=10)
         return stopped, posted, waited
 
     def test_stop_reads_the_pid_from_a_serving_lock_that_is_held(self):
-        books = os.path.join(self.tmp, "books")
-        os.makedirs(books)
-        with narration.locked(os.path.join(books, web.LOCK), lambda who: who):
-            self.assertEqual(inno.serving_pid(books), os.getpid())
+        state = os.path.join(self.tmp, "state")
+        os.makedirs(state)
+        with narration.locked(os.path.join(state, web.LOCK), lambda who: who):
+            self.assertEqual(inno.serving_pid(state), os.getpid())
+
+    def test_stop_looks_in_the_state_folder_the_settings_name_or_the_one_beside_them(self):
+        config = os.path.join(self.tmp, "settings.json")
+        for data, folder in (({}, "state"), ({"state": "elsewhere"}, "elsewhere")):
+            with self.subTest(data=data):
+                with open(config, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+                with mock.patch.object(inno, "stop", return_value=True) as stop:
+                    self.assertEqual(inno.main(["stop", "--settings", config]), 0)
+                stop.assert_called_once_with(os.path.join(self.tmp, folder), desktop.PORT)
 
     def test_stop_asks_the_server_to_quit_and_waits_for_its_process(self):
         stopped, posted, waited = self.stop(["book-nar", "book-nar", "book-nar", None], pid=4242)

@@ -1,4 +1,4 @@
-"""The narration queue, `<books>/queue.json`: jobs in the order they run, and whether the queue is started.
+"""The narration queue, `<state>/queue.json`: jobs in the order they run, and whether the queue is started.
 A new design or voices job goes ahead of the narration and speakers jobs.
 
 A narration job is `{"id", "book", "title", "chapters", "batch"}`: `book` is the book's folder
@@ -74,14 +74,15 @@ def _chapter_ids(b, chapters):
 
 
 class Queue:
-    """The queue held in `<root>/queue.json`. Safe to use from several threads. With `stored` false
+    """The queue of the books in `root`, held in `<folder>/queue.json`, `folder` being `root` by
+    default. Safe to use from several threads. With `stored` false
     it starts empty, never reads or writes that file, and refuses a change that would. With `gemma`
     false, `add` queues no speakers job, and the file's jobs that need the language model are kept
     there but left out of `jobs`, `first` and `move`'s positions, so they never run."""
 
-    def __init__(self, root, stored=True, gemma=True):
+    def __init__(self, root, stored=True, gemma=True, folder=None):
         self.root = os.path.realpath(root)
-        self.path = os.path.join(self.root, FILE)
+        self.path = os.path.join(os.path.realpath(folder) if folder else self.root, FILE)
         self.stored = stored
         self.gemma = gemma
         self._lock = threading.RLock()
@@ -293,6 +294,15 @@ class Queue:
             if len(kept) != len(self._jobs):
                 self._jobs = kept
                 self._save()
+
+    def drop_missing(self):
+        """Removes and returns the jobs whose book is not in the books folder."""
+        with self._lock:
+            gone = [j for j in self._jobs if not os.path.isfile(os.path.join(self.folder(j), book.FILE))]
+            if gone:
+                self._jobs = [j for j in self._jobs if j not in gone]
+                self._save()
+            return gone
 
     def move(self, job_id, index):
         """Moves a job to `index`, clamped to the queue."""

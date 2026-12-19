@@ -21,8 +21,8 @@ def empty(trash):
 
 
 def sweep(root):
-    """Removes the trash folders a killed server left in `root`. The caller holds the lock that
-    keeps every other server off `root`."""
+    """Removes the trash folders in `root`. One may belong to another PC's server, whose book is
+    already being deleted."""
     for entry in os.scandir(root):
         if entry.name.startswith(TRASH) and entry.is_dir(follow_symlinks=False):
             empty(entry.path)

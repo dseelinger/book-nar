@@ -237,6 +237,9 @@ books/
 *.bin
 *.pt
 
+# book-nar: this PC's queue, server lock and log
+/state/
+
 # book-nar: what `booknar setup` installs when the repository folder is its data folder
 /runtime/
 /runtime.tmp/

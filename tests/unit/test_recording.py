@@ -144,7 +144,7 @@ class Upload(unittest.TestCase):
         write_book(self.book_dir)
         self.decoded = []
         self.pcm = pcm_of([(PAUSE, 1.0), (SPEECH, 16.0), (PAUSE, 1.0)])
-        self.runner = FakeRunner(jobs.Queue(self.root))
+        self.runner = FakeRunner(jobs.Queue(self.root, folder=os.path.join(self.tmp.name, "state")))
         self.api = web.Api(self.runner, decoder=self.decode)
 
     def decode(self, path, start_s, name):
@@ -195,7 +195,7 @@ class Upload(unittest.TestCase):
         with wave.open(design.wav_path(self.book_dir, 4), "rb") as w:
             self.assertEqual((w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()),
                              (1, 2, 24000, round(16.62 * 24000)))
-        self.assertEqual(sorted(os.listdir(self.root)), ["moby-dick", "queue.json"])
+        self.assertEqual(sorted(os.listdir(self.root)), ["moby-dick"])
         status, again = self.call("POST", "/api/voice/design", {"book": "moby-dick", "description": DESCRIPTION,
                                                                 "ref_text": LINE, "language": "English"})
         self.assertEqual(again["seeds"], [5, 6, 7])
