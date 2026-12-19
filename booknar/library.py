@@ -8,6 +8,7 @@ A deleted book's folder is renamed into a trash folder in the books folder. Then
 removed from the state folder, and last the trash folder.
 """
 
+import collections
 import os
 import shutil
 import tempfile
@@ -23,12 +24,8 @@ def empty(trash):
     book in the books folder has its ID. What cannot be removed is left for `sweep`."""
     deleted = os.path.join(trash, TRASHED)
     try:
-        record = home.read(deleted)
-        if record and not home.having(os.path.dirname(trash), record["id"]):
-            work = home.folder(deleted)
-            shutil.rmtree(work, ignore_errors=True)
-            if os.path.isdir(work):
-                return  # `home.json` in the trash is what finds it again
+        if not home.remove_work(deleted, os.path.dirname(trash)):
+            return  # `home.json` in the trash is what finds them again
     except OSError:
         pass
     shutil.rmtree(trash, ignore_errors=True)
@@ -54,6 +51,7 @@ class Library:
     def __init__(self, root):
         self.root = root
         self._cache = {}  # folder name to (paths, their stamps, facts)
+        self._ids = {}  # folder name to (the stamp of its `home.json`, the book's ID)
 
     def view(self, queue):
         """`{"running", "active", "books"}` for `queue`, a `Runner.queue_view()`.
@@ -63,6 +61,8 @@ class Library:
         narration or speakers jobs runs, and `finding` while it is a speakers job. `review` is how
         many quotations have no speaker, 0 with speakers off. `play_only` is why this PC can only play
         the book, or None, and `elsewhere` is true when that is because it belongs to another PC.
+        `copying` is true while the book is being copied, and `refused` when it must not be changed or
+        copied (see `home.refusal`).
         """
         queued, active, finding = {}, set(), set()
         for position, job in enumerate(queue["jobs"], 1):
@@ -76,11 +76,16 @@ class Library:
             names = os.listdir(self.root)
         except FileNotFoundError:
             names = []
+        ids = {name: self._id(name) for name in names}
+        shared = collections.Counter(ids.values())
         books = []
         for name in names:
             facts = self._facts(name)
             if facts is not None:
-                books.append(dict(facts, queue=queued.get(name), active=name in active, finding=name in finding))
+                refused = (facts["play_only"] is not None or ids[name] is not None and shared[ids[name]] > 1
+                           or home.in_the_book(os.path.join(self.root, name)) is not None)
+                books.append(dict(facts, queue=queued.get(name), active=name in active, finding=name in finding,
+                                  copying=name in queue.get("copying", ()), refused=refused))
         books.sort(key=lambda b: (0, b["queue"]["position"]) if b["queue"]
                    else (1, b["title"].casefold(), b["book"]))
         return {"running": queue["running"], "active": queue["active"], "books": books}
@@ -98,6 +103,22 @@ class Library:
                           f"Close any program that has one of its files open.") from None
         self._cache.pop(name, None)
         return trash
+
+    def _id(self, name):
+        """The ID in the folder's `home.json`, or None when there is none that can be read."""
+        folder = os.path.join(self.root, name)
+        stamp = _stamp(os.path.join(folder, home.FILE))
+        if stamp is None:
+            return None
+        cached = self._ids.get(name)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        try:
+            found = home.read(folder)["id"]
+        except (OSError, TypeError):  # cannot be read, or gone meanwhile
+            return None
+        self._ids[name] = stamp, found
+        return found
 
     def _facts(self, name):
         cached = self._cache.get(name)

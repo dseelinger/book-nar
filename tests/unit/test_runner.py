@@ -110,10 +110,9 @@ class Runner(unittest.TestCase):
         self.workers = [Worker(), Worker()]
         r = self.runner()
         r.start()
-        wait_for(lambda: not self.queue.jobs() and r.status()["state"] == "idle")
+        wait_for(lambda: not self.queue.jobs() and not self.queue.running and r.status()["state"] == "idle")
         self.assertEqual(self.books(), ["typee", "moby-dick"])
         self.assertEqual(self.commands[1][self.commands[1].index("--batch") + 1], "4")
-        self.assertFalse(self.queue.running)
 
     def test_pause_lets_the_batch_in_progress_finish_and_keeps_the_job_first(self):
         self.queue.add("typee")

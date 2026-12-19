@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import time
 import uuid
 
@@ -166,6 +167,17 @@ def having(root, book_id):
     return sorted(found)
 
 
+def remove_work(book_dir, root):
+    """Removes the work files of the book `book_dir`, which is in a trash or staging folder, unless a
+    book in the books folder `root` has its ID. Returns False when some could not be removed."""
+    record = read(book_dir)
+    if record is None or having(root, record["id"]):
+        return True
+    work = folder(book_dir)
+    shutil.rmtree(work, ignore_errors=True)
+    return not os.path.isdir(work)
+
+
 def shared(book_dir):
     """Why the book is refused when another beside it has its ID, or None."""
     record = read(book_dir)
@@ -201,7 +213,7 @@ def refusal(book_dir):
     """Why the book must not be narrated or changed now, or None: one PC writes a book, and no finished
     sentence is generated again. A `home.json` that cannot be read is a reason."""
     try:
-        return shared(book_dir) or _in_the_book(book_dir) or play_only(book_dir)
+        return shared(book_dir) or in_the_book(book_dir) or play_only(book_dir)
     except OSError as e:
         return str(e)
 
@@ -222,7 +234,7 @@ def _without_work(book_dir):
     return f"This book is narrated, but its work files are not on this PC: {missing}. It can only be played here."
 
 
-def _in_the_book(book_dir):
+def in_the_book(book_dir):
     """Why a book with a `work/` in its own folder is refused, or None."""
     old = os.path.join(book_dir, WORK)
     if not os.path.isdir(old):

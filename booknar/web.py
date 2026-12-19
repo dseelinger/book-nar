@@ -22,8 +22,17 @@ adds book `n` as an upload does, unless it is still under US copyright.
 its jobs from the queue, then the book's work files from the state folder (see `home`). It is refused
 with 409 for a book of another PC, and while one of its jobs runs, another process narrates it or finds
 its speakers, or its work files are being moved. Any other request that changes a book is refused with
-409 while `home.refusal` gives a reason. The replies for the Library, Listen, Speakers and Voice pages
-have `play_only`, why this PC can only play the book, or None (see `home.play_only`).
+409 while `home.refusal` gives a reason.
+
+`POST /api/books/<book>/copy` with `{"title"}` copies the book under that title into a new folder (see
+`copying`) and answers `{"book", "title"}` once the copy is whole, which can take minutes. It is refused
+with 409 for a title that `copying.check_title` refuses, whenever `DELETE` would be refused, while
+`home.refusal` gives a reason, and while a request changes the book or a voice is recorded for it.
+During the copy, each request that changes or deletes the book is refused with 409, its jobs wait, and
+the Library gives it `copying` true.
+
+The replies for the Library, Listen, Speakers and Voice pages have `play_only`, why this PC can only play
+the book, or None (see `home.play_only`).
 
 What belongs to one PC is in its state folder (see `perpc`), so several PCs can share a books
 folder. One server at a time uses a state folder: it holds the lock file `<state>/serving.lock` (see
@@ -122,8 +131,8 @@ import time
 import urllib.parse
 import uuid
 
-from booknar import (cast, casting, design, encode, export, grouping, gutenberg, home, jobs, library, listen, narration,
-                     narrator, perpc, record, recording, runner, runtime, speakers, upload)
+from booknar import (cast, casting, copying, design, encode, export, grouping, gutenberg, home, jobs, library, listen,
+                     moving, narration, narrator, perpc, record, recording, runner, runtime, speakers, upload)
 from booknar.settings import Settings, SettingsError
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -134,7 +143,7 @@ STREAMED = ("/api/books", "/api/voice/sample")  # requests whose body is a file,
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 NEEDS_CARD = ("/api/start", "/api/narrate", "/api/queue", "/api/flag", "/api/voice/design", "/api/setup")
 JOB = re.compile(r"^/api/queue/(\d+)(/move)?$")
-BOOK = re.compile(r"^/api/books/([A-Za-z0-9][A-Za-z0-9._-]*)$")
+BOOK = re.compile(r"^/api/books/([A-Za-z0-9][A-Za-z0-9._-]*)(/copy)?$")
 LISTEN = re.compile(r"^/api/listen/([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(c\d+)|/audio/(\d{3,}\.opus)|/mp3/(\d{3,})\.mp3)?$")
 VOICE = re.compile(r"^/api/voice/([A-Za-z0-9][A-Za-z0-9._-]*)"
                    r"(?:/(narrator)\.wav|/candidates/(\d{1,9})\.wav|/(lines)|/voices/([0-9a-f]{64})\.wav)?$")
@@ -374,6 +383,12 @@ class Api:
         why = home.refusal(folder)
         if why:
             return text(409, why)
+        key = os.path.basename(folder)
+        try:
+            with self.runner.changing(key):
+                pass  # refused before the file is read
+        except runner.Busy as e:
+            return text(409, str(e))
         character = query.get("character", [None])[0]
         if character is not None:
             stored = cast.read(folder)
@@ -395,8 +410,11 @@ class Api:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         try:
-            record = self.queue.add_sample(book_name, lambda seed: design.add_recording(
-                folder, seed, clip, recording.SAMPLE_RATE, file=name, start_s=start_s, character=character))
+            with self.runner.changing(key):
+                record = self.queue.add_sample(book_name, lambda seed: design.add_recording(
+                    folder, seed, clip, recording.SAMPLE_RATE, file=name, start_s=start_s, character=character))
+        except runner.Busy as e:
+            return text(409, str(e))
         except (ValueError, OSError) as e:
             return text(400, str(e))
         return js(201, record)
@@ -411,8 +429,9 @@ class Api:
         if folder is None:
             raise design.DesignError(f"no book {name}")
         narration.check(folder)
-        return self.queue.add_sample(name, lambda seed: design.add_recorded(
-            folder, seed, pcm, recording.SAMPLE_RATE, character=character))
+        with self.runner.changing(os.path.basename(folder)):
+            return self.queue.add_sample(name, lambda seed: design.add_recorded(
+                folder, seed, pcm, recording.SAMPLE_RATE, character=character))
 
     def record(self, path, data, local):
         """Starts or cancels a recording from Windows. Refused unless the request comes from this PC."""
@@ -434,8 +453,9 @@ class Api:
             if stored is None or cast.character(stored, character) is None:
                 return text(404, f"the cast has no character {character!r}")
         try:
-            return js(202, self.recorder.start(name, character))
-        except record.Busy as e:
+            with self.runner.changing(os.path.basename(folder)):
+                return js(202, self.recorder.start(name, character))
+        except (record.Busy, runner.Busy) as e:
             return text(409, str(e))
 
     def find(self, query):
@@ -622,8 +642,19 @@ class Api:
         return js(202, self.status())
 
     def change(self, method, path, data):
+        """Answers a request that changes something. One for a book is refused while `home.refusal` gives
+        a reason or the book is being copied."""
         if method == "POST" and path in NEEDS_CARD:
             self.refuse_without_card()
+        m = SPEAKERS.match(path)
+        folder = self.book_folder(m.group(1) if m else data.get("book")) if method == "POST" else None
+        if folder is None:
+            return self.apply(method, path, data)
+        with self.runner.changing(os.path.basename(folder)):
+            narration.check(folder)
+            return self.apply(method, path, data)
+
+    def apply(self, method, path, data):
         if method == "POST" and path == "/api/quit" and self.stop_server is not None:
             return self.quit()
         if method == "POST" and path == "/api/setup" and self.setup is not None:
@@ -634,10 +665,6 @@ class Api:
                 self.llm_setup.stop()
             return js(200, self.status())
         m = SPEAKERS.match(path)
-        if method == "POST":
-            folder = self.book_folder(m.group(1) if m else data.get("book"))
-            if folder is not None:
-                narration.check(folder)
         if m and m.group(5) and method == "POST":
             return self.speakers_change(m.group(1), m.group(5), data)
         if method == "POST" and path in ("/api/start", "/api/narrate", "/api/voice/design"):
@@ -683,8 +710,10 @@ class Api:
         if method == "POST" and path == "/api/narrate":
             return self.narrate(data.get("book"), data.get("chapters"))
         m = BOOK.match(path)
-        if m and method == "DELETE":
+        if m and method == "DELETE" and not m.group(2):
             return self.delete_book(m.group(1))
+        if m and method == "POST" and m.group(2):
+            return self.copy_book(m.group(1), data.get("title"))
         m = JOB.match(path)
         if m:
             job_id = int(m.group(1))
@@ -741,13 +770,37 @@ class Api:
             why = home.elsewhere(folder)
             if why:
                 raise narration.Refused(why)
+            name = os.path.basename(folder)
+            with self.runner.changing(name):
+                held = narration.holder(folder) or speakers.holder(folder)
+                if held:
+                    raise runner.Busy(held)
+                trash = self.runner.remove_book(name, lambda: self.library.discard(name))
+        library.empty(trash)
+        return js(200, self.library.view(self.runner.queue_view()))
+
+    def copy_book(self, name, title):
+        """Copies the book `name` under `title`. Holds no lock that the requests for other books take."""
+        folder = self.book_folder(name)
+        if folder is None:
+            raise jobs.NotFound(f"no book {name}")
+        title = copying.check_title(title)
+        name = os.path.basename(folder)
+        narration.check(folder)
+        recorded = self.recorder.status()
+        if recorded["state"] == record.RECORDING and self.book_folder(recorded["book"]) == folder:
+            raise runner.Busy("a voice is being recorded for the book; cancel it or wait for it to end")
+        with self.runner.copying(name) as stopped:
             held = narration.holder(folder) or speakers.holder(folder)
             if held:
                 raise runner.Busy(held)
-            name = os.path.basename(folder)
-            trash = self.runner.remove_book(name, lambda: self.library.discard(name))
-        library.empty(trash)
-        return js(200, self.library.view(self.runner.queue_view()))
+            try:
+                made = copying.copy(self.queue.root, folder, title, pc=self.pc, stopped=stopped)
+            except moving.Stopped:
+                raise runner.Busy(f"book-nar is quitting; {name} was not copied") from None
+            except OSError as e:
+                raise OSError(f"{name} was not copied: {e.strerror or e}") from None
+        return js(201, {"book": made, "title": title})
 
     def speakers_install(self):
         """`llm_setup`, or None while `speakers_setup` names the install to use."""
@@ -940,9 +993,11 @@ class Api:
             with self._narrators:
                 for name in sorted(self._awaiting):
                     try:
-                        if self.book_folder(name) is not None:
-                            self.queue_speakers(name)
-                    except narration.Held:
+                        folder = self.book_folder(name)
+                        if folder is not None:
+                            with self.runner.changing(os.path.basename(folder)):
+                                self.queue_speakers(name)
+                    except (narration.Held, runner.Busy):
                         continue
                     except (ValueError, OSError) as e:
                         sys.stderr.write(f"booknar serve: {name}: speakers were not queued: {e}\n")
@@ -1330,7 +1385,7 @@ def serve(host, port, *, books, state, config=None, model=None, server_class=Ser
                 print(f"serving http://{shown}:{port}/ without narration: {refusal}", flush=True)
             if not loopback:
                 print(f"the page has no login: anyone who can reach {shown}:{port} can start and stop narration, "
-                      f"add and delete books, change the books folder, set up narration and quit book-nar",
+                      f"add, copy and delete books, change the books folder, set up narration and quit book-nar",
                       flush=True)
             if refusal is None:
                 run.run()

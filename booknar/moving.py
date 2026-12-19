@@ -18,7 +18,7 @@ SPEAKERS_LOCK = "attributing.lock"  # in `speakers/`, where an earlier version h
 
 
 class Stopped(Exception):
-    """`stopped()` was true during a copy; the old folder is whole."""
+    """`stopped()` was true during a copy; the folder copied from is whole."""
 
 
 def waiting(root, also=()):
@@ -105,12 +105,18 @@ def _move(old, new, stopped):
 
 
 def _copy(old, temp, stopped):
-    """Copies every file of `old` to the new folder `temp`, each flushed to disk with its times kept."""
+    """Copies every file of `old` to the new folder `temp`."""
     os.makedirs(temp)
-    for name in _files(old):
+    copy_files(old, temp, _files(old), stopped)
+
+
+def copy_files(old, new, names, stopped):
+    """Copies the files `names`, paths relative to the folder `old`, to the folder `new`, each flushed to
+    disk with its times kept. Raises `Stopped` when `stopped()`, checked before each file, is true."""
+    for name in names:
         if stopped():
             raise Stopped
-        source, target = os.path.join(old, name), os.path.join(temp, name)
+        source, target = os.path.join(old, name), os.path.join(new, name)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(source, "rb") as src, open(target, "wb") as f:
             shutil.copyfileobj(src, f, 1 << 20)

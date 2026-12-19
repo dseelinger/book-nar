@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+- Added: **Copy** on a book's card in the Library makes a second, independent book under a title you
+  give, such as "Moby-Dick (copy)". The copy has the text, the voices, the speakers, the samples, the
+  flags and the audio of the book as it is, and no finished sentence is narrated again. Changing,
+  narrating or deleting one of the two leaves the other as it was. While a book is being copied it can
+  be played, but not narrated, changed or deleted, and its jobs in the queue wait. A book that is being
+  narrated can be copied after **Pause narration**. A book of another PC cannot be copied.
+
 - Changed: PCs that share a books folder, for example through OneDrive, no longer narrate or change the
   same book. A book belongs to the first PC that queues a job for it. Every other PC plays it,
   downloads its MP3s and can use its voices in its own books; its pages say "This book is narrated on

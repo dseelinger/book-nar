@@ -20,6 +20,9 @@ Before the thread takes a job it moves the work files that an earlier version le
 folders (see `moving`). A book that could not be moved, or that shares its ID with another, has its
 jobs refused.
 
+While a book is copied (see `copying`), its first job waits, with the state "copying", and so do the
+jobs behind it.
+
 A voices job runs two workers, one after the other: the speakers worker, where the language model
 describes each character's voice, then the design worker, which makes every character's samples. Each
 has its own guard and free-memory checks, and one with nothing left to make is not started. Then each
@@ -36,6 +39,7 @@ first narration or speakers job.
 """
 
 import collections
+import contextlib
 import datetime
 import os
 import sys
@@ -51,6 +55,7 @@ PROBE_S = 5
 HELD = (jobs.NARRATE, jobs.SPEAKERS)  # the kinds that wait for a started queue and yield to the others
 GIVE_TRIES = 20  # tries to give a voice while another handle holds the book's narration lock
 GIVE_RETRY_S = 0.25
+COPIED = "the book is being copied; wait until the copy is finished"
 
 
 class Busy(Exception):
@@ -137,6 +142,8 @@ class Runner:
         self._process = None
         self._job = None
         self._moving = None  # the book whose work files are being moved
+        self._copying = set()  # the books being copied
+        self._changing = collections.Counter()  # book to how many requests are changing it
         self._not_moved = {}  # book to the last message that its files were not moved
         self._shown = None  # the job the progress figures belong to
         self._state = "idle"
@@ -238,22 +245,64 @@ class Runner:
 
     def remove_book(self, book, discard):
         """Calls `discard()`, then removes the jobs of `book` from the queue, and returns what
-        `discard` returned. Refused while one of those jobs runs or the book's work files are being
-        moved. No job starts in between."""
+        `discard` returned. Refused while one of those jobs runs, the book is being copied or its work
+        files are being moved. No job starts in between."""
         with self._lock:
-            if self._moving == book:
-                raise Busy("the book's work files are being moved; delete it when that is done")
-            if self._job is not None and self._shown["book"] == book:
-                raise Busy("a job for the book is running; pause or stop it first")
+            self._refuse_in_use(book)
             result = discard()
             self.queue.remove_book(book)
             return result
+
+    def _refuse_in_use(self, book):
+        if book in self._copying:
+            raise Busy(COPIED)
+        if self._moving == book:
+            raise Busy("the book's work files are being moved; try again when that is done")
+        if self._job is not None and self._shown["book"] == book:
+            raise Busy("a job for the book is running; pause or stop it first")
+
+    @contextlib.contextmanager
+    def copying(self, book):
+        """Marks `book` as being copied for the `with` block: no job of it starts, and `changing` and
+        `remove_book` refuse it. Refused as `remove_book` is, and while a request changes the book.
+        Gives a function that is true once the copy must stop, because the server is."""
+        with self._lock:
+            self._refuse_when_quitting()
+            self._refuse_in_use(book)
+            if self._changing[book]:
+                raise Busy("the book is being changed; try again when that is done")
+            self._copying.add(book)
+        try:
+            yield self._leaving
+        finally:
+            with self._lock:
+                self._copying.remove(book)
+                if self._state == "copying":
+                    self._state = "idle"
+                    self._go.set()
+
+    @contextlib.contextmanager
+    def changing(self, book):
+        """Keeps `book` from being copied for the `with` block. Refused while it is being copied."""
+        with self._lock:
+            if book in self._copying:
+                raise Busy(COPIED)
+            self._changing[book] += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._changing[book] -= 1
+                if not self._changing[book]:
+                    del self._changing[book]
 
     def _halt_job(self, how, keep_running=False):
         with self._lock:
             if not keep_running:
                 self.queue.set_running(False)
                 self._go.clear()
+                if self._state == "copying":
+                    self._state = {"pause": "paused", "stop": "stopped"}[how]
             if self._job is None or self._halt == "stop":
                 return
             self._halt = how
@@ -279,6 +328,8 @@ class Runner:
                 with self._lock:
                     if self._closing or self._quitting:
                         return
+                    if name in self._copying:
+                        continue
                     if not os.path.isfile(os.path.join(folder, book.FILE)):  # deleted meanwhile
                         continue
                     self._moving = name
@@ -313,6 +364,10 @@ class Runner:
                         self.queue.set_running(False)
                     self._go.clear()
                     self._state = "idle"
+                    continue
+                if job["book"] in self._copying:  # `copying` sets `_go` again
+                    self._go.clear()
+                    self._state = "copying"
                     continue
                 self._job, self._shown, self._halt, self._process = job["id"], job, None, None
                 self._plan = self._batch = self._batch_text = self._batch_size = None
@@ -581,4 +636,5 @@ class Runner:
 
     def queue_view(self):
         with self._lock:
-            return {"running": self.queue.running, "active": self._job, "jobs": self.queue.jobs()}
+            return {"running": self.queue.running, "active": self._job, "jobs": self.queue.jobs(),
+                    "copying": sorted(self._copying)}

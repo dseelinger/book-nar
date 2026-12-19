@@ -65,6 +65,7 @@ const STATES = {
   idle: "Idle",
   running: "Running",
   waiting: "Waiting for a guarded program to exit",
+  copying: "Waiting for a book to be copied",
   pausing: "Pausing: finishing the batch in progress",
   stopping: "Stopping",
   paused: "Paused",
@@ -250,13 +251,14 @@ function showNow(s, q, books) {
   const design = makesSamples(data);
   const speakers = data.kind === "speakers";
   const title = entry ? entry.title : data.title;
-  const live = ["running", "waiting", "pausing", "stopping"].includes(state);
+  const live = ["running", "waiting", "copying", "pausing", "stopping"].includes(state);
   let line = "Narration is paused";
   if (state === "running") {
     line = voices ? `Making voices for the characters of ${title}`
       : design ? `Making voice samples for ${title}` : speakers ? "Finding who speaks each line" : "Being narrated now";
   }
   else if (state === "waiting") line = `Waiting for ${data.guarded.join(" and ") || "a guarded program"} to close`;
+  else if (state === "copying") line = "Waiting for the copy of the book to be finished";
   else if (state === "pausing" || state === "stopping") {
     line = `Pausing after this ${speakers ? "chapter" : voices ? "voice" : "batch"}`;
   }
@@ -301,7 +303,7 @@ function showNow(s, q, books) {
 
   $("now-listen").hidden = design || !entry || !entry.chapters.complete;
   $("now-listen").onclick = () => openListen(entry.book);
-  $("pause").hidden = !(state === "waiting" || (state === "running" && (!design || data.started)));
+  $("pause").hidden = !(state === "waiting" || state === "copying" || (state === "running" && (!design || data.started)));
   $("stop").hidden = !["running", "waiting", "pausing"].includes(state);
   $("start").hidden = live;
 }
@@ -329,7 +331,11 @@ function bookCard(b, queued, q) {
   let status;
   let kind = "";
   const actions = [];
-  if (b.play_only) {
+  if (b.copying) {
+    status = "Being copied";
+    kind = "warn";
+    if (b.chapters.complete) actions.push(listenButton());
+  } else if (b.play_only) {
     [status, kind] = listenStatus(b);
     if (b.chapters.complete) actions.push(listenButton());
   } else if (noCard) {
@@ -371,7 +377,8 @@ function bookCard(b, queued, q) {
     actions.push(voiceButton("Change voice"));
   }
   actions.push(button("Speakers", () => showView("speakers", b.book), "link-button"));
-  if (!b.active && !b.elsewhere) actions.push(button("Delete", () => deleteBook(b), "link-button danger"));
+  if (!b.active && !b.copying && !b.refused) actions.push(button("Copy", () => askCopy(b), "link-button"));
+  if (!b.active && !b.copying && !b.elsewhere) actions.push(button("Delete", () => deleteBook(b), "link-button danger"));
   const art = cover(b.title, b.author, el("div"));
   art.setAttribute("aria-hidden", "true");
   const row = el("div", null, "book-actions");
@@ -402,6 +409,28 @@ function bookCard(b, queued, q) {
     card.append(controls);
   }
   return card;
+}
+
+// Asks for the copy's title.
+function askCopy(b) {
+  $("copy-name").textContent = `Copy “${b.title}”`;
+  $("copy-title").value = `${b.title} (copy)`;
+  $("copy-form").onsubmit = (event) => {
+    event.preventDefault();
+    $("copy").close();
+    copyBook(b.book, $("copy-title").value);
+  };
+  $("copy").showModal();
+  $("copy-title").select();
+}
+
+// The server answers once the copy is whole; meanwhile the book's card says that it is being copied.
+function copyBook(book, title) {
+  change(() => {
+    const copied = api("POST", `/api/books/${encodeURIComponent(book)}/copy`, { title });
+    refresh();
+    return copied;
+  });
 }
 
 function deleteBook(b) {
@@ -635,6 +664,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("pause").onclick = () => change(() => api("POST", "/api/pause"));
   $("stop").onclick = () => change(() => api("POST", "/api/stop"));
   $("quit").onclick = quit;
+  $("copy-cancel").onclick = () => $("copy").close();
   $("setup-start").onclick = () => {
     if (!confirm(`Download about 11 GB of PyTorch and Qwen3-TTS into ${$("setup-folder").textContent}? `
       + "Its settings.json will then name the Python and the models that setup installs.")) return;

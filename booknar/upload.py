@@ -12,17 +12,18 @@ import tempfile
 import threading
 import unicodedata
 
-from booknar import book, importer
+from booknar import atomic, book, home, importer
 
 MAX_BYTES = {".txt": 16 * 1024 * 1024, ".epub": 50 * 1024 * 1024, ".docx": 50 * 1024 * 1024}
 CHUNK = 1 << 20
 STAGING = ".booknar-upload-"
+STAGED = "book"  # the new book's folder in a staging folder
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DEVICES = {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(10))}
 SLUG_LENGTH = 60
 
-# One import at a time: each holds its whole file in memory, and two must not take one folder name.
-_importing = threading.Lock()
+# One import at a time: each holds its whole file in memory, and two books must not take one folder name.
+importing = threading.Lock()
 
 
 class UploadError(ValueError):
@@ -73,36 +74,50 @@ def add(root, stream, length, name, *, title=None, author=None, source=None, fol
         raise UploadError(book.DOC_REFUSED)
     if extension not in MAX_BYTES:
         raise UploadError("a book is added from a .txt, .epub or .docx file")
-    folder = _line(folder)
+    folder = one_line(folder)
     if folder and not folder_name(folder):
         raise UploadError(f"{folder}: not a folder name")
     held = staging(root, pc)
     try:
         path = os.path.join(held, "upload" + extension)
         receive(stream, length, path)
-        made = os.path.join(held, "book")
-        with _importing:
+        made = os.path.join(held, STAGED)
+        with importing:
             try:
-                b, _ = importer.import_file(path, made, title=_line(title), author=_line(author),
-                                            source=_line(source) or name)
+                b, _ = importer.import_file(path, made, title=one_line(title), author=one_line(author),
+                                            source=one_line(source) or name)
             except ValueError as e:
                 message = str(e).replace(path, name)
                 raise UploadError(re.sub(r"give --(title|author)", lambda m: f"fill in {m[1].title()}",
                                          message)) from None
-            return _place(made, root, folder or slug(b["title"])), b
+            return place(made, root, folder or slug(b["title"])), b
     finally:
         shutil.rmtree(held, ignore_errors=True)
 
 
 def sweep(root, pc):
-    """Removes the staging folders a killed server of the PC `pc` left in `root`. The caller holds
-    that PC's server lock."""
+    """Removes the staging folders a killed server of the PC `pc` left in `root`, with the work files
+    of a copy staged there. The caller holds that PC's server lock."""
     for entry in os.scandir(root):
         if entry.name.startswith(f"{STAGING}{pc}-") and entry.is_dir(follow_symlinks=False):
-            shutil.rmtree(entry.path, ignore_errors=True)
+            discard(entry.path)
 
 
-def _line(value):
+def discard(held):
+    """Removes the staging folder `held`, and first the work files of a copy staged in it. When those
+    cannot be removed, or another program holds the `home.json` that finds them, the folder is left for
+    `sweep`."""
+    try:
+        if not home.remove_work(os.path.join(held, STAGED), os.path.dirname(held)):
+            return
+    except PermissionError:
+        return
+    except OSError:
+        pass
+    shutil.rmtree(held, ignore_errors=True)
+
+
+def one_line(value):
     """`value` as one line without control characters, or None when nothing is left."""
     kept = "".join(c for c in " ".join((value or "").split()) if unicodedata.category(c) not in ("Cc", "Cs"))
     return kept or None
@@ -110,7 +125,7 @@ def _line(value):
 
 def file_name(name):
     """The last part of the path the sender gave, as one line."""
-    return _line(name.replace("\\", "/").rsplit("/", 1)[-1]) or ""
+    return one_line(name.replace("\\", "/").rsplit("/", 1)[-1]) or ""
 
 
 def _extension(name):
@@ -128,8 +143,9 @@ def receive(stream, length, path):
             length -= len(chunk)
 
 
-def _place(made, root, wanted):
-    """Renames the folder `made` to `wanted` in `root`, numbered while taken; returns the name."""
+def place(made, root, wanted):
+    """Renames the folder `made` to `wanted` in `root`, numbered while taken; returns the name. The
+    caller holds `importing`."""
     number = 1
     while True:
         name = wanted if number == 1 else f"{wanted}-{number}"
@@ -137,6 +153,6 @@ def _place(made, root, wanted):
         if not os.path.lexists(target):
             if os.path.dirname(os.path.realpath(target)) != root:
                 raise UploadError(f"{name}: not a folder name")
-            os.rename(made, target)
+            atomic.rename(made, target)
             return name
         number += 1

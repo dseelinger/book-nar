@@ -1,3 +1,4 @@
+import contextlib
 import email.message
 import io
 import json
@@ -42,6 +43,16 @@ class FakeRunner:
         result = discard()
         self.queue.remove_book(book)
         return result
+
+    @contextlib.contextmanager
+    def copying(self, book):
+        if any(j["id"] == self.active and j["book"] == book for j in self.queue.jobs()):
+            raise runner.Busy("a job for the book is running")
+        yield lambda: False
+
+    @contextlib.contextmanager
+    def changing(self, book):
+        yield
 
     def status(self):
         figures = {} if self.job is None else {"job": self.job, "progress": self.progress}

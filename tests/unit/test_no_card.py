@@ -175,7 +175,7 @@ class QueueFile(Books):
         with contextlib.redirect_stdout(io.StringIO()):
             web.serve("127.0.0.1", 8470, books=self.root, state=self.state, server_class=Server, runner_class=real,
                       card_check=lambda: (REASON, REASON))
-        self.assertEqual(replies, [{"running": False, "active": None, "jobs": []}, 200, 202])
+        self.assertEqual(replies, [{"running": False, "active": None, "jobs": [], "copying": []}, 200, 202])
         self.assertFalse(os.path.exists(os.path.join(self.root, "moby-dick")))
         with open(queue.path, "rb") as f:
             self.assertEqual(f.read(), before)

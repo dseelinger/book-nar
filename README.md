@@ -288,6 +288,7 @@ line, the actions for that status and **Speakers**:
 |---|---|---|
 | Finding speakers | the book's speakers job is running | **Listen** once a chapter is ready, and **Change voice** or **Choose a voice** |
 | N lines to review, under the status | speakers are on and N quotations have no speaker | it opens **Speakers** |
+| Being copied | a copy of the book is being made | **Listen** once a chapter is ready |
 | Needs a voice | the book has no narrator | **Choose a voice** opens **Voice** on it |
 | Narrating · 3 of 135 ready | its job is running; 3 chapters can be played | **Listen** |
 | Up next, or In line, 3rd | it waits in the queue | **Listen** once a chapter is ready, and **Change voice** |
@@ -312,7 +313,22 @@ Front matter is not counted. Books in the queue come first, in the order they ru
 **Move down** and, unless the book is being narrated, **Remove from queue**. The queue is kept in
 `queue.json` in the state folder.
 
-Every card has **Delete**, except the book being narrated and a book of another PC. After a confirmation it removes the
+Every card has **Copy**, except that of the book being narrated and of a book that this PC may not
+change, such as one of another PC. It asks for a title, filled in with the book's title and "(copy)", and
+makes a second book under that title, in a folder of its own. The copy has everything the book has at
+that moment: its text, its voices, samples and speakers, every sentence narrated so far with its flags,
+and its audio. It is not in the queue, and the run logs and the files in `mp3/` are not copied. After
+that the two are independent: changing, narrating or deleting one leaves the other as it was. Each
+needs its own disk space.
+
+A book with 308 MB of work files took 6 to 17 seconds to copy on one drive. Until the copy is finished,
+the book's card says **Being copied**, and the book can be played but not narrated, changed or deleted.
+When the queue reaches one of its jobs, the job waits for the copy. Copy is refused while one of the
+book's jobs runs, another process narrates it or finds its speakers, or a voice is being recorded for
+it; after **Pause narration** it can be copied. A copy that fails is removed, and one that was not
+finished when book-nar stopped is removed at the next start.
+
+Every card has **Delete**, except the book being narrated or copied and a book of another PC. After a confirmation it removes the
 book's folder from the books folder, with its text, its voice, its samples and every chapter
 narrated so far, removes the book's work files, and takes the book out of the queue. Nothing is kept, so a book added
 again is narrated from its first sentence. Delete is refused while voice samples are being made for
@@ -546,7 +562,7 @@ theirs, or `narrator`; casting is on the page only, where the voices can be hear
 
 The server listens on `127.0.0.1` and answers only requests addressed to `localhost` or
 `127.0.0.1`. `--host` listens on another address, such as the machine's Tailscale address, and
-`--port` changes the port. The page has no login, so anyone who can reach it can add and delete
+`--port` changes the port. The page has no login, so anyone who can reach it can add, copy and delete
 books and control narration, and `serve` prints a warning when `--host` is not a loopback address.
 
 The books' work files, the queue, the server's lock and log, the Gutenberg catalog and `pc.json`,
@@ -560,8 +576,9 @@ already in use also exits with code 1.
 
 A book's work files are in `books/<id>` in the state folder: `work/`, with the clips and the records
 of what is done, and `runs/`, with the logs. `home.json` in the book's folder holds that ID and the
-PC that has the work files, so the book's folder can be renamed or moved. When two books have the
-same ID, because a folder was copied, neither is narrated or changed until one of them is deleted.
+PC that has the work files, so the book's folder can be renamed or moved. A folder copied by hand has the
+same ID as the original, and neither of the two is narrated or changed until one of them is deleted.
+**Copy** on the Library page gives the copy its own ID and work files.
 
 An earlier version kept `work/` and `runs/` in the book's folder. A server that can narrate moves
 them to the state folder after it starts and before it takes a job, for the books in the books folder

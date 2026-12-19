@@ -82,6 +82,16 @@
       <p id="folder-restart" role="status" hidden></p>
     </div>
     <div id="books-grid" class="books"></div>
+    <dialog id="copy" class="copy" aria-labelledby="copy-name">
+      <form id="copy-form">
+        <h3 id="copy-name"></h3>
+        <label>Title of the copy
+          <input id="copy-title" required maxlength="1000" autocomplete="off">
+        </label>
+        <button type="submit" class="primary">Copy</button>
+        <button type="button" id="copy-cancel">Cancel</button>
+      </form>
+    </dialog>
 
     <details class="details needs-gpu">
       <summary>Details</summary>
