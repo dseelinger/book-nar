@@ -4,8 +4,9 @@ import json
 import os
 import unittest
 
-from booknar import gpu, jobs, runtime, settings, web
+from booknar import cast, gpu, jobs, runtime, settings, web
 from tests.unit.test_no_card import Books, answers, call, snapshot
+from tests.unit.test_jobs import write_book
 from tests.unit.test_runtime import FakeRun, SetupCase
 from tests.unit.test_web import FakeRunner
 
@@ -85,6 +86,36 @@ class Refused(Books):
         status, _ = call(self.api(), "POST", "/api/voice/design",
                          {"book": "moby-dick", "description": "low", "ref_text": "a line", "language": "English"})
         self.assertEqual(status, 201)
+
+
+class Queued(Books):
+    def setUp(self):
+        super().setUp()
+        cast.set_speakers(self.book, True)
+
+    def test_narrating_a_book_with_speakers_on_queues_no_speakers_job(self):
+        queue = jobs.Queue(self.root, gemma=False)
+        queue.add("moby-dick")
+        self.assertEqual([jobs.kind(j) for j in queue.jobs()], [jobs.NARRATE])
+
+    def test_queued_gemma_jobs_stay_in_the_file_and_the_narration_behind_them_is_first(self):
+        able = jobs.Queue(self.root)
+        able.add("moby-dick")
+        able.add_design("moby-dick", "", "a line", "English")
+        queue = jobs.Queue(self.root, gemma=False)
+        self.assertEqual(jobs.kind(queue.first()), jobs.NARRATE)
+        self.assertEqual(len(queue.jobs()), 1)
+        queue.set_running(True)
+        self.assertEqual(len(jobs.Queue(self.root).jobs()), 3)
+
+    def test_a_job_moves_among_the_listed_jobs(self):
+        write_book(os.path.join(self.root, "other"))
+        able = jobs.Queue(self.root)
+        able.add("moby-dick")
+        able.add("other")
+        queue = jobs.Queue(self.root, gemma=False)
+        queue.move(queue.jobs()[1]["id"], 0)
+        self.assertEqual([j["book"] for j in queue.jobs()], ["other", "moby-dick"])
 
 
 if __name__ == "__main__":

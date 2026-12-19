@@ -60,6 +60,11 @@ def _seeds(job):
     return [s for c in job["characters"] for s in c["seeds"]] if kind(job) == VOICES else []
 
 
+def _needs_gemma(job):
+    """Whether the job loads the language model, or may."""
+    return kind(job) in (SPEAKERS, VOICES) or kind(job) == DESIGN and not job["description"]
+
+
 def _chapter_ids(b, chapters):
     """The IDs of the chapters a `--chapters` value selects, or none when it no longer fits the book."""
     try:
@@ -70,12 +75,15 @@ def _chapter_ids(b, chapters):
 
 class Queue:
     """The queue held in `<root>/queue.json`. Safe to use from several threads. With `stored` false
-    it starts empty, never reads or writes that file, and refuses a change that would."""
+    it starts empty, never reads or writes that file, and refuses a change that would. With `gemma`
+    false, `add` queues no speakers job, and the file's jobs that need the language model are kept
+    there but left out of `jobs`, `first` and `move`'s positions, so they never run."""
 
-    def __init__(self, root, stored=True):
+    def __init__(self, root, stored=True, gemma=True):
         self.root = os.path.realpath(root)
         self.path = os.path.join(self.root, FILE)
         self.stored = stored
+        self.gemma = gemma
         self._lock = threading.RLock()
         self._jobs, self._running, self._next = self._load()
 
@@ -99,13 +107,16 @@ class Queue:
         atomic.write_json(self.path, {"format": FORMAT, "version": VERSION, "running": self._running,
                                       "next_id": self._next, "jobs": self._jobs})
 
+    def _shown(self):
+        return [j for j in self._jobs if self.gemma or not _needs_gemma(j)]
+
     def jobs(self):
         with self._lock:
-            return copy.deepcopy(self._jobs)
+            return copy.deepcopy(self._shown())
 
     def first(self):
         with self._lock:
-            return copy.deepcopy(self._jobs[0]) if self._jobs else None
+            return next(iter(self.jobs()), None)
 
     @property
     def running(self):
@@ -162,7 +173,7 @@ class Queue:
         with self._lock:
             covered = set().union(*(_chapter_ids(b, j["chapters"]) for j in self._jobs
                                     if kind(j) == SPEAKERS and j["book"] == rel))
-            if waiting - covered:
+            if self.gemma and waiting - covered:
                 self._jobs.append({"id": self._next, "kind": SPEAKERS, "book": rel, "title": b["title"],
                                    "chapters": chapters})
                 self._next += 1
@@ -289,7 +300,10 @@ class Queue:
             raise QueueError("index must be a whole number")
         with self._lock:
             job = self._jobs.pop(self._index(job_id))
-            self._jobs.insert(max(0, min(index, len(self._jobs))), job)
+            shown = self._shown()
+            index = max(0, index)
+            at = self._jobs.index(shown[index]) if index < len(shown) else len(self._jobs)
+            self._jobs.insert(at, job)
             self._save()
 
     def _index(self, job_id):

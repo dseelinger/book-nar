@@ -2058,6 +2058,7 @@ function showFinding(view) {
   if (noCard || noGemma) {
     state = !view.on ? "Speakers are off: the narrator reads every line."
       : view.waiting ? `Speakers are not found for ${left}.` : state;
+    if (noGemma && view.on && view.waiting) state += " A chapter waiting for them is not narrated until you turn off speakers.";
   } else if (downloading) {
     state = view.awaiting ? "Downloading the speaker model. Speakers are found when it finishes."
       : "Setting up the speaker model.";

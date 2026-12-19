@@ -88,7 +88,8 @@ folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 `runtime.serve_refusals`), and `/api/status` gives the answers as `narration` and `gemma`, each
 `{"able", "reason"}`. When the card cannot run Gemma, `find` and `voices` under
 `/api/speakers/<book>/`, and `/api/voice/design` with an empty description, are 409 with the reason
-and change nothing. When it cannot narrate, each request
+and change nothing, and the queue's jobs that need Gemma are neither listed nor run (see
+`jobs.Queue`). When it cannot narrate, each request
 that queues GPU work or runs setup is 409 with the reason and changes nothing: `/api/start`,
 `/api/narrate`, `/api/queue`, `/api/flag`, `/api/voice/design`, `/api/setup`, and `find` and
 `voices` under `/api/speakers/<book>/`. `reassign` then queues nothing, and `queue.json` is neither
@@ -1266,7 +1267,8 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
             raise OSError(f"cannot listen on {shown}:{port}: {e.strerror or e}; nothing started") from None
         try:
             refusal, gemma = (card_check or runtime.serve_refusals)()
-            run = runner_class(jobs.Queue(books, stored=refusal is None), config=config, model=model)
+            queue = jobs.Queue(books, stored=refusal is None, gemma=gemma is None)
+            run = runner_class(queue, config=config, model=model)
             loopback = is_loopback(host)
             data = os.path.dirname(config.path)
             setup = runtime.SetupJob(data, [sys.executable, "-B", "-m", "booknar", "--settings", config.path,

@@ -437,7 +437,9 @@ queue** are hidden on **Speakers**. Speakers are still edited by hand, and assig
 On a card that can narrate but has less than 12,600 MB of memory, which Gemma needs, **Find
 speakers**, **Group names** and **Make voices** are hidden on **Speakers**, the page says why, and
 the requests behind them answer 409. Speakers are still edited by hand. The memory counted is the
-card's total, also when `speakers_setup` is set.
+card's total, also when `speakers_setup` is set. Narrating queues no speakers job there, and a job
+already in `queue.json` that needs Gemma stays in the file but is neither listed nor run. A chapter
+that waits for its speakers is not narrated until you **Turn off speakers**.
 
 **Speakers**, opened from a book's card or from the row at the top of the book's other pages, is where
 its characters are cast. **Find speakers** turns speakers on and queues a speakers job ahead of the
