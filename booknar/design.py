@@ -270,7 +270,7 @@ def done_counts(book_dir, voice, front_matter=True):
     for c in b["chapters"]:
         if c["front_matter"] and not front_matter:
             continue
-        work = os.path.join(book_dir, narration.WORK, c["id"])
+        work = os.path.join(narration.work_dir(book_dir), c["id"])
         done = narration.read_done(os.path.join(work, narration.DONE))
         for _, wanted in resolver.chapter(c).sentences:
             if narration.done_records(work, wanted, done, extension) is not None:

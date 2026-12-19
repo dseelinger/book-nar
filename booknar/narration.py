@@ -70,6 +70,16 @@ class Paused(Exception):
     pass
 
 
+def work_dir(book_dir):
+    """The folder of the book's work files."""
+    return os.path.join(book_dir, WORK)
+
+
+def runs_dir(book_dir):
+    """The folder of the book's run logs."""
+    return os.path.join(book_dir, RUNS)
+
+
 def _try_lock(fd):
     """Locks `fd`'s file without waiting. Returns False when another handle holds it."""
     try:
@@ -131,13 +141,13 @@ def locked(path, refusal, wallclock=time.time):
 
 def holding(book_dir, wallclock=time.time):
     """Holds the book's narration lock for the `with` block. Raises `Held` while another handle holds it."""
-    os.makedirs(os.path.join(book_dir, WORK), exist_ok=True)
-    return locked(os.path.join(book_dir, WORK, LOCK), lambda who: _held_message(book_dir, who), wallclock)
+    os.makedirs(work_dir(book_dir), exist_ok=True)
+    return locked(os.path.join(work_dir(book_dir), LOCK), lambda who: _held_message(book_dir, who), wallclock)
 
 
 def holder(book_dir, now=time.time):
     """The refusal message while another handle holds the book's narration lock, else None. Creates nothing."""
-    return lock_holder(os.path.join(book_dir, WORK, LOCK), lambda who: _held_message(book_dir, who), now)
+    return lock_holder(os.path.join(work_dir(book_dir), LOCK), lambda who: _held_message(book_dir, who), now)
 
 
 def lock_holder(path, refusal, now=time.time):
@@ -341,7 +351,7 @@ def plan(b, chapters, book_dir, resolver, extension):
                 index[s["id"]] = len(index)
     result = []
     for c in chapters:
-        folder = os.path.join(book_dir, WORK, c["id"])
+        folder = os.path.join(work_dir(book_dir), c["id"])
         lines = read_lines(os.path.join(folder, DONE))
         done = {r["id"]: r for r in lines}
         flags = read_done(os.path.join(folder, REDO))
@@ -402,7 +412,7 @@ def known_rate(book_dir, chapters):
     """The sample rate of the last done record in the chapters, or None."""
     rate = None
     for c in chapters:
-        for record in read_lines(os.path.join(book_dir, WORK, c["id"], DONE)):
+        for record in read_lines(os.path.join(work_dir(book_dir), c["id"], DONE)):
             if isinstance(record.get("sample_rate"), int):
                 rate = record["sample_rate"]
     return rate
@@ -475,7 +485,7 @@ def flag(book_dir, item_id, extension=clips.FlacWriter.extension, wallclock=time
             wanted = next(([part] for _, found in resolved for part in found if part.id == item_id), None)
         if wanted is None:
             break
-        folder = os.path.join(book_dir, WORK, cid)
+        folder = os.path.join(work_dir(book_dir), cid)
         done = read_done(os.path.join(folder, DONE))
         records = done_records(folder, wanted, done, extension)
         if records is None:
@@ -549,13 +559,13 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
                              record, wav)
         guard(elite_running, pause_requested)
         tts = open_engine()
-        runs = JsonLines(os.path.join(book_dir, RUNS, utc_stamp(wallclock(), "%Y%m%dT%H%M%SZ") + ".jsonl"))
+        runs = JsonLines(os.path.join(runs_dir(book_dir), utc_stamp(wallclock(), "%Y%m%dT%H%M%SZ") + ".jsonl"))
         made = words = 0
         audio_s = 0.0
         started = None
         rate = known_rate(book_dir, b["chapters"])
         for c, chapter_done, pending, redo, left in work:
-            folder = os.path.join(book_dir, WORK, c["id"])
+            folder = os.path.join(work_dir(book_dir), c["id"])
             log = JsonLines(os.path.join(folder, DONE))
             chapter_total = sum(len(p["sentences"]) for p in c["paragraphs"])
             for group, seed in groups(pending, batch, redo):

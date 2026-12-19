@@ -99,7 +99,7 @@ class Library:
                      "chapters": {"total": len(chapters), "complete": 0, "duration_s": 0},
                      "sentences": {"total": sum(len(p["sentences"]) for c in chapters for p in c["paragraphs"]),
                                    "done": 0}, "review": 0}
-            done = [os.path.join(folder, narration.WORK, c["id"], narration.DONE) for c in chapters]
+            done = [os.path.join(narration.work_dir(folder), c["id"], narration.DONE) for c in chapters]
         except (narration.NarrationError, OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
         whole = True  # False after a failure that another read may not repeat

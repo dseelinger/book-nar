@@ -83,7 +83,7 @@ def version(book_dir, chapter_id):
 def flagged(book_dir, chapter_id, listed=None):
     """The IDs of the chapter's sentences shown as flagged, in book order. `listed` is the manifest's
     entry for the chapter, read when None."""
-    folder = os.path.join(book_dir, narration.WORK, chapter_id)
+    folder = os.path.join(narration.work_dir(book_dir), chapter_id)
     redo = narration.read_done(os.path.join(folder, narration.REDO))
     b = narration.load_book(book_dir)
     c = next((c for c in b["chapters"] if c["id"] == chapter_id), None)

@@ -47,7 +47,7 @@ def generated_again(book_dir, new):
     resolver = parts.Resolver(book_dir, voice)
     gone = changed = 0
     for c in old["chapters"]:
-        folder = os.path.join(book_dir, narration.WORK, c["id"])
+        folder = os.path.join(narration.work_dir(book_dir), c["id"])
         done = narration.read_done(os.path.join(folder, narration.DONE))
         for s, wanted in resolver.chapter(c).sentences:
             if narration.done_records(folder, wanted, done, clips.FlacWriter.extension) is None:

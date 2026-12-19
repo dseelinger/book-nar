@@ -58,7 +58,7 @@ def finished(book_dir, chapter, resolver):
 
 def finished_parts(book_dir, chapter, sentences):
     """`finished` for the chapter's `sentences`, a `parts.Resolved.sentences` list."""
-    folder = os.path.join(book_dir, narration.WORK, chapter["id"])
+    folder = os.path.join(narration.work_dir(book_dir), chapter["id"])
     done = narration.read_done(os.path.join(folder, narration.DONE))
     records = []
     for _, wanted in sentences:
@@ -135,7 +135,7 @@ def layout(chapter, records):
 
 def read_record(book_dir, chapter):
     try:
-        with open(os.path.join(book_dir, narration.WORK, chapter["id"], RECORD), encoding="utf-8") as f:
+        with open(os.path.join(narration.work_dir(book_dir), chapter["id"], RECORD), encoding="utf-8") as f:
             return json.load(f)
     except (FileNotFoundError, ValueError):
         return None
@@ -179,7 +179,7 @@ def encode_chapter(book_dir, chapter, records, ffmpeg=None):
     lay = layout(chapter, records)
     rate = lay["sample_rate"]
     cid = chapter["id"]
-    folder = os.path.join(book_dir, narration.WORK, cid)
+    folder = os.path.join(narration.work_dir(book_dir), cid)
     target = os.path.join(book_dir, AUDIO, file_name(chapter))
 
     def call(args, doing):
