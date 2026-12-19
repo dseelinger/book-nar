@@ -199,46 +199,54 @@ class CardUnread(Exception):
     """`nvidia-smi` did not answer, or its output cannot be read."""
 
 
-def card_refusal(run=subprocess.run):
-    """Why the first card cannot narrate, or None."""
+def card_refusal(run=subprocess.run, llm=False):
+    """Why the first card cannot narrate, or with `llm` cannot run Gemma either, or None."""
     try:
-        return _card_refusal(run, CARD_TIMEOUT_S)
+        narration_refusal, gemma = _card_refusals(run, CARD_TIMEOUT_S)
     except CardUnread as e:
         return str(e)
+    return narration_refusal or (gemma if llm else None)
 
 
-def serve_refusal(run=subprocess.run):
-    """Why `serve` hides what needs the card, or None. A card that cannot be read counts as one that
-    can narrate."""
+def serve_refusals(run=subprocess.run):
+    """`(narration, gemma)`: why `serve` hides what needs the card, and what needs Gemma, each None
+    when it does not. A card that cannot be read counts as one that can do both."""
     try:
-        return _card_refusal(run, SERVE_CARD_TIMEOUT_S)
+        return _card_refusals(run, SERVE_CARD_TIMEOUT_S)
     except CardUnread:
-        return None
+        return None, None
 
 
-def _card_refusal(run, timeout):
-    """`card_refusal`, but raises `CardUnread` when there is no answer to judge."""
+def _neither(reason):
+    """`_card_refusals`' answer for a card that cannot narrate."""
+    return reason, reason
+
+
+def _card_refusals(run, timeout):
+    """`serve_refusals`, but raises `CardUnread` when there is no answer to judge."""
     try:
         r = run(CARD_QUERY, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise CardUnread(f"nvidia-smi did not answer in {timeout} s") from None
     except OSError:
-        return "no NVIDIA card found: nvidia-smi is not installed. Narration needs an NVIDIA card"
+        return _neither("no NVIDIA card found: nvidia-smi is not installed. Narration needs an NVIDIA card")
     if r.returncode != 0:
-        return f"no NVIDIA card found: nvidia-smi exited {r.returncode}: {(r.stderr or r.stdout).strip()}"
+        return _neither(f"no NVIDIA card found: nvidia-smi exited {r.returncode}: {(r.stderr or r.stdout).strip()}")
     try:
         name, driver, compute, memory = parse_card(r.stdout)
     except ValueError as e:
         raise CardUnread(str(e)) from None
     if compute < MIN_COMPUTE:
-        return (f"{name} has compute capability {'.'.join(map(str, compute))}; "
-                f"narration needs {'.'.join(map(str, MIN_COMPUTE))} or later")
+        return _neither(f"{name} has compute capability {'.'.join(map(str, compute))}; "
+                        f"narration needs {'.'.join(map(str, MIN_COMPUTE))} or later")
     if driver[0] < MIN_DRIVER:
-        return (f"{name} has driver {'.'.join(map(str, driver))}; narration needs driver {MIN_DRIVER} or "
-                f"later for CUDA 13.0. Update the NVIDIA driver")
+        return _neither(f"{name} has driver {'.'.join(map(str, driver))}; narration needs driver {MIN_DRIVER} or "
+                        f"later for CUDA 13.0. Update the NVIDIA driver")
     if memory < MIN_MEMORY_MB:
-        return f"{name} has {memory:,} MB of memory; narration needs {MIN_MEMORY_MB:,} MB"
-    return None
+        return _neither(f"{name} has {memory:,} MB of memory; narration needs {MIN_MEMORY_MB:,} MB")
+    if memory < gpu.SPEAKERS_FREE_MB:
+        return None, f"{name} has {memory:,} MB of memory; Gemma needs {gpu.SPEAKERS_FREE_MB:,} MB"
+    return None, None
 
 
 def disk_refusal(data, steps, disk_usage=shutil.disk_usage):
@@ -367,7 +375,8 @@ def setup(data, *, python=sys.executable, pip_wheel, requirements=REQUIREMENTS, 
         if not steps:
             say("narration is set up; nothing to install")
         else:
-            refusal = card_refusal(run)
+            llm_steps = {RUNTIME_LLM, *(m.name for m in LLM_MODELS)} & set(steps)
+            refusal = card_refusal(run, llm=llm_requirements is not None and bool(llm_steps))
             if refusal is None and runtimes and tuple(version) != PYTHON:
                 refusal = (f"setup needs Python {'.'.join(map(str, PYTHON))}; "
                            f"{python} is {'.'.join(map(str, version))}")

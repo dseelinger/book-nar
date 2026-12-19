@@ -53,19 +53,20 @@ def call(api, method, target, body=None):
 
 class CardCheck(unittest.TestCase):
     def test_a_card_that_can_narrate_is_not_refused(self):
-        self.assertIsNone(runtime.serve_refusal(answers(CARD)))
+        self.assertEqual(runtime.serve_refusals(answers(CARD)), (None, None))
 
     def test_each_refusal_of_the_card_check_is_given_with_its_reason(self):
         for run in (answers(raises=OSError()), answers(returncode=9),
                     answers("GeForce GTX 1080, 596.21, 6.1, 8192"), answers("RTX 3070, 551.00, 8.6, 8192"),
                     answers("RTX 3050, 596.21, 8.6, 4096")):
-            refusal = runtime.serve_refusal(run)
+            refusal, gemma = runtime.serve_refusals(run)
             self.assertTrue(refusal)
+            self.assertEqual(refusal, gemma)
             self.assertEqual(refusal, runtime.card_refusal(run))
 
     def test_a_timeout_and_unreadable_output_do_not_refuse(self):
         for run in (answers(raises=subprocess.TimeoutExpired("nvidia-smi", 1)), answers("what"), answers("")):
-            self.assertIsNone(runtime.serve_refusal(run))
+            self.assertEqual(runtime.serve_refusals(run), (None, None))
             self.assertTrue(runtime.card_refusal(run))
 
 
@@ -166,7 +167,7 @@ class QueueFile(Books):
         real = functools.partial(runner.Runner, elite_running=lambda: [], gpu_memory=lambda: (0, 0), echo=None)
         with contextlib.redirect_stdout(io.StringIO()):
             web.serve("127.0.0.1", 8470, books=self.root, server_class=Server, runner_class=real,
-                      card_check=lambda: REASON)
+                      card_check=lambda: (REASON, REASON))
         self.assertEqual(replies, [{"running": False, "active": None, "jobs": []}, 200, 202])
         self.assertFalse(os.path.exists(os.path.join(self.root, "moby-dick")))
         with open(queue.path, "rb") as f:
@@ -198,7 +199,7 @@ class QueueFile(Books):
             def server_close(self):
                 pass
 
-        unread = functools.partial(runtime.serve_refusal, answers(raises=subprocess.TimeoutExpired("nvidia-smi", 1)))
+        unread = functools.partial(runtime.serve_refusals, answers(raises=subprocess.TimeoutExpired("nvidia-smi", 1)))
         with contextlib.redirect_stdout(io.StringIO()):
             web.serve("127.0.0.1", 8470, books=self.root, server_class=Server, runner_class=Runner,
                       card_check=unread)

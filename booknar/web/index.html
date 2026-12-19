@@ -237,7 +237,9 @@
     <h2>Speakers in <em id="speakers-title"></em></h2>
     <p class="muted no-gpu-only">Say who speaks each line, and which names mean one person. Everyone without a voice is
       read by the book’s narrator.</p>
-    <p class="muted needs-gpu">Gemma, a language model, proposes who speaks each line, and which names mean one person. Answer
+    <p class="muted no-gemma-only">Say who speaks each line, and which names mean one person. Everyone without a voice is
+      read by the book’s narrator.</p>
+    <p class="muted needs-gpu needs-gemma">Gemma, a language model, proposes who speaks each line, and which names mean one person. Answer
       Yes or No to each name under Other names, then press Make voices: each name shown under Cast becomes a character,
       and Gemma describes a voice from the book for each character that has none. Everyone else is read by the book’s
       narrator.</p>
@@ -247,9 +249,10 @@
       <section class="card setup" aria-label="Finding speakers">
         <p id="speakers-state" class="state" role="status"></p>
         <pre id="speakers-log" class="log" hidden></pre>
+        <p id="speakers-gemma" class="muted no-gemma-only" role="status"></p>
         <div class="setup-actions">
-          <button type="button" id="speakers-find" class="primary needs-gpu">Find speakers</button>
-          <button type="button" id="speakers-stop" class="danger needs-gpu" hidden>Stop the download</button>
+          <button type="button" id="speakers-find" class="primary needs-gpu needs-gemma">Find speakers</button>
+          <button type="button" id="speakers-stop" class="danger needs-gpu needs-gemma" hidden>Stop the download</button>
           <button type="button" id="speakers-run" class="primary needs-gpu" hidden>Run the queue</button>
           <button type="button" id="speakers-off">Turn off speakers</button>
         </div>
@@ -274,7 +277,7 @@
         <span>lines</span>
         <span id="cast-hidden" class="muted" role="status"></span>
       </p>
-      <div id="cast-voices" class="make-row needs-gpu" hidden>
+      <div id="cast-voices" class="make-row needs-gpu needs-gemma" hidden>
         <button type="button" id="cast-make" class="primary">Make voices</button>
         <span id="cast-make-note" class="muted" role="status"></span>
       </div>
@@ -293,7 +296,9 @@
     <h2><span id="voice-ask"></span> <em id="voice-title"></em><span id="voice-ask-end"></span></h2>
     <p class="muted no-gpu-only">Take a voice from a sound file, or reuse one you have. Listen to the samples and keep
       the one you like.</p>
-    <p class="muted needs-gpu">Describe the voice, or leave it to Gemma, then listen to three samples reading a line from the
+    <p class="muted no-gemma-only">Describe the voice, then listen to three samples reading a line from the book. Keep the
+      one you like.</p>
+    <p class="muted needs-gpu needs-gemma">Describe the voice, or leave it to Gemma, then listen to three samples reading a line from the
       book. Keep the one you like.</p>
     <p id="voice-message" class="muted" role="status" hidden></p>
 
@@ -304,10 +309,11 @@
             <div>
               <label class="field-name" for="design-description">The voice, in your words</label>
               <textarea id="design-description" rows="4" maxlength="2000"></textarea>
-              <p id="design-gemma" class="muted" hidden>The box is empty, so Gemma will write the description from the
+              <p id="design-gemma" class="muted needs-gemma" hidden>The box is empty, so Gemma will write the description from the
                 book before the samples are made.</p>
-              <p id="design-typed" class="muted">Edit it freely: sex, age, pitch, accent, pace and manner all help. Empty
-                the box to have Gemma write it from the book.</p>
+              <p id="design-typed" class="muted">Edit it freely: sex, age, pitch, accent, pace and manner all help.<span
+                class="needs-gemma"> Empty the box to have Gemma write it from the book.</span></p>
+              <p id="design-needed" class="muted no-gemma-only" role="status"></p>
             </div>
             <div id="line-found">
               <p class="field-name">Each sample reads this line</p>

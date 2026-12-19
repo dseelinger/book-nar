@@ -192,7 +192,7 @@ class Recording(unittest.TestCase):
         os.makedirs(books)
         with mock.patch.object(record.Recorder, "stop") as stop, contextlib.redirect_stdout(io.StringIO()):
             web.serve("127.0.0.1", 8470, books=books, server_class=FakeServer, runner_class=ServeRunner,
-                          card_check=lambda: None)
+                          card_check=lambda: (None, None))
         stop.assert_called_once_with()
 
     def test_two_minutes_without_enough_speech_stop_with_how_much_was_heard_and_no_sample(self):

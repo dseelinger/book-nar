@@ -84,8 +84,11 @@ folder. `/api/status` gives both, as `books_folder` and `saved_books_folder`.
 `POST /api/quit` pauses the queue and stops the server once the running worker has exited.
 `/api/status` has `quitting` true in between.
 
-`serve` asks once, as it starts, whether the card can narrate (see `runtime.serve_refusal`), and
-`/api/status` gives the answer as `narration`: `{"able", "reason"}`. When it cannot, each request
+`serve` asks once, as it starts, whether the card can narrate and run Gemma (see
+`runtime.serve_refusals`), and `/api/status` gives the answers as `narration` and `gemma`, each
+`{"able", "reason"}`. When the card cannot run Gemma, `find` and `voices` under
+`/api/speakers/<book>/`, and `/api/voice/design` with an empty description, are 409 with the reason
+and change nothing. When it cannot narrate, each request
 that queues GPU work or runs setup is 409 with the reason and changes nothing: `/api/start`,
 `/api/narrate`, `/api/queue`, `/api/flag`, `/api/voice/design`, `/api/setup`, and `find` and
 `voices` under `/api/speakers/<book>/`. `reassign` then queues nothing, and `queue.json` is neither
@@ -220,7 +223,8 @@ class Api:
     `(status, content type, bytes, extra headers)`."""
 
     def __init__(self, run, *, loopback=True, files=None, config=None, stop_server=None, setup=None,
-                 llm_setup=None, fetch=gutenberg.fetch, encoder=None, decoder=None, recorder=None, card=None):
+                 llm_setup=None, fetch=gutenberg.fetch, encoder=None, decoder=None, recorder=None, card=None,
+                 gemma=None):
         """`config` is the `Settings` that `/api/books-folder` writes, `stop_server` what `/api/quit`
         calls, and `setup` the `runtime.SetupJob` of `/api/setup`; without one there is no such
         request. `llm_setup` is the `SetupJob` of `setup --llm`; without one, finding speakers never
@@ -229,7 +233,8 @@ class Api:
         start_s, name)` decodes a sound file as `recording.decode` does, with the `ffmpeg` setting.
         `recorder` is the `record.Recorder` of `/api/record`; by default one that records the default
         output device on Windows. `card` is the `{"able", "reason"}` of the card check, which
-        `/api/status` gives as `narration`; without one the card counts as able."""
+        `/api/status` gives as `narration`, and `gemma` the same for running Gemma, given as `gemma`;
+        without one the card counts as able."""
         self.encoder = encoder or self.encode_mp3
         self.decoder = decoder or self.decode
         self.recorder = recorder or record.Recorder(open_loopback, self.resample, self.make_recorded,
@@ -237,6 +242,8 @@ class Api:
         self.config = config
         self.card = card
         self.refusal = card["reason"] if card else None
+        self.gemma = gemma
+        self.gemma_refusal = gemma["reason"] if gemma else None
         self.setup = setup
         self.llm_setup = llm_setup
         self._awaiting = set()  # the books whose speakers are to be found when `llm_setup` finishes
@@ -494,6 +501,8 @@ class Api:
         status = self.runner.status()
         if self.card is not None:
             status = dict(status, narration=self.card)
+        if self.gemma is not None:
+            status = dict(status, gemma=self.gemma)
         if self.setup is not None:
             status = dict(status, setup=self.setup.status())
         if self.config is None:
@@ -568,6 +577,11 @@ class Api:
         if self.refusal is not None:
             raise runner.Busy(self.refusal)
 
+    def refuse_without_gemma(self):
+        """Raises `runner.Busy` with the reason when the card cannot run Gemma."""
+        if self.gemma_refusal is not None:
+            raise runner.Busy(self.gemma_refusal)
+
     def refuse_during_setup(self):
         if any(s is not None and s.running and s.writes_narration for s in (self.setup, self.llm_setup)):
             raise runner.Busy("narration is being set up; wait for it to finish or stop it")
@@ -628,6 +642,7 @@ class Api:
                     raise cast.Unknown(f"the cast has no character {character!r}")
             description = data.get("description")
             if description is None or isinstance(description, str) and not description.strip():
+                self.refuse_without_gemma()
                 self.refuse_without_llm("Gemma is not installed to describe the voice; type a description, or")
             job = self.runner.add_design(data.get("book"), description, data.get("ref_text"),
                                          data.get("language"), data.get("count", 3), character)
@@ -737,6 +752,7 @@ class Api:
     def speakers_change(self, name, action, data):
         if action in ("find", "voices"):
             self.refuse_without_card()
+            self.refuse_without_gemma()
         if action == "find":
             return self.find_speakers(name, data.get("confirm"))
         if action == "voices":
@@ -1233,7 +1249,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
           card_check=None):
     """Serves the books folder `books`; `config` and `model` are handed to the runner. The page
     writes the books folder to `config`'s file, the default one when `config` is None.
-    `card_check()` gives why the card cannot narrate, or None; by default `runtime.serve_refusal`."""
+    `card_check()` gives `(narration, gemma)` as `runtime.serve_refusals`, the default, does."""
     config = config or Settings()
     os.makedirs(books, exist_ok=True)
     shown = f"[{host}]" if ":" in host else host
@@ -1249,7 +1265,7 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
         except OSError as e:
             raise OSError(f"cannot listen on {shown}:{port}: {e.strerror or e}; nothing started") from None
         try:
-            refusal = (card_check or runtime.serve_refusal)()
+            refusal, gemma = (card_check or runtime.serve_refusals)()
             run = runner_class(jobs.Queue(books, stored=refusal is None), config=config, model=model)
             loopback = is_loopback(host)
             data = os.path.dirname(config.path)
@@ -1261,7 +1277,8 @@ def serve(host, port, *, books, config=None, model=None, server_class=Server, ru
                                          config=config)
             api = Api(run, loopback=loopback, config=config, stop_server=lambda: server.shutdown(), setup=setup,
                       llm_setup=llm_setup,
-                      card={"able": refusal is None, "reason": refusal})
+                      card={"able": refusal is None, "reason": refusal},
+                      gemma={"able": gemma is None, "reason": gemma})
             recorder = api.recorder
             server.RequestHandlerClass = handler(api)
             if refusal is None:

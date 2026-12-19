@@ -12,7 +12,7 @@ from unittest import mock
 from booknar import cli, jobs, narration, runner, runtime, settings, web
 from tests.unit.test_web import FakeRunner, headers
 
-CARD = "NVIDIA GeForce RTX 4070, 581.57, 8.9, 12282\n"
+CARD = "NVIDIA GeForce RTX 4080, 581.57, 8.9, 16376\n"
 Usage = namedtuple("Usage", "total used free")
 PLENTY = Usage(0, 0, 100_000 * 1024 * 1024)
 

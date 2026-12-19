@@ -106,9 +106,10 @@ prints the cap; a batch that would need more is made again one part at a time:
 ```
 
 `speakers` finds who speaks each quotation of a book with speakers on, and who narrates each stretch
-of a chapter, with Gemma 4 12B on the GPU. It needs the speaker attribution setup (`setup --llm`,
-below, about 24 GB to download) and reads the language model's packages from the folder that holds
-the settings file, or from the folder that `speakers_setup` names. Each
+of a chapter, with Gemma 4 12B on the GPU. It needs a card with at least 12,600 MB of memory and the
+speaker attribution setup (`setup --llm`, below, about 24 GB to download), and reads the language
+model's packages from the folder that holds the settings file, or from the folder that
+`speakers_setup` names. Each
 chapter is sent to Gemma alone, with its paragraphs and quotations numbered, and the answer is written
 to `books/moby-dick/speakers/c019.json`; a quotation Gemma cannot place has no speaker, and is read in
 the narration voice. Without `--chapters`, every chapter but the front matter is attributed. A rerun
@@ -253,7 +254,9 @@ refused while the queue is started, and the queue cannot start while it runs. Na
 `runtime/site-packages`, so the Python that ran setup must have it on its path; the installed Python
 has it through `python313._pth`.
 
-Only books with speakers on need speaker attribution, which runs Gemma 4 12B. Set it up from a
+Only books with speakers on need speaker attribution, which runs Gemma 4 12B. Gemma needs a card with
+at least 12,600 MB of memory, and `setup --llm` refuses a smaller one before it downloads anything.
+Set it up from a
 console with `python -m booknar setup --data <folder> --llm`, which runs narration's steps too when
 they are missing. It installs the packages pinned in `installer/requirements-llm.txt` into
 `runtime-llm/site-packages` and downloads `google/gemma-4-12B-it-qat-q4_0-unquantized` at a pinned
@@ -364,7 +367,9 @@ over the whole book, front matter left out, and describes one voice that suits t
 beginning to end; for a character, the passages that name it or hold its lines. The page of a
 character that **Make voices** described opens with Gemma's description and the line its samples
 read. An empty box is refused while Gemma is not installed: type a description, or run `python -m
-booknar setup --data <folder> --llm`. Each sample reads a sentence of 10 to 20 words taken from the book, outside its front matter, and **Pick
+booknar setup --data <folder> --llm`. On a card with less than 12,600 MB of memory Gemma cannot run:
+with the box empty, **Make three samples** is hidden and the page asks for a typed description.
+Each sample reads a sentence of 10 to 20 words taken from the book, outside its front matter, and **Pick
 another line** moves to the next one. A book with no such sentence asks you to type one. The samples
 are in English.
 
@@ -428,6 +433,11 @@ confirmation before switching. The narrator cannot be changed while the book is 
 On a PC that cannot narrate, **Find speakers**, **Group names**, **Make voices** and **Run the
 queue** are hidden on **Speakers**. Speakers are still edited by hand, and assigning a line from
 **Listen** records the speaker and queues nothing.
+
+On a card that can narrate but has less than 12,600 MB of memory, which Gemma needs, **Find
+speakers**, **Group names** and **Make voices** are hidden on **Speakers**, the page says why, and
+the requests behind them answer 409. Speakers are still edited by hand. The memory counted is the
+card's total, also when `speakers_setup` is set.
 
 **Speakers**, opened from a book's card or from the row at the top of the book's other pages, is where
 its characters are cast. **Find speakers** turns speakers on and queues a speakers job ahead of the

@@ -50,7 +50,7 @@ class Serve(unittest.TestCase):
         self.books = os.path.join(tmp.name, "books")
         os.makedirs(self.books)
         FakeServer.made, FakeRunner.made = [], []
-        card = mock.patch.object(runtime, "serve_refusal", return_value=None)
+        card = mock.patch.object(runtime, "serve_refusals", return_value=(None, None))
         card.start()
         self.addCleanup(card.stop)
 

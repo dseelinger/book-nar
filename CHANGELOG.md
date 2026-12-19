@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- Changed: on a card that can narrate but has less than the 12,600 MB of memory that Gemma needs,
+  **Find speakers**, **Group names**, **Make voices** and samples from an empty description are
+  hidden, and the page says why. `setup --llm` refuses such a card before it downloads anything.
+
 - Changed: on a PC whose card cannot narrate, the page now says why at the top of the Library and
   hides the actions that need the card, instead of letting a job start and fail. Books are still
   added, played, downloaded as MP3 and deleted, and take a voice from a sound file, from Windows or

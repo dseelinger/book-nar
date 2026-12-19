@@ -44,10 +44,15 @@ function notice(message) {
 
 // Why the card cannot narrate, or null, as `/api/status` gives it. What needs the card is then hidden.
 let noCard = null;
+// Why a card that can narrate cannot run Gemma, or null. What needs Gemma is then hidden.
+let noGemma = null;
 
 function showCard(s) {
   noCard = (s.narration && s.narration.reason) || null;
   document.body.classList.toggle("no-gpu", !!noCard);
+  noGemma = (!noCard && s.gemma && s.gemma.reason) || null;
+  document.body.classList.toggle("no-gemma", !!noGemma);
+  setText($("speakers-gemma"), noGemma ? `Finding speakers and making voices need Gemma: ${noGemma}.` : "");
   setText($("card-note"), noCard ? `This PC can play books but not narrate them: ${noCard}.` : "");
   $("quit").title = noCard ? "Stop book-nar" : "Pause narration and stop book-nar";
 }
@@ -1364,6 +1369,10 @@ function showDescriptionNote() {
   $("design-gemma").hidden = !empty;
   $("design-typed").hidden = empty;
   setText($("design-time"), empty ? "Takes a few minutes: Gemma reads the book first." : "Takes about a minute.");
+  // Without Gemma an empty box makes nothing, and the page asks for a description instead.
+  $("design-make").hidden = !!noGemma && empty;
+  $("design-time").hidden = !!noGemma && empty;
+  setText($("design-needed"), noGemma && empty ? `Type a description of the voice. ${noGemma}.` : "");
 }
 
 // Puts Gemma's description of the voice in the text box until the user types there.
@@ -1825,6 +1834,7 @@ async function makeSamples() {
     notice("Type a line for the samples to read.");
     return;
   }
+  if (!job.description && noGemma) return;
   // Gemma's description shows in the box once it is written.
   if (!job.description) drafts.delete(draftKey(voice.book, voice.character));
   $("design-make").disabled = true;
@@ -2041,11 +2051,11 @@ async function refreshSpeakers() {
 function showFinding(view) {
   const setup = view.setup;
   const downloading = !!setup && setup.running;
-  const failed = !!setup && !downloading && setup.state === "failed" && setup.needed;
+  const failed = !noGemma && !!setup && !downloading && setup.state === "failed" && setup.needed;
   const job = view.jobs[0];
   const left = counted(view.waiting, "chapter");
   let state = "Speakers are found for every chapter.";
-  if (noCard) {
+  if (noCard || noGemma) {
     state = !view.on ? "Speakers are off: the narrator reads every line."
       : view.waiting ? `Speakers are not found for ${left}.` : state;
   } else if (downloading) {
