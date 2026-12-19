@@ -269,6 +269,8 @@ select {
 .book-row h2 { margin: 0; min-width: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
 .book-row [aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 #row-author { font-weight: 400; color: var(--muted); }
+.row-note { flex-basis: 100%; margin: 0; color: var(--muted); }
+.row-note, .play-note { overflow-wrap: anywhere; }
 .listen {
   display: grid;
   grid-template-columns: 17rem minmax(0, 1fr);
@@ -477,3 +479,5 @@ body.no-gpu .needs-gpu { display: none !important; }
 body:not(.no-gpu) .no-gpu-only { display: none !important; }
 body.no-gemma .needs-gemma { display: none !important; }
 body:not(.no-gemma) .no-gemma-only { display: none !important; }
+body.play-only .changes { display: none !important; }
+body.play-only .voice-footer { border-top: 0; }

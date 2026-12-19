@@ -20,9 +20,10 @@ adds book `n` as an upload does, unless it is still under US copyright.
 
 `DELETE /api/books/<book>` deletes the book's folder, with its text, narrator and audio, and removes
 its jobs from the queue, then the book's work files from the state folder (see `home`). It is refused
-while one of its jobs runs, another process narrates it or finds its speakers, or its work files are
-being moved. Any other request that changes a book is refused with 409 while `home.refusal` gives a
-reason.
+with 409 for a book of another PC, and while one of its jobs runs, another process narrates it or finds
+its speakers, or its work files are being moved. Any other request that changes a book is refused with
+409 while `home.refusal` gives a reason. The replies for the Library, Listen, Speakers and Voice pages
+have `play_only`, why this PC can only play the book, or None (see `home.play_only`).
 
 What belongs to one PC is in its state folder (see `perpc`), so several PCs can share a books
 folder. One server at a time uses a state folder: it holds the lock file `<state>/serving.lock` (see
@@ -485,7 +486,8 @@ class Api:
                 return self.mp3(m.group(1), folder, int(m.group(4)))
             if m.group(2):
                 return js(200, listen.chapter(folder, m.group(2)))
-            return js(200, dict(listen.contents(folder), book=m.group(1), recording=self.recording(m.group(1))))
+            return js(200, dict(listen.contents(folder), book=m.group(1), recording=self.recording(m.group(1)),
+                                play_only=home.play_only(folder)))
         if path == "/api/status":
             return js(200, self.status())
         if path == "/api/queue":
@@ -731,11 +733,14 @@ class Api:
 
     def delete_book(self, name):
         """Deletes the book `name` and removes its jobs from the queue. Refused, leaving both as they
-        were, while one of its jobs runs or another process narrates it."""
+        were, for a book of another PC and while one of its jobs runs or another process narrates it."""
         with self._narrators:
             folder = self.book_folder(name)
             if folder is None:
                 raise jobs.NotFound(f"no book {name}")
+            why = home.elsewhere(folder)
+            if why:
+                raise narration.Refused(why)
             held = narration.holder(folder) or speakers.holder(folder)
             if held:
                 raise runner.Busy(held)
@@ -772,7 +777,7 @@ class Api:
         b = narration.load_book(folder)
         return js(200, dict(casting.view(folder), book=name, title=b["title"], author=b["author"],
                             jobs=queued, active=view["active"], queue_running=view["running"], setup=setup,
-                            awaiting=name in self._awaiting,
+                            awaiting=name in self._awaiting, play_only=home.play_only(folder),
                             making=sorted({c for j in view["jobs"] if j["book"] == name
                                            for c in jobs.sampled(j) if c is not None})))
 
@@ -1052,15 +1057,14 @@ class Api:
                   if j["book"] == name and character in jobs.sampled(j)]
         books = self.library.view(view)["books"]
         entry = next((b for b in books if b["book"] == name), {"title": name, "author": ""})
-        title, author = entry["title"], entry["author"]
+        shown = {"book": name, "title": entry["title"], "author": entry["author"], "jobs": queued,
+                 "active": view["active"], "play_only": home.play_only(folder)}
         if character is not None:
             data = casting.voice_view(folder, character)
             current = {v["voice"] for v in data["character"]["voices"]}
-            return js(200, dict(data, book=name, title=title, author=author, jobs=queued, active=view["active"],
-                                reuse=self.offered_voices(name, books, current)))
+            return js(200, dict(data, **shown, reuse=self.offered_voices(name, books, current)))
         data = design.view(folder)
-        return js(200, dict(data, book=name, title=title, author=author, jobs=queued, active=view["active"],
-                            reuse=self.reusable(folder, name, books, data["again"])))
+        return js(200, dict(data, **shown, reuse=self.reusable(folder, name, books, data["again"])))
 
     def reusable(self, folder, name, books, again):
         """`{"book", "title", "current", "regenerate"}` for each other book with a narrator, by title.

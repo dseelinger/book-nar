@@ -182,6 +182,7 @@ def design_all(book_dir, samples, *, open_designer, language, model, elite_runni
         narration.guard(elite_running, pause_requested)
         clip, sample_rate = designer.design(settings["ref_text"], settings["description"], language, seed)
         data = wav_bytes(clip, sample_rate)
+        narration.keep(book_dir)
         atomic.write_bytes(wav_path(book_dir, seed), data)
         record = {"format": FORMAT, "version": VERSION, "seed": seed, **settings,
                   "wav": f"{seed}.wav", "wav_sha256": hashlib.sha256(data).hexdigest(),

@@ -102,6 +102,12 @@ class Queue:
             raise QueueError(f"{self.path}: not a {FORMAT} version {VERSION} file")
         return list(q["jobs"]), bool(q["running"]), int(q["next_id"])
 
+    def _take(self, folder):
+        """`narration.take`, before a job of the book `folder` is saved."""
+        if not self.stored:
+            raise QueueError("this queue is not kept")
+        narration.take(folder)
+
     def _save(self):
         if not self.stored:
             raise QueueError("this queue is not kept")
@@ -153,7 +159,10 @@ class Queue:
             return False
 
     def add(self, folder, chapters=None, batch=None):
-        """Appends a job and returns it. Raises QueueError when the book, chapters or batch is refused."""
+        """Appends a job and returns it. Raises QueueError when the book, chapters or batch is refused.
+
+        Like the other methods that add a job, it first makes a book that belongs to no PC this PC's,
+        and raises `narration.Refused` for a book that `narration.check` refuses."""
         if not isinstance(folder, str) or not folder.strip():
             raise QueueError("give the book's folder")
         if batch is not None and (isinstance(batch, bool) or not isinstance(batch, int)
@@ -174,6 +183,7 @@ class Queue:
         with self._lock:
             covered = set().union(*(_chapter_ids(b, j["chapters"]) for j in self._jobs
                                     if kind(j) == SPEAKERS and j["book"] == rel))
+            self._take(book_dir)
             if self.gemma and waiting - covered:
                 self._jobs.append({"id": self._next, "kind": SPEAKERS, "book": rel, "title": b["title"],
                                    "chapters": chapters})
@@ -202,6 +212,7 @@ class Queue:
             job = {"id": self._next, "kind": SPEAKERS, "book": rel, "title": b["title"], "chapters": None}
             at = next((i for i, j in enumerate(self._jobs) if kind(j) == NARRATE and j["book"] == rel),
                       len(self._jobs))
+            self._take(self.folder(job))
             self._jobs.insert(at, job)
             self._next += 1
             self._save()
@@ -222,6 +233,7 @@ class Queue:
 
     def _insert_ahead(self, job):
         """Saves `job` ahead of the first narration or speakers job, and returns a copy."""
+        self._take(self.folder(job))
         at = next((i for i, j in enumerate(self._jobs) if kind(j) in (NARRATE, SPEAKERS)), len(self._jobs))
         self._jobs.insert(at, job)
         self._next += 1
@@ -279,6 +291,8 @@ class Queue:
                     {"id": self._next, "kind": VOICES, "book": rel, "title": b["title"], "language": "English",
                      "characters": [{"id": c, "seeds": list(range(first + n * SAMPLES, first + (n + 1) * SAMPLES))}
                                     for n, c in enumerate(ids)]})
+        except narration.Refused:
+            raise
         except (cast.CastError, narration.NarrationError, OSError) as e:
             raise QueueError(str(e)) from None
 

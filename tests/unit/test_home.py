@@ -48,6 +48,11 @@ class State(Book):
         super().setUp()
         self.state = os.path.join(self.tmp.name, "state")
         self.addCleanup(home.use, home.use(self.state))
+        self.be(PC)
+
+    def be(self, pc):
+        """Makes the state folder that of the PC `pc`."""
+        atomic.write_json(os.path.join(self.state, home.PC), {"id": pc[0], "name": pc[1]})
 
     def old(self, name=home.WORK):
         return os.path.join(self.book_dir, name)
@@ -205,6 +210,7 @@ class Move(State):
         while True:
             shutil.rmtree(self.book_dir)
             shutil.rmtree(self.state, ignore_errors=True)
+            self.be(PC)
             shutil.copytree(backup, self.book_dir)
             left = step
 
@@ -470,9 +476,9 @@ class Startup(State):
         self.assertTrue(os.path.isfile(os.path.join(damaged, home.WORK, "c001", narration.DONE)))
 
     def test_a_started_queue_takes_no_job_before_the_books_are_moved(self):
-        self.make_old()
         r = self.runner()
         self.queue.add("book")
+        self.make_old()
         self.queue.set_running(True)
         r.run()
         wait_for(lambda: self.commands)
@@ -481,9 +487,9 @@ class Startup(State):
         self.assertEqual(command[command.index("--state") + 1], self.state)
 
     def test_a_book_that_cannot_be_moved_fails_its_job_with_the_reason_and_starts_no_worker(self):
-        self.make_old()
         r = self.runner()
         self.queue.add("book")
+        self.make_old()
         self.queue.set_running(True)
         with mock.patch.object(moving, "_move", side_effect=OSError(errno.ENOSPC, "No space left on device")):
             r.run()

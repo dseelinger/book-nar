@@ -495,6 +495,7 @@ def attribute(book_dir, *, model_folder, open_model, elite_running, pause_reques
                 report("skipped", f"{c['id']} {c['title']}  not attributed: {e}  run {n}/{len(todo)}",
                        {"chapter": c["id"], "title": c["title"], "reason": str(e), "run_done": n, "run_total": len(todo)})
                 continue
+            narration.keep(book_dir)
             atomic.write_json(cast.speakers_path(book_dir, c["id"]),
                               record(c, model, lines, narrators, narration.utc_stamp(wallclock())))
             line = dict(_chapter_line(c, lines, narrators, asked), seconds=round(clock() - started, 1),
@@ -542,6 +543,7 @@ def group(book_dir, b, model, opened, *, elite_running, pause_requested, again, 
         if reason is not None:
             report("groups", f"names not grouped: {reason}", dict(line, grouped=False, reason=reason))
             return False
+    narration.keep(book_dir)
     atomic.write_json(grouping.path(book_dir), grouping.record(found, asked, groups, model, sha,
                                                                narration.utc_stamp(wallclock()), WINDOW_TOKENS))
     line.update(grouped=True, asked=asked, left_out=len(found) - asked, groups=len(groups),

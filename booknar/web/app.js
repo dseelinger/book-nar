@@ -7,7 +7,7 @@ let books = [];
 // The screen on show; `book` is null on the Library and Add a book.
 const shown = { name: "library", book: null, character: null };
 // The book the row of page buttons is titled for.
-const row = { book: null, title: "", author: "" };
+const row = { book: null, title: "", author: "", playOnly: null };
 
 function el(tag, text, cls) {
   const e = document.createElement(tag);
@@ -306,7 +306,7 @@ function showNow(s, q, books) {
   $("start").hidden = live;
 }
 
-// A book card's status and its style class on a PC that cannot narrate, from the manifest's figures.
+// The status and style class of a book this PC cannot narrate, from the manifest's figures.
 function listenStatus(b) {
   const { complete, total, duration_s } = b.chapters;
   if (!complete) return ["Not narrated yet", ""];
@@ -329,7 +329,10 @@ function bookCard(b, queued, q) {
   let status;
   let kind = "";
   const actions = [];
-  if (noCard) {
+  if (b.play_only) {
+    [status, kind] = listenStatus(b);
+    if (b.chapters.complete) actions.push(listenButton());
+  } else if (noCard) {
     [status, kind] = listenStatus(b);
     if (b.chapters.complete) actions.push(listenButton());
     actions.push(voiceButton(b.has_narrator ? "Change voice" : "Choose a voice"));
@@ -368,7 +371,7 @@ function bookCard(b, queued, q) {
     actions.push(voiceButton("Change voice"));
   }
   actions.push(button("Speakers", () => showView("speakers", b.book), "link-button"));
-  if (!b.active) actions.push(button("Delete", () => deleteBook(b), "link-button danger"));
+  if (!b.active && !b.elsewhere) actions.push(button("Delete", () => deleteBook(b), "link-button danger"));
   const art = cover(b.title, b.author, el("div"));
   art.setAttribute("aria-hidden", "true");
   const row = el("div", null, "book-actions");
@@ -378,6 +381,7 @@ function bookCard(b, queued, q) {
     card.append(button(`${counted(b.review, "line")} to review`, () => showView("speakers", b.book),
       "link-button review-count"));
   }
+  if (b.play_only) card.append(el("p", b.play_only, "muted play-note"));
   card.append(row);
 
   if (b.queue) {
@@ -414,7 +418,7 @@ function deleteBook(b) {
 function forgetBook(book) {
   forgetChapters(book);
   if (savedPosition().book === book) localStorage.removeItem(POSITION);
-  if (row.book === book) Object.assign(row, { book: null, title: "", author: "" });
+  if (row.book === book) Object.assign(row, { book: null, title: "", author: "", playOnly: null });
   for (const key of drafts.keys()) if (key.startsWith(`${book}/`)) drafts.delete(key);
   if (voice.book === book) voice.book = null;
   if (speakers.book === book) speakers.book = null;
@@ -557,7 +561,9 @@ function showView(name, book, character, replace) {
   history[push ? "pushState" : "replaceState"](null, "", url);
 
   Object.assign(shown, { name, book: book || null, character: character || null });
-  if (shown.book && shown.book !== row.book) Object.assign(row, { book: shown.book, title: "", author: "" });
+  if (shown.book && shown.book !== row.book) {
+    Object.assign(row, { book: shown.book, title: "", author: "", playOnly: null });
+  }
   for (const tab of document.querySelectorAll(".tab")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.view === name));
   }
@@ -588,9 +594,14 @@ function openListen(book) {
   showView("listen", book);
 }
 
-// The pinned row of the shown book's pages. A character's voice is marked as part of Speakers.
+// The pinned row of the shown book's pages, with why this PC can only play the book; the controls that
+// would change it are then hidden. A character's voice is marked as part of Speakers.
 function showBookRow() {
+  const playOnly = (shown.book && row.playOnly) || "";
   $("book-row").hidden = !shown.book;
+  document.body.classList.toggle("play-only", !!playOnly);
+  setText($("row-note"), playOnly);
+  $("row-note").hidden = !playOnly;
   setText($("row-title"), row.title);
   setText($("row-author"), row.author ? `· ${row.author}` : "");
   const current = shown.character ? "speakers" : shown.name;
@@ -600,10 +611,10 @@ function showBookRow() {
   }
 }
 
-// Titles the row from a page's data. Data for a book other than the one on show is ignored.
-function nameBook(book, title, author) {
+// Fills the row from a page's data. Data for a book other than the one on show is ignored.
+function nameBook(book, { title, author, play_only: playOnly }) {
   if (book !== shown.book) return;
-  Object.assign(row, { book, title, author });
+  Object.assign(row, { book, title, author, playOnly });
   showBookRow();
 }
 
@@ -949,7 +960,7 @@ function playable() {
 // The header, the chapter list and the chapter buttons; the list is redrawn only when it changes.
 function showBook() {
   const contents = listen.contents;
-  if (contents) nameBook(listen.book, contents.title, contents.author);
+  if (contents) nameBook(listen.book, contents);
   $("listen-body").hidden = !contents;
   $("listen-text").hidden = !listen.chapter;
   const at = neighbors();
@@ -1396,8 +1407,8 @@ function loadVoice(book, character) {
     voice.items = new Map();
     $("candidates").replaceChildren();
     $("voice-title").textContent = "";
-    $("voice-ask").textContent = character ? "Who should speak for" : "Who should read";
-    $("voice-ask-end").textContent = "?";
+    $("voice-ask").textContent = "";
+    $("voice-ask-end").textContent = "";
     $("character-voices").hidden = true;
     $("voice-from").hidden = true;
     $("voice-from-paragraph-label").hidden = true;
@@ -1440,8 +1451,11 @@ async function refreshVoice(force) {
   const first = !voice.lines;
   voice.view = view;
   voice.lines = lines;
-  nameBook(book, view.title, view.author);
+  nameBook(book, view);
   $("voice-body").hidden = false;
+  const ask = character ? "Who should speak for" : "Who should read";
+  setText($("voice-ask"), view.play_only ? (character ? "The voices of" : "The voice that reads") : ask);
+  setText($("voice-ask-end"), view.play_only ? "" : "?");
   $("voice-title").textContent = character ? view.character.name : view.title;
   if (first) showLine();
   if (character) offerSampleLine(view);
@@ -1633,7 +1647,7 @@ function showSamples(view) {
     name.append(el("strong", `Sample ${c.seed}`), el("span", clockText(c.duration_s), "muted"));
     if (c.file) name.append(el("span", `${c.file} at ${startText(c.start_s)}`, "muted"));
     else if (!c.model) name.append(el("span", c.description, "muted"));
-    const keep = el("label", null, "keep");
+    const keep = el("label", null, "keep changes");
     const radio = el("input");
     radio.type = "radio";
     radio.name = "keep";
@@ -2032,13 +2046,13 @@ async function refreshSpeakers() {
   }
   if (book !== speakers.book) return;
   speakers.view = view;
-  nameBook(book, view.title, view.author);
+  nameBook(book, view);
   speakersMessage("");
   $("speakers-body").hidden = false;
   $("speakers-title").textContent = view.title;
   showFinding(view);
   showMaking(view);
-  const key = JSON.stringify([view.cast, view.chapters, view.making, view.groups, review]);
+  const key = JSON.stringify([view.cast, view.chapters, view.making, view.groups, view.play_only, review]);
   if (key === speakers.drawn) return;
   speakers.drawn = key;
   showGroups(view);
@@ -2055,10 +2069,10 @@ function showFinding(view) {
   const job = view.jobs[0];
   const left = counted(view.waiting, "chapter");
   let state = "Speakers are found for every chapter.";
-  if (noCard || noGemma) {
+  if (noCard || noGemma || view.play_only) {
     state = !view.on ? "Speakers are off: the narrator reads every line."
       : view.waiting ? `Speakers are not found for ${left}.` : state;
-    if (noGemma && view.on && view.waiting) state += " A chapter waiting for them is not narrated until you turn off speakers.";
+    if (noGemma && !view.play_only && view.on && view.waiting) state += " A chapter waiting for them is not narrated until you turn off speakers.";
   } else if (downloading) {
     state = view.awaiting ? "Downloading the speaker model. Speakers are found when it finishes."
       : "Setting up the speaker model.";
@@ -2111,8 +2125,9 @@ function groupLines(group) {
   return group.names.reduce((n, name) => n + name.lines, group.lines);
 }
 
-// The groups that the number box leaves showing.
+// The groups that the number box leaves showing; none for a book this PC can only play.
 function shownGroups(view) {
+  if (view.play_only) return [];
   const least = minLines();
   return view.groups.filter((g) => groupLines(g) >= least);
 }
@@ -2332,14 +2347,17 @@ function castRow(view, row) {
     } else if (!row.voices.length && row.samples) {
       about.append(el("p", `No voice yet. ${counted(row.samples, "sample")} to choose from.`, "muted"));
     }
-    actions.append(button(row.voices.length ? "Change voice" : "Choose a voice",
-      () => showView("voice", speakers.book, row.id)));
+    const voices = view.play_only ? "Voice" : row.voices.length ? "Change voice" : "Choose a voice";
+    actions.append(button(voices, () => showView("voice", speakers.book, row.id)));
   } else {
     about.append(el("p", chapterTitles(view, row.chapters), "muted"));
     let toggle;
     [toggle, lines] = linesToggle(view, row);
-    actions.append(toggle, button("Make a character", () => speakersPost("character", { name: row.name })));
-    if (characters(view).length) {
+    actions.append(toggle);
+    if (!view.play_only) {
+      actions.append(button("Make a character", () => speakersPost("character", { name: row.name })));
+    }
+    if (!view.play_only && characters(view).length) {
       const select = picker(`name:${row.name}`, `The character ${row.name} is another name of`,
         [["", "Another name of…"], ...characters(view).map((c) => [c.id, c.name])]);
       actions.append(select, button("Add name", () => {
@@ -2348,7 +2366,7 @@ function castRow(view, row) {
       }));
     }
   }
-  actions.append(button("Remove", () => removeFromCast(row)));
+  if (!view.play_only) actions.append(button("Remove", () => removeFromCast(row)));
   li.append(about, actions);
   if (lines) li.append(lines);
   return li;
@@ -2389,7 +2407,7 @@ async function fillNameLines(view, row, box) {
       + "listed line and take its speaker.", "muted"));
   }
   if (listed) {
-    const all = el("div", null, "mark");
+    const all = el("div", null, "mark changes");
     const select = picker(`name-all:${nameKey(row.name)}`, `Who speaks every line listed under ${row.name}`,
       speakerOptions(view));
     all.append(select, button(`Assign all ${counted(listed, "line")}`, () => {
@@ -2458,7 +2476,7 @@ function showNarrators(view) {
     list.append(...c.stretches.map((s) => el("li", stretchText(view, s))),
       ...c.marks.map((m) => el("li", `Marked from ${m.from}: ${characterName(view, m.character)}`)));
     if (!told) list.append(el("li", "No narrator named: read by the book’s narrator."));
-    const form = el("div", null, "mark");
+    const form = el("div", null, "mark changes");
     box.append(list, form);
     box.addEventListener("toggle", () => {
       if (box.open) {
@@ -2479,7 +2497,7 @@ function reviewLine(view, line) {
   const text = el("p", null, "line-text");
   text.append(...line.text.map(([words, inside]) => (inside ? el("mark", words) : words)));
   const select = picker(`line:${line.id}`, `Who speaks ${line.id}`, speakerOptions(view));
-  const row = el("div", null, "mark");
+  const row = el("div", null, "mark changes");
   row.append(el("span", line.id, "muted"), select, button("Assign", () => {
     if (select.value) speakersPost("assign", { quotation: line.id, character: select.value });
     else notice("Choose who speaks the line first.");

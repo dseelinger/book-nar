@@ -9,13 +9,15 @@ export. ffmpeg reads a copy of the Opus file, so a narration run can replace tha
 `export_whole` writes the whole book as one MP3, `<book>/mp3/<book folder>.mp3`: every complete chapter
 in book order with `GAP_S` of silence between chapters, one ID3 chapter (CHAP) per chapter, and the same
 length check. It is refused while a chapter that is not front matter is incomplete.
+
+Both raise `narration.Refused` for a book that belongs to another PC.
 """
 
 import os
 import shutil
 import tempfile
 
-from booknar import atomic, encode, listen
+from booknar import atomic, encode, home, listen, narration
 
 FOLDER = "mp3"
 CODEC = "libmp3lame"
@@ -89,10 +91,16 @@ def plan(book, numbers=None):
     return done, len(chosen) - len(done)
 
 
+def _check(book_dir):
+    if why := home.elsewhere(book_dir):
+        raise narration.Refused(why)
+
+
 def export(book_dir, numbers=None, ffmpeg=None):
     """Writes the MP3 file of each complete chapter among `numbers` (every chapter when None).
     Returns `(paths written, number of incomplete chapters skipped)`. Raises ExportError, with nothing
     written when the chapters cannot be chosen."""
+    _check(book_dir)
     try:
         book = listen.contents(book_dir)
     except listen.ListenError as e:
@@ -150,6 +158,7 @@ def export_whole(book_dir, ffmpeg=None, report=None):
     with the number of chapters and the total length before ffmpeg starts. Raises ExportError, with
     nothing written when the book cannot be exported whole."""
     ffmpeg = ffmpeg or encode.run_ffmpeg
+    _check(book_dir)
     try:
         book = listen.contents(book_dir)
     except listen.ListenError as e:

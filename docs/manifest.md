@@ -65,6 +65,8 @@ Shortened: one chapter, with only its first paragraph shown.
       "id": "c019",
       "title": "CHAPTER XIX. THE PROPHET.",
       "file": "audio/019.opus",
+      "file_bytes": 1912408,
+      "audio_id": "3f0c9a7e51d2b8460e7f1a3c5d9b2e84c6a0f7d1385b9e2c4a6d8f0b1c3e5a79",
       "duration_s": 471.92,
       "words": 1196,
       "complete": true,
@@ -167,6 +169,8 @@ and every line whose speaker has no voice.
 | `id` | string | The chapter's ID, such as `"c019"`. |
 | `title` | string | The chapter's title as printed in the book. It is not spoken. |
 | `file` | string | The chapter's audio file, as a path relative to the book's folder. Only when `complete`. |
+| `file_bytes` | integer | Optional. The size of `file` in bytes. Only when `complete`. |
+| `audio_id` | string | Optional. Identifies the audio in `file`: 64 hexadecimal digits, the SHA-256 of the settings and the clips it was encoded from. Only when `complete`. |
 | `duration_s` | number | The length of the speech in `file`, in seconds. Only when `complete`. |
 | `words` | integer | The words in the chapter's sentences. The title is not counted. |
 | `complete` | boolean | True when `file` holds every sentence of the chapter as the book's text has it now. |
@@ -174,7 +178,10 @@ and every line whose speaker has no voice.
 | `paragraphs` | array | The chapter's paragraphs in order. |
 
 `file`, `duration_s` and the offsets of the chapter's paragraphs, sentences and parts appear together
-or not at all. A chapter that is not yet narrated or encoded, or whose file no longer matches its
+or not at all. `file_bytes` and `audio_id` appear with them, except in a manifest that an earlier
+book-nar wrote. When a sync copies the book's folder, the manifest may arrive before the audio: the
+chapter is ready to play once `file` has `file_bytes` bytes. A reader that keeps a chapter's audio
+reads it again when `audio_id` changes. A chapter that is not yet narrated or encoded, or whose file no longer matches its
 sentences, has `complete: false` and none of them; its paragraphs, sentences and parts are still
 listed.
 

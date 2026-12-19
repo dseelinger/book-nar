@@ -139,12 +139,14 @@ class Unchanged(Fixture):
         c, records = encode_first_chapter(self.book_dir, self.voice)
         self.assertEqual(encode.input_hash(c, records), golden()["input"])
 
-    def test_the_manifest_is_the_one_the_code_built_before_parts_but_version_2_with_no_voices(self):
+    def test_the_manifest_is_the_one_the_code_built_before_parts_but_for_version_2_and_its_new_fields(self):
         self.assertEqual(manifest.build(self.book_dir, model="Base"),
                          {**golden()["incomplete"], "version": 2, "voices": []})
         encode_first_chapter(self.book_dir, self.voice, golden()["input"])
-        self.assertEqual(manifest.build(self.book_dir, model="Base"),
-                         {**golden()["complete"], "version": 2, "voices": []})
+        built = manifest.build(self.book_dir, model="Base")
+        added = [(c.pop("file_bytes", None), c.pop("audio_id", None)) for c in built["chapters"] if c["complete"]]
+        self.assertEqual([(isinstance(size, int), sha) for size, sha in added], [(True, golden()["input"])])
+        self.assertEqual(built, {**golden()["complete"], "version": 2, "voices": []})
 
     def test_the_layout_places_each_clip_between_the_gaps(self):
         c, records = encode_first_chapter(self.book_dir, self.voice)

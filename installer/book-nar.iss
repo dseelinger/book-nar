@@ -112,8 +112,9 @@ var
   Books: String;
 begin
   BooksPage := CreateInputDirPage(wpSelectTasks, 'Books folder', 'Where should book-nar keep books?',
-    'book-nar keeps each book you add in a folder of its own here, with its finished audio.' + #13#10#13#10 +
-    'The work files of its narration, about 2 GB for a book the length of Moby-Dick, are kept in ' +
+    'book-nar keeps each book you add in a folder of its own here, with its finished audio. The folder can be ' +
+    'in OneDrive, so that other PCs with book-nar can play the books.' + #13#10#13#10 +
+    'The work files of its narration, about 2 GB for a book the length of Moby-Dick, stay on this PC, in ' +
     ExpandConstant('{#Data}\state') + '.', False, '');
   BooksPage.Add('');
   Books := CurrentBooks(ExpandConstant('{#AppDir}\python.exe'));

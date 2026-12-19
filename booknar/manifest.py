@@ -1,8 +1,8 @@
 """Writes `<book>/manifest.json`, the published description of a book's audio.
 
 `docs/manifest.md` documents the format. A chapter is complete when its file is current (see
-`encode`); only then does it carry `file`, `duration_s` and the offsets of its paragraphs, sentences
-and parts.
+`encode`); only then does it carry `file`, `file_bytes`, `audio_id`, `duration_s` and the offsets of
+its paragraphs, sentences and parts.
 """
 
 import os
@@ -88,7 +88,9 @@ def _chapter(book_dir, chapter, resolved, default):
     lay = encode.layout(chapter, records)
     rate = lay["sample_rate"]
     sentence_records = iter(encode.by_sentence(chapter, records))
-    entry.update(file=encode.relative_file(chapter), duration_s=seconds(lay["samples"], rate),
+    entry.update(file=encode.relative_file(chapter),
+                 file_bytes=os.path.getsize(os.path.join(book_dir, encode.AUDIO, encode.file_name(chapter))),
+                 audio_id=encode.input_hash(chapter, records), duration_s=seconds(lay["samples"], rate),
                  words=chapter["words"], complete=True, front_matter=chapter["front_matter"])
     paragraphs = []
     for p, placed in zip(chapter["paragraphs"], lay["paragraphs"], strict=True):

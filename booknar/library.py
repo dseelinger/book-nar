@@ -1,7 +1,8 @@
 """The Library page's data: every book directly inside the books folder, and where each stands.
 
-Chapter and sentence counts leave out front matter. A book's files are read again only when one of
-them changes size or modification time.
+Chapter and sentence counts leave out front matter. Those of a book that this PC can only play (see
+`home.play_only`) come from its manifest and audio alone. A book's files are read again only when one
+of them changes size or modification time.
 
 A deleted book's folder is renamed into a trash folder in the books folder. Then its work files are
 removed from the state folder, and last the trash folder.
@@ -60,7 +61,8 @@ class Library:
         Books in the queue come first, in queue order, then the others by title. A book's `queue` is
         the 1-based position and the ID of its first job, or None; `active` is true while one of its
         narration or speakers jobs runs, and `finding` while it is a speakers job. `review` is how
-        many quotations have no speaker, 0 with speakers off.
+        many quotations have no speaker, 0 with speakers off. `play_only` is why this PC can only play
+        the book, or None, and `elsewhere` is true when that is because it belongs to another PC.
         """
         queued, active, finding = {}, set(), set()
         for position, job in enumerate(queue["jobs"], 1):
@@ -112,16 +114,23 @@ class Library:
             facts = {"book": name, "title": str(b["title"]), "author": str(b["author"]), "has_narrator": False,
                      "chapters": {"total": len(chapters), "complete": 0, "duration_s": 0},
                      "sentences": {"total": sum(len(p["sentences"]) for c in chapters for p in c["paragraphs"]),
-                                   "done": 0}, "review": 0}
+                                   "done": 0}, "review": 0, "play_only": None, "elsewhere": False}
         except (narration.NarrationError, OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
         whole = True  # False after a failure that another read may not repeat
         done = []
         try:
+            mine = home.folder(folder)
+            if mine is not None:  # whether it exists decides `play_only`
+                done.append(mine)
             work = narration.work_dir(folder)
             done += [os.path.join(work, c["id"], narration.DONE) for c in chapters]
+            facts["elsewhere"] = home.elsewhere(folder) is not None
         except OSError:
             whole = False
+        facts["play_only"] = home.play_only(folder)
+        if facts["play_only"]:
+            return self._played(name, folder, chapters, facts, paths + done, stamps + [_stamp(p) for p in done], whole)
         try:
             if cast.is_on(cast.read(folder)):
                 done += [cast.speakers_path(folder, c["id"]) for c in b["chapters"]] + [cast.assigned_path(folder)]
@@ -148,6 +157,32 @@ class Library:
             complete = [c for c in listen.read_manifest(folder)["chapters"] if c["complete"] and c["id"] in ids]
             facts["chapters"].update(complete=len(complete),
                                      duration_s=round(sum(c["duration_s"] for c in complete), 3))
+        except OSError:
+            whole = False
+        except (listen.ListenError, KeyError, TypeError):
+            pass
+        if whole:
+            self._cache[name] = paths, stamps, facts
+        return facts
+
+    def _played(self, name, folder, chapters, facts, paths, stamps, whole):
+        """Finishes the `facts` of a book that this PC can only play. `paths` and `stamps` are those of
+        the files read so far, and `whole` is false when the facts must not be kept."""
+        try:
+            facts["has_narrator"] = design.current_narrator(folder) is not None
+        except OSError:
+            whole = False
+        except ValueError:
+            pass
+        try:
+            listed = {c["id"]: c for c in listen.read_manifest(folder)["chapters"] if c["complete"]}
+            audio = [os.path.join(folder, c["file"]) for c in listed.values()]
+            paths = paths + audio
+            stamps = stamps + [_stamp(p) for p in audio]
+            ready = [c for c in chapters if c["id"] in listed and listen.arrived(folder, listed[c["id"]])]
+            facts["chapters"].update(complete=len(ready),
+                                     duration_s=round(sum(listed[c["id"]]["duration_s"] for c in ready), 3))
+            facts["sentences"]["done"] = sum(len(p["sentences"]) for c in ready for p in c["paragraphs"])
         except OSError:
             whole = False
         except (listen.ListenError, KeyError, TypeError):

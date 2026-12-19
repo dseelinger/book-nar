@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from booknar import encode, jobs, manifest, runner, runtime, web
+from booknar import encode, home, jobs, manifest, runner, runtime, web
 from tests.unit.test_cast import LORRY_LINE
 from tests.unit.test_encode import FakeFfmpeg
 from tests.unit.test_jobs import write_book
@@ -146,8 +146,9 @@ class QueueFile(Books):
     def test_starting_deleting_a_book_and_quitting_leave_a_started_queue_as_it_was(self):
         write_book(os.path.join(self.root, "other"))
         queue = jobs.Queue(self.root, folder=self.state)
-        queue.add("moby-dick")
-        queue.add("other")
+        with home.using(self.state):
+            queue.add("moby-dick")
+            queue.add("other")
         queue.set_running(True)
         with open(queue.path, "rb") as f:
             before = f.read()

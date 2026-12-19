@@ -168,6 +168,7 @@ def run_narrate(args):
     finish = finisher(args.book, args.chapters, model_name(model), ffmpeg=config.ffmpeg)
     command = supervisor.worker_command(args.book, batch=args.batch, chapters=args.chapters, model=model,
                                         python=config.python, guarded=programs)
+    narration.take(args.book)
     return supervisor.supervise(command, batch=args.batch, min_free_mb=args.min_free_mb,
                                 on_elite=args.on_elite, elite_running=lambda: guard.running(programs),
                                 gpu_memory=gpu.memory, start=lambda c: supervisor.start_process(c, hf_home),
@@ -209,6 +210,7 @@ def run_speakers(args):
     command = supervisor.speakers_command(args.book, model=llm.speakers_model, chapters=args.chapters,
                                           again=args.again, path=runtime.llm_path(os.path.dirname(llm.path)),
                                           python=llm.python, guarded=programs)
+    narration.take(args.book)
     return supervisor.supervise(command, batch=1, min_free_mb=gpu.SPEAKERS_FREE_MB, need_for="speaker attribution",
                                 on_elite=args.on_elite, elite_running=lambda: guard.running(programs),
                                 gpu_memory=gpu.memory, start=lambda c: supervisor.start_process(c, hf_home),

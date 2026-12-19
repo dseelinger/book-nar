@@ -237,8 +237,10 @@ class Manifest(Book):
         self.update()
         c = self.manifest()["chapters"][1]
         lay = encode.layout(self.chapter("c001"), self.records("c001"))
-        self.assertEqual(list(c), ["id", "title", "file", "duration_s", "words", "complete", "front_matter",
-                                   "paragraphs"])
+        self.assertEqual(list(c), ["id", "title", "file", "file_bytes", "audio_id", "duration_s", "words", "complete",
+                                   "front_matter", "paragraphs"])
+        self.assertEqual(c["file_bytes"], os.path.getsize(self.path("audio", "001.opus")))
+        self.assertEqual(c["audio_id"], encode.read_record(self.book_dir, {"id": "c001"})["input_sha"])
         self.assertEqual((c["id"], c["title"], c["file"], c["complete"], c["words"]),
                          ("c001", "One", "audio/001.opus", True, 35))
         self.assertEqual(c["duration_s"], round(lay["samples"] / RATE, 3))
@@ -257,8 +259,8 @@ class Manifest(Book):
         chapters = self.manifest()["chapters"]
         for c in chapters:
             self.assertFalse(c["complete"])
-            self.assertNotIn("file", c)
-            self.assertNotIn("duration_s", c)
+            for field in ("file", "file_bytes", "audio_id", "duration_s"):
+                self.assertNotIn(field, c)
             for p in c["paragraphs"]:
                 self.assertNotIn("start_s", p)
                 for s in p["sentences"]:

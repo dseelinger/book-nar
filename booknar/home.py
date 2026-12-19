@@ -2,7 +2,9 @@
 
 `home.json` is `{"format", "version", "id", "pc", "pc_name"}`. `id` is random and made once, so that
 renaming or moving the book's folder keeps its work files. `pc` is the ID in `pc.json` (see `perpc`)
-of the PC that holds them, or null, and `pc_name` that computer's name.
+of the PC that holds them, or null, and `pc_name` that computer's name. The first GPU job of a book
+names its PC (see `take`). Every other PC only plays the book; so does any PC that has no work files
+of a narrated book (see `play_only`).
 
 `<state>/books/<id>/` holds `work/`, `runs/`, `narrating.lock` and `attributing.lock`. The process
 names its state folder once, with `use`; until it has, a call that needs the folder raises `NoState`.
@@ -14,18 +16,24 @@ Until then they are only read there, and `refusal` says why the book is not narr
 import contextlib
 import json
 import os
+import platform
 import re
+import time
 import uuid
 
 from booknar import atomic
 
 FILE = "home.json"
+PC = "pc.json"
+MANIFEST = "manifest.json"
 FORMAT = "booknar-home"
 VERSION = 1
 BOOKS = "books"
 WORK = "work"
 RUNS = "runs"
 ID = re.compile(r"[0-9a-f]{32}")
+READ_S = 0.5
+READ_WAIT_S = 0.01
 
 _state = None
 
@@ -57,13 +65,45 @@ def state():
     return _state
 
 
+def this_pc(folder=None):
+    """This PC's ID and name, from `pc.json` in the state folder `folder`, by default the process's,
+    which is written when missing. Raises OSError for a file that does not hold an ID, rather than
+    replacing it."""
+    path = os.path.join(folder or state(), PC)
+    try:
+        with open(path, encoding="utf-8") as f:
+            record = json.load(f)
+    except FileNotFoundError:
+        record = {"id": uuid.uuid4().hex, "name": platform.node()}
+        atomic.write_json(path, record)
+    except ValueError:
+        record = None
+    value = record.get("id") if isinstance(record, dict) else None
+    if not isinstance(value, str) or not ID.fullmatch(value):
+        raise OSError(f"{path}: holds no PC ID; delete it to make a new one")
+    return value, record.get("name")
+
+
+def _load(path):
+    """The JSON in `path`. Windows refuses a file with PermissionError while it is being replaced, so
+    that error is raised only once it has lasted for `READ_S`."""
+    deadline = time.monotonic() + READ_S
+    while True:
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(READ_WAIT_S)
+
+
 def read(book_dir):
     """The book's `home.json`, or None when it has none. Raises OSError for a file that cannot be read
     or names no ID, since a new ID would lose the book's work files."""
     path = os.path.join(book_dir, FILE)
     try:
-        with open(path, encoding="utf-8") as f:
-            record = json.load(f)
+        record = _load(path)
     except FileNotFoundError:
         return None
     except ValueError:
@@ -88,6 +128,12 @@ def ensure(book_dir, pc=None, pc_name=None):
 def claim(book_dir, pc, pc_name):
     """Names the PC `pc` as the one that holds the book's work files."""
     atomic.write_json(os.path.join(book_dir, FILE), dict(ensure(book_dir, pc, pc_name), pc=pc, pc_name=pc_name))
+
+
+def take(book_dir):
+    """Names this PC in the `home.json` of a book that belongs to no PC yet."""
+    if ensure(book_dir)["pc"] is None:
+        claim(book_dir, *this_pc())
 
 
 def folder(book_dir):
@@ -133,13 +179,47 @@ def shared(book_dir):
             f"files; delete one of them, or delete {FILE} in the copy to narrate it on its own")
 
 
-def refusal(book_dir):
-    """Why the book must not be narrated or changed now, so that no finished sentence is generated
-    again, or None. A `home.json` that cannot be read is a reason."""
+def elsewhere(book_dir):
+    """Why this PC must not change the book when `home.json` names another, or None."""
+    record = read(book_dir)
+    if record is None or record["pc"] is None or record["pc"] == this_pc()[0]:
+        return None
+    return f"This book is narrated on {record.get('pc_name') or 'another PC'}. Change it there."
+
+
+def play_only(book_dir):
+    """Why this PC can only play the book, from its manifest and audio, or None: it belongs to another
+    PC, or it has a narrated chapter and no work files here. A `home.json` that cannot be read is a
+    reason."""
     try:
-        return shared(book_dir) or _in_the_book(book_dir)
+        return elsewhere(book_dir) or _without_work(book_dir)
     except OSError as e:
         return str(e)
+
+
+def refusal(book_dir):
+    """Why the book must not be narrated or changed now, or None: one PC writes a book, and no finished
+    sentence is generated again. A `home.json` that cannot be read is a reason."""
+    try:
+        return shared(book_dir) or _in_the_book(book_dir) or play_only(book_dir)
+    except OSError as e:
+        return str(e)
+
+
+def _without_work(book_dir):
+    """Why a book whose manifest lists a complete chapter is refused when its work files are not on
+    this PC, or None."""
+    mine = folder(book_dir)
+    if mine is not None and os.path.isdir(mine) or os.path.isdir(os.path.join(book_dir, WORK)):
+        return None
+    try:
+        with open(os.path.join(book_dir, MANIFEST), encoding="utf-8") as f:
+            if not any(c["complete"] for c in json.load(f)["chapters"]):
+                return None
+    except (OSError, ValueError, KeyError, TypeError):  # no manifest, or not one this version reads
+        return None
+    missing = f"the folder {mine} is missing" if mine else f"the book has no {FILE} to find them by"
+    return f"This book is narrated, but its work files are not on this PC: {missing}. It can only be played here."
 
 
 def _in_the_book(book_dir):

@@ -6,40 +6,17 @@ the books' work files (see `home`).
 locks the books folder.
 """
 
-import json
 import os
-import platform
-import re
 import shutil
-import uuid
 
-from booknar import atomic, desktop, gutenberg, jobs, narration
+from booknar import atomic, desktop, gutenberg, home, jobs, narration
 
-PC = "pc.json"
+PC = home.PC
 LOCK = "serving.lock"
-ID = re.compile(r"[0-9a-f]{32}")
-
-
-def pc(state):
-    """This PC's ID and name, from `<state>/pc.json`, which is written when missing. Raises OSError for a
-    file that does not hold an ID, rather than replacing it."""
-    path = os.path.join(state, PC)
-    try:
-        with open(path, encoding="utf-8") as f:
-            record = json.load(f)
-    except FileNotFoundError:
-        record = {"id": uuid.uuid4().hex, "name": platform.node()}
-        atomic.write_json(path, record)
-    except ValueError:
-        record = None
-    value = record.get("id") if isinstance(record, dict) else None
-    if not isinstance(value, str) or not ID.fullmatch(value):
-        raise OSError(f"{path}: holds no PC ID; delete it to make a new one")
-    return value, record.get("name")
 
 
 def pc_id(state):
-    return pc(state)[0]
+    return home.this_pc(state)[0]
 
 
 def _same(books, state):

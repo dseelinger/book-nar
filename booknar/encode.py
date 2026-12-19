@@ -173,7 +173,8 @@ def concat_line(path):
 def encode_chapter(book_dir, chapter, records, ffmpeg=None):
     """Encodes the chapter from its done records and writes its `encoded.json`. Returns its layout.
 
-    `ffmpeg(args)` is called as `run_ffmpeg` is; by default it is `run_ffmpeg`.
+    `ffmpeg(args)` is called as `run_ffmpeg` is; by default it is `run_ffmpeg`. Raises
+    `narration.Refused`, leaving the chapter's file as it was, when the book becomes another PC's.
     """
     ffmpeg = ffmpeg or run_ffmpeg
     lay = layout(chapter, records)
@@ -211,6 +212,7 @@ def encode_chapter(book_dir, chapter, records, ffmpeg=None):
             if abs(decoded - lay["samples"]) > TOLERANCE_S * rate:
                 raise EncodeError(f"{cid}: the encoded file decodes to {decoded / rate:.3f} s; "
                                   f"its clips and gaps are {lay['samples'] / rate:.3f} s")
+            narration.keep(book_dir)
 
         atomic.produce(target, make)
     atomic.write_json(os.path.join(folder, RECORD), {

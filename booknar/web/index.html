@@ -27,6 +27,7 @@
       <button type="button" data-page="speakers">Speakers</button>
       <button type="button" data-page="voice">Voice</button>
     </nav>
+    <p id="row-note" class="row-note" role="status" hidden></p>
   </div>
 </div>
 
@@ -218,7 +219,7 @@
             </div>
             <div class="player-actions">
               <button type="button" id="speed">1× speed</button>
-              <button type="button" id="flag" class="needs-gpu">
+              <button type="button" id="flag" class="needs-gpu changes">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>
                 <span id="flag-text">Sounds wrong?</span>
               </button>
@@ -235,11 +236,11 @@
 
   <section id="speakers" class="view" hidden>
     <h2>Speakers in <em id="speakers-title"></em></h2>
-    <p class="muted no-gpu-only">Say who speaks each line, and which names mean one person. Everyone without a voice is
+    <p class="muted no-gpu-only changes">Say who speaks each line, and which names mean one person. Everyone without a voice is
       read by the book’s narrator.</p>
-    <p class="muted no-gemma-only">Say who speaks each line, and which names mean one person. Everyone without a voice is
+    <p class="muted no-gemma-only changes">Say who speaks each line, and which names mean one person. Everyone without a voice is
       read by the book’s narrator.</p>
-    <p class="muted needs-gpu needs-gemma">Gemma, a language model, proposes who speaks each line, and which names mean one person. Answer
+    <p class="muted needs-gpu needs-gemma changes">Gemma, a language model, proposes who speaks each line, and which names mean one person. Answer
       Yes or No to each name under Other names, then press Make voices: each name shown under Cast becomes a character,
       and Gemma describes a voice from the book for each character that has none. Everyone else is read by the book’s
       narrator.</p>
@@ -249,15 +250,15 @@
       <section class="card setup" aria-label="Finding speakers">
         <p id="speakers-state" class="state" role="status"></p>
         <pre id="speakers-log" class="log" hidden></pre>
-        <p id="speakers-gemma" class="muted no-gemma-only" role="status"></p>
+        <p id="speakers-gemma" class="muted no-gemma-only changes" role="status"></p>
         <div class="setup-actions">
-          <button type="button" id="speakers-find" class="primary needs-gpu needs-gemma">Find speakers</button>
+          <button type="button" id="speakers-find" class="primary needs-gpu needs-gemma changes">Find speakers</button>
           <button type="button" id="speakers-stop" class="danger needs-gpu needs-gemma" hidden>Stop the download</button>
-          <button type="button" id="speakers-run" class="primary needs-gpu" hidden>Run the queue</button>
-          <button type="button" id="speakers-off">Turn off speakers</button>
+          <button type="button" id="speakers-run" class="primary needs-gpu changes" hidden>Run the queue</button>
+          <button type="button" id="speakers-off" class="changes">Turn off speakers</button>
         </div>
       </section>
-      <div id="speakers-again" class="again" hidden>
+      <div id="speakers-again" class="again changes" hidden>
         <p id="speakers-again-text" role="status"></p>
         <button type="button" id="speakers-narrate" class="primary needs-gpu">Narrate</button>
       </div>
@@ -277,34 +278,37 @@
         <span>lines</span>
         <span id="cast-hidden" class="muted" role="status"></span>
       </p>
-      <div id="cast-voices" class="make-row needs-gpu needs-gemma" hidden>
+      <div id="cast-voices" class="make-row needs-gpu needs-gemma changes" hidden>
         <button type="button" id="cast-make" class="primary">Make voices</button>
         <span id="cast-make-note" class="muted" role="status"></span>
       </div>
       <p id="cast-empty" class="muted" hidden>No names yet.</p>
       <ul id="cast" class="cast"></ul>
       <h3>Narrators</h3>
-      <p class="muted">Who tells each part of a chapter. Mark a paragraph when the model has it wrong.</p>
+      <p class="muted">Who tells each part of a chapter.
+        <span class="changes">Mark a paragraph when the model has it wrong.</span></p>
       <div id="narrators"></div>
-      <h3>Review</h3>
-      <p id="review-empty" class="muted" hidden>No line is waiting for a speaker.</p>
-      <div id="review"></div>
+      <div class="changes">
+        <h3>Review</h3>
+        <p id="review-empty" class="muted" hidden>No line is waiting for a speaker.</p>
+        <div id="review"></div>
+      </div>
     </div>
   </section>
 
   <section id="voice" class="view" hidden>
     <h2><span id="voice-ask"></span> <em id="voice-title"></em><span id="voice-ask-end"></span></h2>
-    <p class="muted no-gpu-only">Take a voice from a sound file, or reuse one you have. Listen to the samples and keep
+    <p class="muted no-gpu-only changes">Take a voice from a sound file, or reuse one you have. Listen to the samples and keep
       the one you like.</p>
-    <p class="muted no-gemma-only">Describe the voice, then listen to three samples reading a line from the book. Keep the
+    <p class="muted no-gemma-only changes">Describe the voice, then listen to three samples reading a line from the book. Keep the
       one you like.</p>
-    <p class="muted needs-gpu needs-gemma">Describe the voice, or leave it to Gemma, then listen to three samples reading a line from the
+    <p class="muted needs-gpu needs-gemma changes">Describe the voice, or leave it to Gemma, then listen to three samples reading a line from the
       book. Keep the one you like.</p>
     <p id="voice-message" class="muted" role="status" hidden></p>
 
     <div id="voice-body" hidden>
       <div class="voice-columns">
-        <div class="voice-forms">
+        <div class="voice-forms changes">
           <form id="design" class="card voice-design needs-gpu">
             <div>
               <label class="field-name" for="design-description">The voice, in your words</label>
@@ -371,7 +375,7 @@
             </div>
           </div>
           <ul id="character-voices" class="candidates" hidden></ul>
-          <div id="voice-from" class="voice-from" hidden>
+          <div id="voice-from" class="voice-from changes" hidden>
             <label>The new voice starts in
               <select id="voice-from-chapter"></select>
             </label>
@@ -383,24 +387,24 @@
           <p id="voice-making" class="making" role="status"></p>
           <p id="voice-empty" class="muted" hidden>No samples yet.</p>
           <ul id="candidates" class="candidates"></ul>
-          <p class="muted needs-gpu">None of them right? Change the words and make three more, or take the voice from a
+          <p class="muted needs-gpu changes">None of them right? Change the words and make three more, or take the voice from a
             sound file. Earlier samples stay here.</p>
-          <div id="voice-reuse" class="reuse" hidden>
+          <div id="voice-reuse" class="reuse changes" hidden>
             <p class="field-name">Or reuse a voice you already have</p>
             <div id="reuse-buttons" class="chips"></div>
           </div>
         </section>
       </div>
 
-      <div id="voice-confirm" class="confirm" role="alertdialog" aria-labelledby="voice-confirm-text" hidden>
+      <div id="voice-confirm" class="confirm changes" role="alertdialog" aria-labelledby="voice-confirm-text" hidden>
         <p id="voice-confirm-text"></p>
         <button type="button" id="voice-switch" class="danger">Switch voice</button>
         <button type="button" id="voice-cancel">Cancel</button>
       </div>
       <div class="voice-footer">
-        <p id="voice-after" class="muted"></p>
+        <p id="voice-after" class="muted changes"></p>
         <button type="button" id="voice-back" class="link-button" hidden>Back to Speakers</button>
-        <button type="button" id="voice-narrate" class="primary" disabled>Keep a sample to narrate</button>
+        <button type="button" id="voice-narrate" class="primary changes" disabled>Keep a sample to narrate</button>
       </div>
     </div>
   </section>

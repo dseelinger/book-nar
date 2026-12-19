@@ -6,12 +6,16 @@ make of it: while a redo of one of its parts is outstanding, or the chapter has 
 current and one of its parts is not done, has a clip newer than the chapter's `encoded.json` (written
 just after the file), or differs in text or voice from the sentence the manifest lists for that file.
 While the chapter waits for its speakers, only an outstanding redo and a newer clip count.
+
+A book that this PC can only play (see `home.play_only`) is shown from the manifest and the audio alone.
+No sentence of it is shown as flagged, and a chapter is complete once its file is here, since a sync
+may bring the manifest first.
 """
 
 import json
 import os
 
-from booknar import cast, encode, manifest, narration, quotes
+from booknar import cast, encode, home, manifest, narration, quotes
 
 
 VERSIONS = (1, 2)  # the manifest versions this page reads
@@ -38,10 +42,23 @@ def read_manifest(book_dir):
     return m
 
 
+def arrived(book_dir, entry):
+    """Whether the manifest's chapter `entry` is complete and its file is here, in the size the manifest
+    gives when it gives one."""
+    if not entry["complete"]:
+        return False
+    try:
+        size = os.path.getsize(os.path.join(book_dir, entry["file"]))
+    except OSError:
+        return False
+    return entry.get("file_bytes") in (None, size)
+
+
 def contents(book_dir):
     """`{"title", "author", "chapters"}`: each chapter's number, ID, title, and for a complete one its
     file, duration and `version`, which changes whenever the file is encoded again. A book without a
     manifest yet is listed from `book.json`, with no chapter complete."""
+    played = home.play_only(book_dir)
     if os.path.isfile(os.path.join(book_dir, manifest.FILE)):
         m = read_manifest(book_dir)
     else:
@@ -49,10 +66,11 @@ def contents(book_dir):
         m = {"book": b, "chapters": [dict(c, complete=False) for c in b["chapters"]]}
     chapters = []
     for number, c in enumerate(m["chapters"]):
-        entry = {"number": number, "id": c["id"], "title": c["title"], "complete": c["complete"],
-                 "front_matter": c["front_matter"]}
-        if c["complete"]:
-            entry.update(file=c["file"], duration_s=c["duration_s"], version=version(book_dir, c["id"]))
+        entry = {"number": number, "id": c["id"], "title": c["title"],
+                 "complete": arrived(book_dir, c) if played else c["complete"], "front_matter": c["front_matter"]}
+        if entry["complete"]:
+            entry.update(file=c["file"], duration_s=c["duration_s"],
+                         version=c.get("audio_id") if played else _encoded(book_dir, c["id"]))
         chapters.append(entry)
     return {"title": m["book"]["title"], "author": m["book"]["author"], "chapters": chapters}
 
@@ -62,20 +80,33 @@ def chapter(book_dir, chapter_id):
     sentences shown as flagged, and `speakers` (see `speakers`). A book whose narrator or voices
     cannot be read has neither. Raises ListenError when the manifest has no such chapter."""
     m = read_manifest(book_dir)
+    played = home.play_only(book_dir)
     for number, c in enumerate(m["chapters"]):
         if c["id"] == chapter_id:
             entry = dict(c, number=number, flagged=[], speakers=None)
+            if played:
+                entry["complete"] = arrived(book_dir, c)
+                return dict(entry, version=c.get("audio_id")) if entry["complete"] else entry
             try:
                 entry.update(flagged=flagged(book_dir, chapter_id, c), speakers=speakers(book_dir, chapter_id))
             except narration.NarrationError:
                 pass  # the chapter's audio still plays
             if c["complete"]:
-                entry["version"] = version(book_dir, chapter_id)
+                entry["version"] = _encoded(book_dir, chapter_id)
             return entry
     raise ListenError(f"the manifest has no chapter {chapter_id!r}")
 
 
 def version(book_dir, chapter_id):
+    """The `version` that `contents` gives for the chapter, or None."""
+    if not home.play_only(book_dir):
+        return _encoded(book_dir, chapter_id)
+    entry = next((c for c in read_manifest(book_dir)["chapters"] if c["id"] == chapter_id), None)
+    return entry.get("audio_id") if entry and arrived(book_dir, entry) else None
+
+
+def _encoded(book_dir, chapter_id):
+    """The chapter's `version` from its work files."""
     record = encode.read_record(book_dir, {"id": chapter_id})
     return record.get("input_sha") if isinstance(record, dict) else None
 

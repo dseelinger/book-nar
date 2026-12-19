@@ -13,8 +13,9 @@ and to the desktop if you tick it.
 
 The installer asks where to keep books; the default is `Documents\book-nar\books`. Each book's
 folder there holds its text, its voices and its finished audio. The work files of its narration,
-about 2 GB for a book the length of Moby-Dick, are in `%LOCALAPPDATA%\book-nar\state\books`, which
-OneDrive does not back up. To change the books folder later, use **Change** beside the list of books
+about 2 GB for a book the length of Moby-Dick, stay on this PC, in
+`%LOCALAPPDATA%\book-nar\state\books`. So the books folder can be in OneDrive, and other PCs with
+book-nar can then play the books: see **More than one PC**, below. To change the books folder later, use **Change** beside the list of books
 in the Library, or set `books` in `%LOCALAPPDATA%\book-nar\settings.json`.
 
 The first time the page opens, it shows **Set up narration**, which downloads PyTorch and the
@@ -299,6 +300,10 @@ min**, **3 of 10 ready** or **Not narrated yet**. **Listen** shows whenever a ch
 needs neither a narrator nor the work files, which are in the state folder of the PC that narrated
 the book. The narration card, the queue buttons and the narrate actions are hidden.
 
+On any PC, the card of a book that belongs to another PC has the same three statuses, the line "This
+book is narrated on DESKTOP-1. Change it there.", and only **Listen** and **Speakers**. See **More than
+one PC**, below.
+
 Every card of a book with a narrator has **Change voice**, except the book being narrated. The
 existing audio of a book given a new voice can be played until the new narration encodes its first
 chapter; the other chapters then wait to be recorded.
@@ -307,7 +312,7 @@ Front matter is not counted. Books in the queue come first, in the order they ru
 **Move down** and, unless the book is being narrated, **Remove from queue**. The queue is kept in
 `queue.json` in the state folder.
 
-Every card has **Delete**, except the book being narrated. After a confirmation it removes the
+Every card has **Delete**, except the book being narrated and a book of another PC. After a confirmation it removes the
 book's folder from the books folder, with its text, its voice, its samples and every chapter
 narrated so far, removes the book's work files, and takes the book out of the queue. Nothing is kept, so a book added
 again is narrated from its first sentence. Delete is refused while voice samples are being made for
@@ -435,8 +440,9 @@ narrated with the current voice, the page says how many would be generated again
 confirmation before switching. The narrator cannot be changed while the book is being narrated.
 
 On a PC that cannot narrate, **Find speakers**, **Group names**, **Make voices** and **Run the
-queue** are hidden on **Speakers**. Speakers are still edited by hand, and assigning a line from
-**Listen** records the speaker and queues nothing.
+queue** are hidden on **Speakers**. For a book that belongs to no PC yet, speakers are still edited by
+hand, another book's voice can still be reused, and assigning a line from **Listen** records the
+speaker and queues nothing.
 
 On a card that can narrate but has less than 12,600 MB of memory, which Gemma needs, **Find
 speakers**, **Group names** and **Make voices** are hidden on **Speakers**, the page says why, and
@@ -545,8 +551,8 @@ books and control narration, and `serve` prints a warning when `--host` is not a
 
 The books' work files, the queue, the server's lock and log, the Gutenberg catalog and `pc.json`,
 which names this PC, are in the state folder: `state` beside the settings file, or the folder the
-`state` setting names. PCs that share a books folder each have their own. One server at a time uses a state folder: a second
-`serve` with it, on any port, exits with code 1 and names the process that is serving and when it
+`state` setting names. PCs that share a books folder each have their own. One server at a time uses a
+state folder: a second `serve` with it, on any port, exits with code 1 and names the process that is serving and when it
 started. The first start moves the queue and the catalog there from the books folder. `.\run.ps1 serve`
 first stops the server already using the state folder, and its worker, so that the same command
 restarts it: the batch in progress is lost, and a queue that was running carries on. `serve` on a port
@@ -561,6 +567,27 @@ An earlier version kept `work/` and `runs/` in the book's folder. A server that 
 them to the state folder after it starts and before it takes a job, for the books in the books folder
 and in the queue. Until a book's files are moved, it is played but not narrated or changed.
 
+### More than one PC
+
+Several PCs can use one books folder, for example one that OneDrive syncs. One PC changes a book: the
+first that queues a narration, speakers or voice job for it, or that runs `narrate` or `speakers` on it.
+`home.json` then names that PC, and the PC is written before the job. Until then every PC can change
+the book.
+
+Every other PC plays the book, downloads its MP3s and can use its voices in its own books. Listen and
+the Library there take everything from the book's manifest and audio, and show no sentence as flagged.
+A chapter is not ready while its audio file is missing or does not have the size in the manifest,
+because a sync may bring the manifest first. The pages say "This book is narrated on DESKTOP-1. Change
+it there." and hide the controls that change the book. The requests behind them, **Delete** included,
+answer 409, and `import --replace`, `voice import`, `narrate`, `speakers`, `encode`, `manifest` and
+`export`, which writes to the book's folder, exit with code 1.
+
+When two PCs start a job for one book before the sync reaches either, the PC that the synced
+`home.json` names keeps the book. The other PC's job stops before its next batch, and writes no audio
+and no manifest. Its clips stay in its state folder. Its queue stops there, as for any job that fails:
+take the job out with **Remove from queue**, then start the queue again.
+
 To move to a new PC, stop book-nar, copy the state folder with the books folder, and name both in
-the new PC's settings before book-nar starts there. Without the state folder the books still play,
-but book-nar takes them as not narrated, and narrating one makes every sentence again.
+the new PC's settings before book-nar starts there. A narrated book whose `<id>` folder is not in this
+PC's state folder can only be played or deleted. The page names the missing folder; copy it there to
+narrate or change the book.

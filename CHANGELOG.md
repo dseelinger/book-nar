@@ -8,6 +8,16 @@
 
 ## Unreleased
 
+- Changed: PCs that share a books folder, for example through OneDrive, no longer narrate or change the
+  same book. A book belongs to the first PC that queues a job for it. Every other PC plays it,
+  downloads its MP3s and can use its voices in its own books; its pages say "This book is narrated on
+  DESKTOP-1. Change it there." and hide the controls that change it, **Delete** included. Such a PC no
+  longer shows every sentence as flagged, and shows a chapter as ready only once its whole audio file
+  has arrived. When two PCs start a job for one book at once, one of the jobs stops and keeps its
+  clips. A narrated book whose work files are not on this PC, such as one copied
+  without its state folder, can be played or deleted, and is not narrated again from the start. Each
+  complete chapter in the manifest has two new fields, `audio_id` and `file_bytes`.
+
 - Changed: a book's work files, the clips, records and logs of its narration, are now kept in the
   state folder of the PC that narrates it instead of the book's folder, so a synced books folder no
   longer uploads them. A new file in the book's folder, `home.json`, says where they are, so the

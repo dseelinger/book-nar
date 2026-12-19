@@ -90,6 +90,30 @@ def check(book_dir):
         raise Refused(why)
 
 
+def take(book_dir):
+    """`check`, then makes a book that belongs to no PC yet this PC's, before a GPU job of it. Does
+    nothing more for a folder without a book."""
+    check(book_dir)
+    if os.path.isfile(os.path.join(book_dir, book.FILE)):
+        home.take(book_dir)
+
+
+def keep(book_dir):
+    """Raises `Refused` when the book now belongs to another PC. A run calls it before each step it
+    writes. While `home.json` cannot be read, it is tried again for up to `atomic.RETRY_S`."""
+    deadline = time.monotonic() + atomic.RETRY_S
+    while True:
+        try:
+            why = home.elsewhere(book_dir)
+            break
+        except OSError:  # a sync may be replacing the file
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(atomic.RETRY_WAIT_S)
+    if why:
+        raise Refused(why)
+
+
 def lock_path(book_dir, name):
     """The path of the book's lock file `name`, after `check`. Creates the book's state folder, and an
     ID for a book without one."""
@@ -539,7 +563,8 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
 
     `open_engine()` is called only when there is pending work, after the clip of every voice the
     pending parts use has been read and checked. `elite_running()` is checked before that and before
-    each batch; when it is true, `EliteRunning` is raised and nothing new is started.
+    each batch; when it is true, `EliteRunning` is raised and nothing new is started. `keep` is called
+    before each batch, so a run ends when the book becomes another PC's.
     `pause_requested()` is checked at the same points; when it is true, `Paused` is raised. `limit`
     caps the parts generated in this run.
     `report(kind, text, record)` receives the `"plan"` message, a `"capped"` message for each part
@@ -603,6 +628,7 @@ def narrate(book_dir, *, open_engine, writer, elite_running, numbers=None, batch
             chapter_total = sum(len(p["sentences"]) for p in c["paragraphs"])
             for group, seed in groups(pending, batch, redo):
                 guard(elite_running, pause_requested)
+                keep(book_dir)
                 spoken = [part for _, _, part in group if speakable(part.text)]
                 if not spoken and rate is None:
                     continue

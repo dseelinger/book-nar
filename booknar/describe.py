@@ -351,6 +351,7 @@ def _describe_all(book_dir, todo, model, open_model, elite_running, pause_reques
                    dict(line, reason=reason))
             reasons.append(reason)
             continue
+        narration.keep(book_dir)
         atomic.write_json(cast.description_path(book_dir, character["id"]), {
             "format": cast.DESCRIPTION_FORMAT, "version": cast.DESCRIPTION_VERSION, "character": character["id"],
             "name": character["name"], "description": description, "ref_text": ref_text, "input_sha": sha, **model,

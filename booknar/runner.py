@@ -43,7 +43,7 @@ import threading
 import time
 
 from booknar import (book, cast, casting, cli, describe as describing, design, gpu, guard, home, jobs, moving, narration,
-                     perpc, runtime, speakers, supervisor)
+                     runtime, speakers, supervisor)
 from booknar.settings import Settings, SettingsError
 
 LOG = 40
@@ -273,7 +273,7 @@ class Runner:
         """Moves the files of every book that still has some in its folder. A book that cannot be moved is
         logged, once for each reason, and left."""
         try:
-            pc = perpc.pc(home.state())
+            pc = home.this_pc()
             for name in moving.waiting(self.queue.root, [j["book"] for j in self.queue.jobs()]):
                 folder = os.path.join(self.queue.root, *name.split("/"))
                 with self._lock:
@@ -358,7 +358,7 @@ class Runner:
 
     def _run(self, job):
         folder = self.queue.folder(job)
-        narration.check(folder)
+        narration.take(folder)
         config = self.config
         if jobs.kind(job) == jobs.DESIGN:
             return self._run_design(job, folder)
